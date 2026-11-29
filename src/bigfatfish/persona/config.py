@@ -258,6 +258,7 @@ class PersonaSource(Config):
     examples: list[SourceExample] = Field(default_factory=list, max_length=60)
     core_refs: list[str] = Field(default_factory=list, max_length=36)
     voice_refs: list[str] = Field(default_factory=list, max_length=36)
+    lorebook_refs: list[str] = Field(default_factory=list, max_length=1500)
     rule_refs: dict[str, str] = Field(default_factory=dict, max_length=160)
 
     @model_validator(mode="after")
@@ -265,7 +266,7 @@ class PersonaSource(Config):
         refs = {field.field_id for field in self.fields}
         if (
             len(refs) != len(self.fields)
-            or not set(self.core_refs + self.voice_refs) <= refs
+            or not set(self.core_refs + self.voice_refs + self.lorebook_refs) <= refs
             or not set(self.rule_refs.values()) <= {item.ref for item in self.fields}
         ):
             raise ValueError("原始字段重复或核心字段溯源缺失")

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .config import Persona
+from .lorebook import lorebook
 
 ALIASES = {
     "故乡": ("老家", "打哪来", "哪里人", "出生地", "家乡", "出身", "出生"),
@@ -15,16 +16,6 @@ ALIASES = {
     "导师": ("师父", "师傅", "带你入门", "谁教你的", "领路人"),
     "住所": ("住哪", "居所", "落脚处", "居住地"),
     "往事": ("以前的事", "经历", "以前发生", "后来怎样", "过去的事"),
-}
-SECTIONS = {
-    "identity",
-    "appearance",
-    "world",
-    "lifestyle",
-    "social",
-    "story",
-    "personality",
-    "language",
 }
 FOLLOWUP = re.compile(r"^(?:那|所以|然后|后来|接着|他|她|这事|那个|上面)")
 
@@ -63,21 +54,12 @@ class Passage:
 
 class KnowledgeIndex:
     def __init__(self, persona: Persona) -> None:
-        located = {f.field_id: f.ref for f in persona.source.fields} if persona.source else {}
-        core = (
-            set(persona.source.core_refs + persona.source.voice_refs) if persona.source else set()
-        )
         self.aliases = ALIASES | persona.retrieval_aliases
         self.passages = [
-            Passage(
-                located.get(field, field) + (f"#{number + 1}" if number else ""), fact.label, text
-            )
-            for section, configured in persona.profile.items()
-            if section in SECTIONS
-            for key, fact in configured.items()
-            for field in [f"{section}.{key}"]
-            for number, text in enumerate(chunks(fact.text))
-            if text and (number > 0 or field not in core)
+            Passage(item.source + (f"#{number + 1}" if number else ""), item.label, text)
+            for item in lorebook(persona)
+            for number, text in enumerate(chunks(item.text))
+            if text
         ]
         self.terms = [
             tokenize(self._expand(item.label + " " + item.text, self.aliases))

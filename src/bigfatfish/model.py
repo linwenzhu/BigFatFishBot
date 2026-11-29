@@ -19,7 +19,10 @@ class ModelUnavailable(Exception):
 
 
 class EmptyCompletion(ModelUnavailable):
-    pass
+    def __init__(self, reason: str, prompt_tokens: int = 0, completion_tokens: int = 0) -> None:
+        super().__init__(reason)
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
 
 
 class ChatModel(Protocol):
@@ -72,9 +75,13 @@ class DeepSeek:
         except (APIError, TimeoutError, ValueError, TypeError) as error:
             raise ModelUnavailable(type(error).__name__) from None
         text = (result.choices[0].message.content or "").strip() if result.choices else ""
-        if not text:
-            raise EmptyCompletion("empty_completion")
         usage = result.usage
+        if not text:
+            raise EmptyCompletion(
+                "empty_completion",
+                usage.prompt_tokens if usage else 0,
+                usage.completion_tokens if usage else 0,
+            )
         return Completion(
             text, usage.prompt_tokens if usage else 0, usage.completion_tokens if usage else 0
         )

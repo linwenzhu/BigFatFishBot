@@ -19,6 +19,7 @@ from .config import (
     event_for_cue,
     validation_messages,
 )
+from .lorebook import coverage
 from .registry import MAX_CONFIG_BYTES
 from .style import compile_style
 from .workbook import export_new, import_workbook
@@ -214,7 +215,11 @@ def compile_workbook(path: Path, *, previous: Path | None = None) -> Draft:
         if field.section == "language" and (field.key in VOICE_KEYS or field.priority == "core")
     ]
     source = PersonaSource(
-        fields=fields, examples=report.source_examples, core_refs=core[:36], voice_refs=voice[:36]
+        fields=fields,
+        examples=report.source_examples,
+        core_refs=core[:36],
+        voice_refs=voice[:36],
+        lorebook_refs=[field.field_id for field in fields if field.section != "engineering"],
     )
     missing = [
         label
@@ -299,7 +304,10 @@ def approve(draft: Draft, accepted: set[str]) -> Persona:
         raise ValueError("关系转换需同时审核作者填写的阶段及顺序")
     if stages:
         data["relationship"].update(
-            initial=stages[0], stages=stages, transitions=[rule.model_dump() for rule in turns]
+            initial=stages[0],
+            stages=stages,
+            transitions=[rule.model_dump() for rule in turns],
+            events=[rule.model_dump() for rule in events],
         )
     data["source"]["rule_refs"] = locations
     return Persona.model_validate(data)
@@ -323,6 +331,7 @@ def compile_command(path: Path, draft: Path, previous: Path | None) -> int:
                 "missing": result.missing,
                 "conflicts": result.conflicts,
                 "unresolved": result.unresolved,
+                "coverage": coverage(result.persona),
             },
             ensure_ascii=False,
             indent=2,
@@ -341,7 +350,9 @@ def review_command(path: Path, output: Path, ids: list[str], approved: bool) -> 
     try:
         draft = Draft.model_validate_json(data)
         accepted = {item.id for item in draft.proposals} if ids == ["all"] else set(ids)
-        _write(output, approve(draft, accepted), MAX_CONFIG_BYTES)
+        role = approve(draft, accepted)
+        _write(output, role, MAX_CONFIG_BYTES)
+        print(json.dumps({"coverage": coverage(role)}, ensure_ascii=False, indent=2))
     except ValidationError as error:
         raise ValueError("；".join(validation_messages(error))) from None
     return 0

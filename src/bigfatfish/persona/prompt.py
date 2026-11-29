@@ -126,8 +126,15 @@ class PromptBuilder:
     def core(self, persona: Persona) -> str:
         return self._fixed(persona, [])
 
-    def input_limit(self, persona: Persona) -> int:
-        return self.context_chars - len(self.core(persona)) - 2 * ROLE_OVERHEAD - 72
+    def input_limit(self, persona: Persona, instruction: str = "") -> int:
+        return max(
+            0,
+            self.context_chars
+            - len(self.core(persona))
+            - len(instruction)
+            - 2 * ROLE_OVERHEAD
+            - 72,
+        )
 
     def build(
         self,

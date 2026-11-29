@@ -22,12 +22,14 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 MODEL_ERROR = "模型暂时无法回复，请稍后重试。"
+INPUT_ERROR = "消息过长，"
 LIMIT_ERROR = "今日模型用量已达上限，请明日再试。"
 
 PRIVACY = (
     "我是大肥鱼机器人，回复由 AI 生成。聊天开启后，你的文字和相关历史会发送给 "
     "DeepSeek 生成回复及提取记忆。我们在本机保存按人格分隔的对话、摘要、偏好、互动状态和用量，"
     "并为审批与去重保留必要的标识。请勿发送敏感信息。\n"
+    "撤回同意时删除个人额度记录，匿名全局额度仍按北京时间结算。\n"
     "同意后发送 /consent。用 /forget 删除本机器人中的聊天数据并撤回存储同意。"
     "备份按运维保留周期清理，平台侧数据适用各自政策。"
 )
@@ -106,23 +108,12 @@ class Bot:
             if not text:
                 return
             persona, _ = await self.personas.resolve(user)
-            limit = min(
-                self.settings.max_input_chars,
-                self.prompt_builder.input_limit(persona)
-                - len(state_instruction(persona))
-                - (
-                    len(style_instruction(persona.reply_style, text, [])) + 32
-                    if persona.reply_style.model_fields_set
-                    else 0
-                ),
+            reply = await self.chat(user, text, persona=persona)
+            handled_chat = reply not in {"", MODEL_ERROR, LIMIT_ERROR} and not reply.startswith(
+                INPUT_ERROR
             )
-            if len(text) > limit:
-                reply = f"消息超过 {limit} 字符，请缩短后重发。"
-            else:
-                reply = await self.chat(user, text, persona=persona)
-                handled_chat = reply not in {"", MODEL_ERROR, LIMIT_ERROR}
-                if (await self.store.user(user))[0] == "blocked":
-                    return
+            if (await self.store.user(user))[0] == "blocked":
+                return
         style = persona.reply_style if persona and handled_chat else None
         for index, chunk in enumerate(
             bubbles(reply, style, message.chunk_bytes, message.max_parts)
@@ -235,6 +226,13 @@ class Bot:
         prompt_data = state.prompt_data(persona, now)
         instruction = state_instruction(persona)
         style_note = style_instruction(style, text, history)
+
+        combined = "\n".join(part for part in (instruction, style_note) if part)
+        limit = min(
+            self.settings.max_input_chars, self.prompt_builder.input_limit(persona, combined)
+        )
+        if len(text) > limit:
+            return f"{INPUT_ERROR}当前人格最多接受 {limit} 字符。"
 
         def make_prompt(structured: bool):
             additional = "\n".join(

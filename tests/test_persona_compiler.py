@@ -72,3 +72,47 @@ def test_conflicting_author_instructions_must_be_resolved_before_export(tmp_path
     assert draft.conflicts and "E5" in draft.conflicts[0]
     with pytest.raises(ValueError, match="冲突"):
         approve(draft, set())
+
+
+async def test_xlsx_semantic_relationship_reaches_runtime(tmp_path):
+    from openpyxl import load_workbook
+
+    from bigfatfish.persona.dialogue import Interaction, configured_events
+    from bigfatfish.persona.state import RelationshipEngine
+
+    path = tmp_path / "source.xlsx"
+    source(path)
+    book = load_workbook(path)
+    book["07_关系与社交"]["E6"] = "当用户明确同意时，从初识进入协作。"
+    book.save(path)
+    draft = compile_workbook(path)
+    role = approve(draft, {rule.id for rule in draft.proposals})
+    assert "agreement" in configured_events(role)
+    assert role.source.rule_refs["relationship.events.0"] == "07_关系与社交!E6"
+    engine = RelationshipEngine(role.relationship)
+    state = engine.advance(None, "")
+    a = Interaction(event="agreement", confidence=1, evidence="我明确同意")
+    state = engine.suggest(state, a, "我明确同意这次活动", 100)
+    state = engine.suggest(state, a, "我明确同意第二次活动", 300)
+    assert state.stage == "协作"
+
+
+def test_lorebook_preserves_natural_rules_and_core_tail_with_coverage(tmp_path):
+    from openpyxl import load_workbook
+
+    from bigfatfish.persona.knowledge import KnowledgeIndex
+    from bigfatfish.persona.lorebook import coverage
+
+    path = tmp_path / "source.xlsx"
+    source(path)
+    book = load_workbook(path)
+    book["01_身份与定位"]["E7"] = "虚构出身。" * 100 + "赤铜罗盘。"
+    sheet(book, "11_记忆与连续性", fact("compression", "记忆提示", "遇到雾桥，记得保留讨论。"))
+    book.save(path)
+    role = approve(compile_workbook(path), set())
+    found = KnowledgeIndex(role)
+    assert any("赤铜罗盘" in item.text for item in found.search("赤铜罗盘"))
+    assert any("雾桥" in item.text for item in found.search("雾桥"))
+    report = {row["id"]: row["paths"] for row in coverage(role)}
+    assert {"fixed", "retrieval"} <= set(report["identity.tagline"])
+    assert {"retrieval", "review"} <= set(report["memory.compression"])

@@ -93,7 +93,8 @@ async def generate(
             response = await budget.complete(
                 user, make_prompt(True), max_tokens=max_tokens, json_mode=True, **model_options
             )
-        except EmptyCompletion:
+        except EmptyCompletion as error:
+            measured_input, measured_output = error.prompt_tokens, error.completion_tokens
             log.info("persona_empty_json_retry")
         else:
             reply, hint = interpret(response.text, user_text, events)

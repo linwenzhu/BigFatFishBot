@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from openai.types.chat import ChatCompletionMessageParam
 
-from .model import ChatModel, Completion
+from .model import ChatModel, Completion, EmptyCompletion
 from .settings import Settings
 from .store import Store
 
@@ -59,8 +59,18 @@ class ModelBudget:
         ):
             raise BudgetExceeded()
         # A failed or cancelled request may already have cost money. Keep its reservation.
-        result = await self.model.complete(messages, max_tokens=max_tokens, **options)
-        if result.prompt_tokens > 0 and result.completion_tokens > 0:
+        try:
+            result = await self.model.complete(messages, max_tokens=max_tokens, **options)
+        except EmptyCompletion as error:
+            if error.prompt_tokens > 0:
+                await self.store.settle_model(
+                    day,
+                    user,
+                    error.prompt_tokens + error.completion_tokens - tokens,
+                    self.estimate_cost(error.prompt_tokens, error.completion_tokens) - cost,
+                )
+            raise
+        if result.prompt_tokens > 0:
             actual_tokens = result.prompt_tokens + result.completion_tokens
             actual_cost = self.estimate_cost(result.prompt_tokens, result.completion_tokens)
             await self.store.settle_model(day, user, actual_tokens - tokens, actual_cost - cost)
