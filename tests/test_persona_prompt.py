@@ -37,3 +37,38 @@ def test_builder_preserves_core_and_separates_data_within_budget():
     assert prompt[-3]["content"] == "近期对话"
     assert prompt[-1] == {"role": "user", "content": text}
     assert sum(len(message["content"]) + ROLE_OVERHEAD for message in prompt) <= 1800
+
+
+def test_compiled_core_and_voice_get_dedicated_budget_and_source_only_trace():
+    fields = [
+        {
+            "section": section,
+            "key": f"x{i}",
+            "label": f"标签{i}",
+            "sheet": "虚构表",
+            "cell": f"E{i + 5}",
+            "value": body,
+            "priority": "core",
+        }
+        for i, (section, body) in enumerate(
+            [("personality", "核心不变" * 180), ("language", "声音特色" * 110)]
+        )
+    ]
+    persona = Persona.model_validate(
+        {
+            "id": "fixture",
+            "name": "虚构",
+            "source": {
+                "fields": fields,
+                "voice_refs": ["language.x1"],
+                "core_refs": ["personality.x0"],
+            },
+        }
+    )
+    builder = PromptBuilder(10000)
+    prompt = builder.assemble(persona, "绝密虚构用户输入", [], ("绝密虚构历史", ""))
+    system = prompt.messages[0]["content"]
+    assert system.count("核心不变") == 180 and system.count("声音特色") == 110
+    trace = prompt.report()
+    assert {"虚构表!E5", "虚构表!E6"} <= {item["source"] for item in trace["fields"]}
+    assert "绝密虚构" not in str(trace)

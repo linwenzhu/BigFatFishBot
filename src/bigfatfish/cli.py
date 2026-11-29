@@ -202,6 +202,22 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
             log.info("service_stopped", extra={"channel": channel})
 
 
+async def persona_debug(args) -> None:
+    from .persona.prompt import PromptBuilder
+    from .persona.registry import MAX_CONFIG_BYTES, load_persona
+
+    with args.config.open("rb") as source:
+        persona = load_persona(source.read(MAX_CONFIG_BYTES + 1), "调试配置")
+    prompt = PromptBuilder(args.context_chars).assemble(persona, args.sample, [], ("", ""))
+    report = prompt.report()
+    if args.live:
+        async with httpx.AsyncClient(follow_redirects=False) as http:
+            result = await build_model(Settings(), http).complete(prompt.messages, max_tokens=128)
+        report["provider_input_tokens"] = result.prompt_tokens
+        report["provider_output_tokens"] = result.completion_tokens
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
 async def model_probe(settings: Settings) -> None:
     async with httpx.AsyncClient(follow_redirects=False) as http:
         model = build_model(settings, http)
@@ -253,6 +269,19 @@ def main() -> int:
     reviewed.add_argument("--output", required=True, type=Path)
     reviewed.add_argument("--approve", action="store_true")
     reviewed.add_argument("--accept", action="append", default=[])
+    debug = commands.add_parser("persona-debug", help="查看合成提示字段及用量")
+    debug.add_argument("config", type=Path)
+    debug.add_argument("--sample", required=True, help="使用你编写的虚构测试话题")
+    debug.add_argument(
+        "--context-chars",
+        type=int,
+        choices=range(1000, 100001),
+        default=18000,
+        metavar="1000–100000",
+    )
+    debug.add_argument(
+        "--live", action="store_true", help="发送该测试内容到 DeepSeek，获取实际用量"
+    )
     args = parser.parse_args()
     phase = args.command
 
@@ -261,6 +290,9 @@ def main() -> int:
             print("数据库初始化成功。")
 
     try:
+        if phase == "persona-debug":
+            asyncio.run(persona_debug(args))
+            return 0
         if phase in {"persona-compile", "persona-review"}:
             from .persona.compiler import compile_command, review_command
 
