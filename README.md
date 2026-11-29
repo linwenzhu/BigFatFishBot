@@ -65,13 +65,34 @@ uv run --locked bigfatfish model-probe
 | `/help` | 查看命令和数据处理说明 |
 | `/status` | 查看申请编号、准入和存储同意 |
 | `/consent` | 同意存储并启用聊天 |
-| `/reset` | 清空近期上下文，保留长期摘要和偏好 |
-| `/forget` | 删除聊天、摘要、偏好和个人用量，撤回存储同意 |
+| `/reset` | 清空当前人格的近期对话，保留长期摘要、偏好与状态 |
+| `/forget` | 删除所有人格的个人对话、记忆、状态、选择和用量，撤回存储同意 |
 | `/model` | 显示当前模型，由环境变量配置 |
 | `/usage` | 查看个人用量 |
 | `/users [页码]`、`/allow <编号>`、`/block <编号>`、`/usage all` | 管理员查看、审批、封禁和全局用量 |
 
 应用先校验管理员编号再执行命令。好友数据按渠道、机器人账号和发送者隔离。连续文字合并后作为一次处理，同一用户依到达顺序执行，不同用户可同时处理。用户发送的内容在同意之前不会保存为聊天记录或发给 DeepSeek。审批和去重保留必要的派生标识，去重记录保留 7 天，访问控制状态在 `/forget` 后继续有效。日志记录事件和错误类型。
+
+## 人格系统
+
+系统提供 `default` 助手，保留 `PERSONA` 环境变量的文字设定。将角色 JSON 放进 `PERSONA_DIR` 指定的目录后，管理员可用 `/persona-admin reload` 校验并重新加载。配置至少包含稳定的 `id` 和显示 `name`。正整数 `version` 默认是 1，修改同一角色时提高版本号。其余创作字段可先留空。两个人格 `test-brief` 和 `test-story` 只在 `PERSONA_TEST_MODE=true` 时可见。
+
+| 命令 | 用途 |
+| --- | --- |
+| `/personas` | 列出当前可用人格 |
+| `/persona`、`/persona info`、`/persona help` | 查看当前人格、公开简介与版本、使用说明 |
+| `/persona <人格ID>`、`/persona default` | 切换或恢复默认助手 |
+| `/persona-admin list`、`/persona-admin enable <人格ID>`、`/persona-admin disable <人格ID>`、`/persona-admin reload` | 管理员查看、启停及重载 |
+
+用户需先获准并同意数据处理，再为自己切换。切换会排在同一用户的在途回复之后，历史及状态留在原人格。当前人格被禁用或缺失时，聊天临时使用默认助手。重新启用后可继续原人格。管理员把配置维护在服务端，私聊命令只能管理启用状态和重载。默认助手始终可用。
+
+`/reset` 清空当前人格的近期对话，保留长期记忆和状态。`/forget` 删除所有人格的对话、摘要、偏好、状态、选择和个人用量，并撤回存储同意。按既有备份保留策略处理历史备份。
+
+```sh
+uv run --locked bigfatfish persona-import ./角色工作簿.xlsx --output ./新角色.json --report ./导入报告.json
+```
+
+命令仅读取工作簿。空白模板会生成校验报告，至少填写人格 ID 和显示名才会输出配置。升级可加 `--previous ./上一版角色.json` 校验 ID 一致及版本递增。文件输出使用新路径。工作簿、正式角色配置和生产数据库请保存在项目仓库之外。见 [人格设计、字段映射与数据库回滚](docs/persona-system-design.md)。
 
 ## Linux 部署
 

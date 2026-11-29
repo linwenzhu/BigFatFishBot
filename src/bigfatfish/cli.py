@@ -239,6 +239,11 @@ def main() -> int:
     commands.add_parser("model-probe")
     saved = commands.add_parser("backup")
     saved.add_argument("destination", type=Path)
+    imported = commands.add_parser("persona-import", help="只读导入原创角色工作簿")
+    imported.add_argument("workbook", type=Path)
+    imported.add_argument("--output", type=Path)
+    imported.add_argument("--report", type=Path)
+    imported.add_argument("--previous", type=Path)
     args = parser.parse_args()
     phase = args.command
 
@@ -247,6 +252,10 @@ def main() -> int:
             print("数据库初始化成功。")
 
     try:
+        if phase == "persona-import":
+            from .persona.workbook import import_command
+
+            return import_command(args.workbook, args.output, args.report, args.previous)
         if Path(".env").is_file() and (
             Path(".env").is_symlink() or Path(".env").stat().st_mode & 0o077
         ):

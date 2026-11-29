@@ -13,6 +13,7 @@ dependencies = [
     "openilink-sdk-python[qrcode]",
     "pydantic>=2.10,<3",
     "pydantic-settings>=2.8,<3",
+    "openpyxl>=3.1.5,<4",
 ]
 
 [dependency-groups]
