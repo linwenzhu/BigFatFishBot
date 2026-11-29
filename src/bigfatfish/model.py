@@ -28,6 +28,7 @@ class ChatModel(Protocol):
         max_tokens: int,
         temperature: float | None = None,
         top_p: float | None = None,
+        json_mode: bool = False,
     ) -> Completion: ...
 
 
@@ -48,8 +49,9 @@ class DeepSeek:
         max_tokens: int,
         temperature: float | None = None,
         top_p: float | None = None,
+        json_mode: bool = False,
     ) -> Completion:
-        parameters = {}
+        parameters = {"response_format": {"type": "json_object"}} if json_mode else {}
         if temperature is not None:
             parameters["temperature"] = temperature
         if top_p is not None:

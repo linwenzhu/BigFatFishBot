@@ -15,6 +15,7 @@ from .config import (
     RelationshipRule,
     SceneRule,
     SourceField,
+    event_for_cue,
     validation_messages,
 )
 from .registry import MAX_CONFIG_BYTES
@@ -128,6 +129,7 @@ def _rules(field: SourceField) -> list[Proposal]:
                         text,
                         EmotionRule(
                             phrases=[premise],
+                            event=event_for_cue(premise),
                             emotion=mood[1],
                             intensity=int(level[1]) if level else 20,
                         ),

@@ -26,6 +26,34 @@ Section = Literal[
 ]
 
 
+InteractionEvent = Literal[
+    "good_news",
+    "setback",
+    "apology",
+    "conflict",
+    "boundary",
+    "agreement",
+    "gratitude",
+    "helpful_action",
+]
+
+EVENT_CUES = {
+    "good_news": ("好消息", "喜讯", "好事", "取得进展"),
+    "setback": ("坏消息", "挫折", "遇到困难", "受挫"),
+    "apology": ("主动道歉", "道歉", "主动修复"),
+    "conflict": ("发生冲突", "产生矛盾", "出现分歧"),
+    "boundary": ("设定边界", "要求保持距离", "明确拒绝"),
+    "agreement": ("同意合作", "明确同意", "接受协作"),
+    "gratitude": ("表示感谢", "主动感谢", "表达谢意"),
+    "helpful_action": ("提供帮助", "完成协作", "兑现承诺"),
+}
+
+
+def event_for_cue(cue: str) -> InteractionEvent | None:
+    matches = [event for event, words in EVENT_CUES.items() if any(word in cue for word in words)]
+    return matches[0] if len(matches) == 1 else None
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -56,6 +84,7 @@ class SceneRule(Config):
 
 
 class EmotionRule(Config):
+    event: InteractionEvent | None = None
     phrases: Keywords
     emotion: Name
     intensity: int = Field(ge=1, le=100)
@@ -67,13 +96,16 @@ class EmotionRules(Config):
     max_step: int = Field(25, ge=1, le=30)
     hold_seconds: int = Field(120, ge=0, le=86400)
     recovery_seconds: int = Field(600, ge=30, le=604800)
+    expressions: dict[Name, Text] = Field(default_factory=dict, max_length=32)
     triggers: list[EmotionRule] = Field(default_factory=list, max_length=48)
 
     @model_validator(mode="after")
     def validate_types(self):
         if len(set(self.types)) != len(self.types) or self.initial not in self.types:
             raise ValueError("情绪类型须唯一且包含初始情绪")
-        if any(rule.emotion not in self.types for rule in self.triggers):
+        if not set(self.expressions) <= set(self.types) or any(
+            rule.emotion not in self.types for rule in self.triggers
+        ):
             raise ValueError("情绪触发规则引用了未声明类型")
         return self
 

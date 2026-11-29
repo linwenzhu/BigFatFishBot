@@ -10,10 +10,11 @@ from pydantic import BaseModel, Field, ValidationError
 from .messages import Message, split_text
 from .model import ChatModel, ModelUnavailable
 from .persona.config import Persona
+from .persona.dialogue import configured_events, interpret, state_instruction
 from .persona.manager import PersonaManager
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
-from .persona.state import PersonaState
+from .persona.state import EmotionEngine, PersonaState
 from .settings import Settings
 from .store import Store
 
@@ -100,7 +101,10 @@ class Bot:
             if not text:
                 return
             persona, _ = await self.personas.resolve(user)
-            limit = min(self.settings.max_input_chars, self.prompt_builder.input_limit(persona))
+            limit = min(
+                self.settings.max_input_chars,
+                self.prompt_builder.input_limit(persona) - len(state_instruction(persona)),
+            )
             if len(text) > limit:
                 reply = f"消息超过 {limit} 字符，请缩短后重发。"
             else:
@@ -210,14 +214,18 @@ class Bot:
         now = int(time.time())
         state = previous.advance(persona, text, now)
         prompt_data = state.prompt_data(persona, now)
-        prompt = self.prompt_builder.build(
+        instruction = state_instruction(persona)
+        prompt = self.prompt_builder.assemble(
             persona,
             text,
             history,
             (summary, preferences),
             prompt_data,
-        )
+            instruction=instruction,
+        ).messages
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
+        if instruction:
+            model_options["json_mode"] = True
         max_tokens = min(
             persona.model.max_tokens or self.settings.max_output_tokens,
             self.settings.max_output_tokens,
@@ -230,16 +238,28 @@ class Bot:
         except ModelUnavailable:
             log.warning("model_unavailable")
             return "模型暂时无法回复，请稍后重试。"
+        reply = result.text
+        if instruction:
+            reply, hint = interpret(result.text, text, configured_events(persona))
+            if not reply:
+                log.warning("persona_reply_protocol_invalid")
+                return "模型暂时无法回复，请稍后重试。"
+            if hint and state.emotion:
+                state = state.model_copy(
+                    update={
+                        "emotion": EmotionEngine(persona.emotion).suggest(state.emotion, hint, now)
+                    }
+                )
         accepted = await self.store.record_chat(
             user,
             persona.id,
             persona.version,
             text,
-            result.text,
+            reply,
             (self.model.name, result.prompt_tokens, result.completion_tokens),
             state_json=state.model_dump_json() if prompt_data else None,
         )
-        return result.text if accepted else ""
+        return reply if accepted else ""
 
     async def compact(self, user: str, *, persona: Persona | None = None) -> None:
         if persona is None:

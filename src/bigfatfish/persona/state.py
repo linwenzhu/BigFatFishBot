@@ -10,12 +10,16 @@ from .config import (
     StoryRules,
     normalize_phrase,
 )
+from .dialogue import Interaction
 
 
 class EmotionState(Config):
     mood: Name
     intensity: int = Field(0, ge=0, le=100)
     since: int = Field(0, ge=0)
+    trigger: str | None = Field(None, max_length=30)
+    secondary: Name | None = None
+    secondary_intensity: int = Field(0, ge=0, le=30)
 
 
 class EmotionEngine:
@@ -30,7 +34,51 @@ class EmotionEngine:
         intensity = round(state.intensity * remaining / self.rules.recovery_seconds)
         if intensity == 0:
             return EmotionState(mood=self.rules.initial)
-        return state.model_copy(update={"intensity": intensity})
+        return state.model_copy(
+            update={
+                "intensity": intensity,
+                "secondary_intensity": (
+                    round(state.secondary_intensity * remaining / self.rules.recovery_seconds)
+                    if state.secondary in self.rules.types
+                    else 0
+                ),
+            }
+        )
+
+    def suggest(
+        self,
+        state: EmotionState,
+        hint: Interaction,
+        now: int,
+    ) -> EmotionState:
+        current = self.effective(state, now)
+        if state.since and (
+            state.since == now or now - state.since < min(20, self.rules.hold_seconds)
+        ):
+            return state
+        rule = next((rule for rule in self.rules.triggers if rule.event == hint.event), None)
+        if rule is None:
+            return state
+        base = current.intensity if rule.emotion == current.mood else 0
+        desired = min(
+            rule.intensity, hint.intensity if hint.intensity is not None else rule.intensity
+        )
+        intensity = min(base + self.rules.max_step, max(base - self.rules.max_step, desired))
+        if not intensity:
+            return state
+        secondary = (
+            hint.secondary
+            if (hint.secondary in self.rules.types and hint.secondary != rule.emotion)
+            else None
+        )
+        return EmotionState(
+            mood=rule.emotion,
+            intensity=intensity,
+            since=now,
+            trigger=hint.event,
+            secondary=secondary,
+            secondary_intensity=min(intensity // 2, 15) if secondary else 0,
+        )
 
     def advance(self, state: EmotionState | None, text: str, now: int) -> EmotionState:
         current = self.effective(state, now)
@@ -41,7 +89,12 @@ class EmotionEngine:
                     continue
                 intensity = current.intensity if trigger.emotion == current.mood else 0
                 intensity = max(intensity, min(trigger.intensity, intensity + self.rules.max_step))
-                return EmotionState(mood=trigger.emotion, intensity=intensity, since=now)
+                return EmotionState(
+                    mood=trigger.emotion,
+                    intensity=intensity,
+                    since=now,
+                    trigger="configured_phrase",
+                )
         # Retain the original reference point so reads cannot extend the hold time.
         return state if state is not None and current.intensity else current
 
@@ -121,6 +174,13 @@ class PersonaState(Config):
         if self.emotion and (persona.emotion.triggers or persona.emotion.types != ["平静"]):
             current = EmotionEngine(persona.emotion).effective(self.emotion, now)
             data |= {"情绪": current.mood, "情绪强度": current.intensity}
+            if current.trigger:
+                data["情绪触发"] = current.trigger
+            if current.secondary and current.secondary_intensity:
+                data["次要情绪"] = current.secondary
+                data["次要情绪强度"] = current.secondary_intensity
+            if expression := persona.emotion.expressions.get(current.mood):
+                data["情绪表达"] = expression[:250]
         if self.relationship and (
             len(persona.relationship.stages) > 1
             or persona.relationship.initial != "初识"
