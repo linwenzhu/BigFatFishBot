@@ -1,10 +1,14 @@
 import asyncio
+import base64
+import fcntl
 import json
 import logging
+import os
 import re
 import time
 from collections import deque
 from contextlib import suppress
+from dataclasses import dataclass
 from getpass import getpass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,8 +23,9 @@ from openilink.types import MessageType, WeixinMessage
 from pydantic import BaseModel, SecretStr, field_validator
 
 from ..dispatcher import Dispatcher
-from ..files import atomic_write, private_dir, read_private
+from ..files import atomic_write, read_private
 from ..messages import Message
+from .ilink_realname import AuthorizationError, authorize_owner
 
 log = logging.getLogger(__name__)
 VERSION = "3.0.0/BigFatFishBot-0.1"
@@ -95,11 +100,24 @@ def read_credentials(path: Path) -> Credentials:
 
 
 def authorize(
-    http: httpx.Client, *, render=print_qrcode, read_pin=getpass, timeout: float = 480
+    http: httpx.Client,
+    *,
+    render=print_qrcode,
+    read_pin=getpass,
+    timeout: float = 480,
+    other_owner: bool = False,
+    require_pin: bool = False,
 ) -> Credentials:
+    ticket = authorize_owner(http, VERSION, render, timeout) if other_owner else None
     deadline = time.monotonic() + timeout
-    status = {}
-    for _ in range(3):
+    body = {"local_token_list": []}
+    if ticket:
+        body["bot_spam_ticket"] = ticket.value
+    if require_pin:
+        body["bot_spam_business_data"] = base64.b64encode(b'{"verify_pin":1}').decode()
+    for attempt in range(3):
+        if ticket and ticket.expires - time.time() <= (60 if attempt else 0):
+            raise AuthorizationError("实名授权票据已到期或即将到期，请从第一步重新开始。")
         qr = (
             http.post(
                 f"{DEFAULT_BASE_URL}/ilink/bot/get_bot_qrcode",
@@ -109,26 +127,42 @@ def authorize(
                     "AuthorizationType": "ilink_bot_token",
                     "X-WECHAT-UIN": random_wechat_uin(),
                 },
-                json={"local_token_list": []},
+                json=body,
                 timeout=15,
             )
             .raise_for_status()
             .json()
         )
-        if not qr.get("qrcode") or not qr.get("qrcode_img_content"):
-            raise ValueError("微信未返回可用二维码，请稍后重试或使用微信客服入口")
+        if not isinstance(qr, dict) or not all(
+            isinstance(qr.get(key), str) and qr[key].strip()
+            for key in ("qrcode", "qrcode_img_content")
+        ):
+            raise AuthorizationError("微信未返回可用二维码，请稍后重试或使用微信客服入口。")
+        if other_owner:
+            print("第 2 步：请由需要绑定的好友本人使用微信扫描此码并确认。", flush=True)
         render(qr["qrcode_img_content"])
         origin = DEFAULT_BASE_URL
         params = {"qrcode": qr["qrcode"]}
         scanned = False
         while time.monotonic() < deadline:
+            if ticket and time.time() >= ticket.expires:
+                raise AuthorizationError("实名授权票据已到期，请从第一步重新开始。")
             try:
                 status = (
                     http.get(
                         f"{origin}/ilink/bot/get_qrcode_status",
                         params=params,
                         headers=APP_HEADERS,
-                        timeout=min(35, max(0.1, deadline - time.monotonic())),
+                        timeout=min(
+                            35,
+                            max(
+                                0.1,
+                                min(
+                                    deadline - time.monotonic(),
+                                    ticket.expires - time.time() if ticket else 35,
+                                ),
+                            ),
+                        ),
                     )
                     .raise_for_status()
                     .json()
@@ -136,7 +170,11 @@ def authorize(
             except (httpx.TransportError, httpx.HTTPStatusError):
                 time.sleep(1)
                 continue
-            state = status.get("status", "")
+            if ticket and time.time() >= ticket.expires:
+                raise AuthorizationError("实名授权票据已到期，请从第一步重新开始。")
+            state = status.get("status") if isinstance(status, dict) else None
+            if not isinstance(state, str):
+                raise AuthorizationError("微信扫码接口返回无效状态。")
             if "need_verifycode" in state:
                 pin = read_pin("输入手机微信显示的验证码：").strip()
                 if not re.fullmatch(r"[0-9]{4,10}", pin):
@@ -167,21 +205,39 @@ def authorize(
             time.sleep(0.5)
         if time.monotonic() >= deadline:
             break
-    raise ValueError("微信扫码未完成。若平台要求异主实名授权，请使用微信客服入口。")
+    raise AuthorizationError("微信扫码未完成，请重新开始。")
 
 
-def login(root: Path, alias: str) -> Credentials:
+def login(
+    root: Path, alias: str, *, other_owner: bool = False, require_pin: bool = False
+) -> Credentials:
     path = account_file(root, alias)
+    existing_account = read_credentials(path) if path.exists() else None
     with httpx.Client(follow_redirects=False) as http:
-        account = authorize(http)
-    for existing in root.glob("*.json"):
-        if existing != path and read_credentials(existing).bot_id == account.bot_id:
-            raise ValueError(f"该微信已绑定到别名 {existing.stem}")
-    body = account.model_dump(exclude={"token"})
-    body["token"] = account.token.get_secret_value()
-    if path.exists() and read_credentials(path).bot_id != account.bot_id:
-        raise ValueError("该别名已有其他微信账户，请使用新别名")
-    atomic_write(path, json.dumps(body))
+        if other_owner or require_pin:
+            account = authorize(http, other_owner=other_owner, require_pin=require_pin)
+        else:
+            account = authorize(http)
+    fd = os.open(root / ".write.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        current = read_credentials(path) if path.exists() else None
+        if current != existing_account:
+            raise AuthorizationError("账号凭证已被另一进程更新，请重新开始。")
+        for existing in root.glob("*.json"):
+            if existing == path:
+                continue
+            peer = read_credentials(existing)
+            if peer.bot_id == account.bot_id or (peer.user_id and peer.user_id == account.user_id):
+                raise AuthorizationError(f"该微信已绑定到别名 {existing.stem}")
+        if current and (
+            current.bot_id != account.bot_id
+            or (current.user_id and account.user_id and current.user_id != account.user_id)
+        ):
+            raise AuthorizationError("该别名已有其他微信账户，请使用新别名。")
+        body = account.model_dump(exclude={"token"})
+        body["token"] = account.token.get_secret_value()
+        atomic_write(path, json.dumps(body))
     return account
 
 
@@ -286,33 +342,100 @@ async def poll(
 
 
 async def run_account(
-    path: Path, cursors: Path, dispatcher: Dispatcher, stop: asyncio.Event
+    path: Path,
+    cursors: Path,
+    dispatcher: Dispatcher,
+    stop: asyncio.Event,
+    *,
+    credential: Credentials | None = None,
 ) -> None:
-    account = read_credentials(path)
+    account = credential if credential is not None else read_credentials(path)
+    with httpx.Client(follow_redirects=False) as http:
+        client = Client(
+            token=account.token.get_secret_value(),
+            base_url=account.base_url,
+            version=VERSION,
+            http_doer=Transport(http),
+        )
+        try:
+            await poll(account.bot_id, client, cursors / path.stem, dispatcher, stop)
+        finally:
+            client.stop()
+
+
+@dataclass
+class RunningAccount:
+    bot_id: str
+    stop: asyncio.Event
+    task: asyncio.Task
+
+
+async def supervise_accounts(
+    directory: Path,
+    cursors: Path,
+    dispatcher: Dispatcher,
+    stop: asyncio.Event,
+    *,
+    interval: float = 2,
+    alias: str = "",
+) -> None:
+    workers: dict[Path, RunningAccount] = {}
+    attempted: dict[Path, tuple[int, int, int]] = {}
+
+    async def run(path: Path, credential: Credentials, account_stop: asyncio.Event) -> None:
+        try:
+            await run_account(path, cursors, dispatcher, account_stop, credential=credential)
+        except Exception as error:
+            log.error(
+                "ilink_account_stopped",
+                extra={"account_alias": path.stem, "error_type": type(error).__name__},
+            )
+
     async with asyncio.TaskGroup() as group:
-        with httpx.Client(follow_redirects=False) as http:
-            client = Client(
-                token=account.token.get_secret_value(),
-                base_url=account.base_url,
-                version=VERSION,
-                http_doer=Transport(http),
-            )
-            task = group.create_task(
-                poll(account.bot_id, client, cursors / path.stem, dispatcher, stop)
-            )
-            try:
-                await task
-            except OSError as error:
-                log.error("ilink_account_stopped", extra={"error_type": type(error).__name__})
-            finally:
-                client.stop()
-
-
-def accounts(root: Path) -> tuple[list[Path], Path]:
-    path = private_dir(root / "ilink")
-    cursors = private_dir(root / "ilink-cursors")
-    files = sorted(path.glob("*.json"))
-    identities = {read_credentials(file).bot_id for file in files}
-    if len(identities) != len(files):
-        raise ValueError("检测到重复绑定的微信账号")
-    return files, cursors
+        try:
+            while not stop.is_set():
+                signatures = {}
+                for path in sorted(directory.glob("*.json")):
+                    if alias and path.stem != alias:
+                        continue
+                    try:
+                        info = path.lstat()
+                    except FileNotFoundError:
+                        continue
+                    signatures[path] = (info.st_ino, info.st_mtime_ns, info.st_size)
+                for path, worker in list(workers.items()):
+                    if worker.task.done():
+                        workers.pop(path)
+                    elif signatures.get(path) != attempted.get(path):
+                        worker.stop.set()
+                for path in attempted.keys() - signatures.keys() - workers.keys():
+                    attempted.pop(path)
+                for path, revision in signatures.items():
+                    if path in workers or attempted.get(path) == revision:
+                        continue
+                    try:
+                        account_file(directory, path.stem)
+                        credential = read_credentials(path)
+                    except (OSError, ValueError) as error:
+                        attempted[path] = revision
+                        log.error(
+                            "ilink_account_invalid",
+                            extra={
+                                "account_alias": path.stem,
+                                "error_type": type(error).__name__,
+                            },
+                        )
+                        continue
+                    if any(worker.bot_id == credential.bot_id for worker in workers.values()):
+                        continue
+                    attempted[path] = revision
+                    account_stop = asyncio.Event()
+                    workers[path] = RunningAccount(
+                        credential.bot_id,
+                        account_stop,
+                        group.create_task(run(path, credential, account_stop)),
+                    )
+                await pause(stop, interval)
+        finally:
+            for worker in workers.values():
+                worker.stop.set()

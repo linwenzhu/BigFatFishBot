@@ -6,7 +6,7 @@
 
 项目目标是好友直接添加独立的普通微信号或普通 QQ 号，在原生私聊收取 DeepSeek 回复。两条普通账号渠道均待真人验收。下面的 ClawBot 和微信客服是现有独立渠道。普通账号候选、阻塞和测试条件见 [渠道可行性](docs/channel-feasibility.md)。
 
-本轮已在 Mac 验收 iLink 扫码、真实收发、管理员和模型对话，并配置 macOS 登录时后台启动。查看 [iLink 真实验收与本机运维](docs/wechat-live-acceptance.md)。
+本机 iLink 的单用户真实对话和后台运行已验收。第二个微信账号已完成异主扫码、审批、隐私同意及长轮询连接。完整状态见 [微信多人验收](docs/wechat-multiuser-acceptance.md) 和 [单用户验收与本机运维](docs/wechat-live-acceptance.md)。
 
 ## 选择现有微信入口
 
@@ -43,8 +43,8 @@ uv run --locked bigfatfish model-probe
 1. 运行 `uv run --locked bigfatfish ilink-login owner`。用自己的微信扫描终端二维码，在手机上确认授权。若微信手机端显示验证码，将数字输入终端。
 2. 运行 `./scripts/verify-wechat.sh --channel ilink --alias owner`。在手机微信的「微信 ClawBot」会话发送 `/ping`。应收到 `pong` 和申请编号。验证模式只回复 `/ping`，消费渠道更新并保存游标。停止验证模式后再运行机器人。
 3. 将自己的编号填入 `.env` 的 `ADMIN_IDS`，使用 JSON 数组格式。运行 `./scripts/start-macos.sh --channel ilink`。
-4. 为第二个微信账号运行 `uv run --locked bigfatfish ilink-login friend1`，给对应好友单独扫码。扫码和机器人进程共用实例锁，新增账号或续期前需停止运行进程。重新启动后同一进程连接所有已绑定账号。
-5. 若日志出现 `ilink_session_expired`，按 `account_alias` 指定原别名重新扫码。只有微信返回相同的 bot ID 时才会重用该别名。遇到平台异主实名授权要求时，可改用微信客服入口。
+4. 为第二个微信账号运行 `uv run --locked bigfatfish ilink-login friend1 --other-owner`。运营者先用已开通微信支付实名的微信扫描第一张码，好友再扫描第二张码。需要主动请求手机验证码时附加 `--require-pin`。凭证保存后，已运行的新版服务自动连接新增账号。
+5. 若日志出现 `ilink_session_expired`，根据 `account_alias` 使用原别名重新扫码。同一别名仅能续期同一平台账号。若平台不向该好友提供 ClawBot 授权，可配置微信客服作为共享入口。
 
 ### 微信客服共享链接
 

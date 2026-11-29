@@ -25,3 +25,10 @@
 - 隔离临时 SQLite 用真实 DeepSeek 验证人格、压缩回忆和双测试用户隔离。
 - LuckyLillia 两个固定版本 npm 包已核对 SHA-512、声明的发布来源及原生架构。0 条 npm 已知公告不覆盖原生组件。补充 Lagrange、acidify、SnowCatQQ，保留 OneBot 11，暂无获准且达到安全门槛的 QQ 实号网关。
 - 详见 docs/wechat-live-acceptance.md、docs/qq-gateway-security-review.md 和 TEST_REPORT.md。
+
+## 微信多人验收与 QQ Milky 审阅（2026-11-29）
+
+- 根据腾讯官方协议实现异主实名票据、好友扫码、可选 PIN 和原子凭证持久化。新版后台独立管理每个 iLink 账号，支持加入和续期时只切换该账号。
+- 两个微信账号已真实绑定并连入同一后台，两台手机分别验证四轮真实 DeepSeek 私聊和上下文隔离。两路重启复连通过。修复压缩遗漏用户明确要求记住的代号后，用两份专项聊天复验独立长期记忆。验收状态见 [微信多人验收](docs/wechat-multiuser-acceptance.md)。企业微信客服共享链接仍待实际主体与公网配置。
+- QQ 已审阅 acidify/Yogurt、Lagrange.Milky 和 LuckyLilliaBot 分发链。优先核查 acidify/Yogurt，备用 Lagrange.Milky。平台许可和外部签名仍阻塞实号试验。详见 [QQ Milky 调研](docs/qq-milky-research.md)。
+- 全量自动化 30 项通过，Ruff lint 和格式检查通过。见 [测试报告](TEST_REPORT.md)。

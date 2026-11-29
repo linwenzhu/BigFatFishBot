@@ -2,14 +2,14 @@
 
 调研日期 2026-11-29（北京时间）。BigFatFishBot 的目标是各有一个独立普通账号，好友在微信或 QQ 中搜索账号或扫描普通好友二维码，然后直接私聊并收到 DeepSeek 回复。好友可使用原有官方客户端。ClawBot、企业微信客服、公众号和官方 QQ 机器人属于其他入口，普通账号验收以本页证据表为准。
 
-本轮暂停普通个人微信接入，优先完成现有 [iLink 正式验收](wechat-live-acceptance.md)。QQ 继续按普通号门槛评估，新增证据见 [QQ 供应链审阅](qq-gateway-security-review.md)。
+普通个人微信接入继续暂停。现有 [iLink 多人验收](wechat-multiuser-acceptance.md) 已有真实异主绑定证据。QQ 继续按普通号门槛评估，新增证据见 [QQ Milky 调研](qq-milky-research.md)。下表记录独立普通账号渠道。
 
 ## 决策
 
 | 方向 | 技术候选 | 本轮结论 |
 | --- | --- | --- |
 | 普通微信 | 优先验证 macOS 原生 AX，dustin573 提供侧栏和消息读写参考，wx-gui 可用于交叉核查；备用 Windows wxauto4 / Plus | GUI 有潜在读写能力。当前构建、稳定身份、锁屏/睡眠和断线恢复尚未通过验证。未经平台授权的 UI 自动化受微信协议限制。 |
-| 普通 QQ | 保留 OneBot 11。NapCatQQ 是历史参考，维护候选为 LuckyLilliaBot v9 + 独立 NTQQ/OneBot 插件 | 官方 NapCatQQ 已宣布结束。替代网关的插件及依赖来源、平台许可、账号登录和真实双向通信仍需确认。 |
+| 普通 QQ | 优先核查 acidify/Yogurt 的 Milky，备用 Lagrange.Milky。LuckyLilliaBot v9 与 OneBot 11 保留为条件性候选 | 官方 NapCatQQ 已宣布结束。外部签名、原生组件、平台许可、账号登录和双向通信仍需确认，暂无生产候选。 |
 
 详细证据见 [普通微信调研](personal-wechat-research.md) 和 [QQ 调研](qq-research.md)。
 
@@ -43,6 +43,6 @@
 
 ## 预计改动
 
-仅开展本轮调研和宿主检查。之后两渠道可分别落到 `src/bigfatfish/channels/personal_wechat.py` 和 `src/bigfatfish/channels/onebot.py`。将真实事件映射到现有 `Message(channel, account, sender, message_id, text, reply)`，经 `Dispatcher` 进入 `Bot`。新增渠道适配器专属的健康状态、退出处理、凭证配置和少量 CLI 参数。保持 DeepSeek、SQLite、审批权限、数据同意、记忆、用户内顺序、全局并发及核心去重的原接口。
+仅开展本轮调研和宿主检查。普通微信恢复研究后再考虑 `src/bigfatfish/channels/personal_wechat.py`。QQ 达到实号试验门槛后，按选用的协议新增 Milky 或 OneBot 11 适配器。将真实事件映射到现有 `Message(channel, account, sender, message_id, text, reply)`，经 `Dispatcher` 进入 `Bot`。新增渠道适配器专属的健康状态、退出处理、凭证配置和少量 CLI 参数。保持 DeepSeek、SQLite、审批权限、数据同意、记忆、用户内顺序、全局并发及核心去重的原接口。
 
-微信的单桌面读写采用串行锁，稳定会话标识及发送前二次核验是前提。微信无平台消息 ID 时需验证能否以本地重叠窗口持久跟踪，无法区分重复文本或恢复漏收时不应启用自动回复。QQ 使用 `self_id/user_id/message_id`，过期重登、WS 身份复核、未知结果和重放分别设测试。两套适配器各安排单元和回归测试，发布状态只由上面的普通好友真人验收决定。
+微信的单桌面读写采用串行锁，稳定会话标识及发送前二次核验是前提。微信无平台消息 ID 时需验证能否以本地重叠窗口持久跟踪，无法区分重复文本或恢复漏收时不应启用自动回复。QQ 的 Milky 私聊使用 `self_id/peer_id/message_seq`，OneBot 11 私聊使用 `self_id/user_id/message_id`。过期重登、WS 身份复核、发送结果未知和重放分别测试。两套适配器各安排单元和回归测试，发布状态只由上面的普通好友真人验收决定。

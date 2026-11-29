@@ -160,10 +160,11 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
         loop.add_signal_handler(sig, stop.set)
 
     if channel in {"ilink", "both"}:
-        files, cursors = ilink.accounts(settings.data_dir)
-        if alias:
-            files = [path for path in files if path.stem == alias]
-        if not files:
+        ilink_directory = private_dir(settings.data_dir / "ilink")
+        cursors = private_dir(settings.data_dir / "ilink-cursors")
+        if alias and not ilink.account_file(ilink_directory, alias).is_file():
+            raise ValueError("指定的 iLink 账号尚未授权")
+        if not any(ilink_directory.glob("*.json")):
             raise ValueError("无 iLink 凭证，请运行 bigfatfish ilink-login <别名> 后扫码")
     if channel in {"wecom", "both"}:
         wecom.wecom_config(settings)
@@ -193,17 +194,6 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
             callback = Bot(settings, store, model).handle
         dispatcher = Dispatcher(callback, settings.queue_size, settings.merge_seconds)
 
-        async def ilink_service() -> None:
-            async with asyncio.TaskGroup() as group:
-                for path in files:
-                    group.create_task(ilink.run_account(path, cursors, dispatcher, stop))
-            if not stop.is_set():
-                if channel == "ilink":
-                    print("所有 iLink 账号均已退出，请检查日志并重新扫码。", file=sys.stderr)
-                    stop.set()
-                    raise RuntimeError("ilink_accounts_stopped")
-                log.error("ilink_accounts_stopped")
-
         if verify:
             print(
                 "微信连通性验证已启动。在渠道私聊中发送 /ping，收到 pong 后按 Ctrl+C。", flush=True
@@ -213,7 +203,17 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
             async with asyncio.TaskGroup() as group:
                 tasks = []
                 if channel in {"ilink", "both"}:
-                    tasks.append(group.create_task(ilink_service()))
+                    tasks.append(
+                        group.create_task(
+                            ilink.supervise_accounts(
+                                ilink_directory,
+                                cursors,
+                                dispatcher,
+                                stop,
+                                alias=alias,
+                            )
+                        )
+                    )
                 if channel in {"wecom", "both"}:
                     tasks.append(group.create_task(wecom.run(settings, dispatcher, stop)))
                 if channel == "console":
@@ -259,6 +259,10 @@ def main() -> int:
     verify.add_argument("--alias", default="")
     login = commands.add_parser("ilink-login")
     login.add_argument("alias")
+    login.add_argument(
+        "--other-owner", action="store_true", help="先由运营者实名授权，再由好友扫码"
+    )
+    login.add_argument("--require-pin", action="store_true", help="请求微信在绑定时要求手机验证码")
     commands.add_parser("init-db")
     commands.add_parser("model-probe")
     saved = commands.add_parser("backup")
@@ -284,11 +288,17 @@ def main() -> int:
             backup(data / "bot.sqlite3", args.destination)
             print(f"备份已创建 {args.destination}")
             return 0
+        if phase == "ilink-login":
+            ilink.login(
+                private_dir(data / "ilink"),
+                args.alias,
+                other_owner=args.other_owner,
+                require_pin=args.require_pin,
+            )
+            print(f"已保存账号 {args.alias} 的授权凭证。")
+            return 0
         with instance_lock(data):
-            if phase == "ilink-login":
-                ilink.login(private_dir(data / "ilink"), args.alias)
-                print(f"已保存账号 {args.alias} 的授权凭证。")
-            elif phase == "init-db":
+            if phase == "init-db":
                 asyncio.run(init_db(data / "bot.sqlite3"))
             elif phase == "run":
                 if args.demo and args.channel != "console":

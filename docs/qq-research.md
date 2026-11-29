@@ -1,6 +1,6 @@
-# 普通 QQ 号与 OneBot 11 接入调研
+# 普通 QQ 号接入调研
 
-调研日期 2026-11-29（北京时间）。新增的发布证明、原生组件、Lagrange 和 NapCat 继任证据见 [第二轮供应链审阅](qq-gateway-security-review.md)。目标账号是能通过 QQ 号或普通好友二维码添加的个人 QQ。OneBot 11 位于机器人和接入端之间，对方使用普通 QQ 客户端。平台授权与接入端供应链均是实号试验的前置条件。
+调研日期 2026-11-29（北京时间）。当前选型和证据见 [QQ Milky 调研](qq-milky-research.md)，历史发布审阅见 [第二轮供应链审阅](qq-gateway-security-review.md)。目标账号是能通过 QQ 号或普通好友二维码添加的个人 QQ。Milky 和 OneBot 11 都位于机器人和接入端之间，对方使用普通 QQ 客户端。平台授权与接入端供应链均是实号试验的前置条件。
 
 ## 候选项目
 
@@ -29,4 +29,4 @@ GitHub 安全公告 GHSA-hwvp-2633-86vg 点名旧 scope 的 `@luckylillia/plugin
 
 本机 macOS 26.6.2（25G83）arm64，QQ 7.0.0（52194），客户端为 arm64/x86_64 Universal。Docker Desktop 4.97.0、引擎 29.9.2、`desktop-linux` 返回 `linux/aarch64`。使用本机已有 Docker 官方 Redis 镜像执行无联网、只读的 `/bin/uname -sm`，实测输出 `Linux aarch64`。这证明 Apple Silicon 上的 Linux 容器宿主可用。没有启动任何 QQ 网关，未进行独立账号登录、普通好友收发、重启恢复或云服务器实机测试。
 
-在现有候选中，OneBot 11 是推荐的接入边界。NapCatQQ 仅作历史基线。平台允许且插件供应链可复核后，优先选择 LuckyLilliaBot v9 的普通 NTQQ 路径做受控试验；Linux ARM64 可作为 Mac 容器起步环境，随后复验目标 Linux 云主机。若其来源或兼容性仍无法复核，暂停真实账号接入，保留 OneBot 设计等待有可验来源的实现。后续改动限于 `src/bigfatfish/channels/onebot.py`、少量设置与启动接线、回归测试。验收步骤见 [渠道可行性](channel-feasibility.md)。
+本轮优先核查 acidify/Yogurt 的 Milky，备用为 Lagrange.Milky。LuckyLilliaBot v9 及 OneBot 11 仍是条件性候选。NapCatQQ 作为历史基线保留。实号试验先确认签名服务和原生组件的可信来源、平台许可及数据边界。后续按最终选择增加 Milky 或 OneBot 11 适配器、必要的启动配置和回归测试。验收步骤见 [渠道可行性](channel-feasibility.md)。

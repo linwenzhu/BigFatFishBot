@@ -103,8 +103,11 @@ async def test_compression_reset_and_forget(tmp_path):
     async with Store.open(tmp_path / "db") as db:
         app = Harness(db, history_turns=2, compress_after_turns=2)
         user = await app.approve_and_consent("friend")
-        for text in ("one", "two", "three", "four"):
+        for text in ("请记住本次约定的代号是纸飞机", "two", "three", "four"):
             await app.send("friend", text)
+        summary_prompt = app.model.calls[-1]
+        assert "用户明确要求记住的非敏感事实" in summary_prompt[0]["content"]
+        assert "纸飞机" in summary_prompt[-1]["content"]
         assert await db.memory(user) == ("旧对话摘要", "使用中文")
         assert [row[1] for row in await db.history(user, 10)] == ["three", "four"]
         assert await db.usage(user) == (5, 22, 16)
