@@ -282,3 +282,45 @@ async def test_ilink_retries_http_errors_then_fences_expired_session(tmp_path, m
         await ilink.poll("bot", sdk, checkpoint, dispatcher, asyncio.Event())
     assert delays == [2, 0.25]
     assert read_private(checkpoint) == "after-retry"
+
+
+async def test_ilink_restart_uses_each_accounts_own_checkpoint(tmp_path, monkeypatch):
+    saved = tmp_path / "cursors"
+    saved.mkdir()
+    ilink.atomic_write(saved / "owner", "resume-first")
+    ilink.atomic_write(saved / "friend", "resume-second")
+    requested = set()
+
+    async def handle(batch):
+        pytest.fail("expired sessions never emit chat messages")
+
+    def transport(request):
+        data = json.loads(request.content)
+        token = request.headers["Authorization"]
+        requested.add((token, data["get_updates_buf"]))
+        return httpx.Response(200, json={"errcode": -14})
+
+    real_client = httpx.Client
+
+    def client(**kwargs):
+        return real_client(transport=httpx.MockTransport(transport), **kwargs)
+
+    root = tmp_path / "accounts"
+    root.mkdir(mode=0o700)
+    first = ilink.Credentials(token="test-first", bot_id="bot-first")
+    second = ilink.Credentials(token="test-second", bot_id="bot-second")
+    credentials = iter([first, second])
+    monkeypatch.setattr(ilink, "authorize", lambda _: next(credentials))
+    monkeypatch.setattr(ilink.httpx, "Client", client)
+    ilink.login(root, "owner")
+    ilink.login(root, "friend")
+    dispatcher = Dispatcher(handle, 8, 0)
+    stop = asyncio.Event()
+    await asyncio.gather(
+        ilink.run_account(root / "owner.json", saved, dispatcher, stop),
+        ilink.run_account(root / "friend.json", saved, dispatcher, stop),
+    )
+    assert requested == {
+        ("Bearer test-first", "resume-first"),
+        ("Bearer test-second", "resume-second"),
+    }
