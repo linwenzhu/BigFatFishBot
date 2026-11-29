@@ -22,7 +22,12 @@ class ChatModel(Protocol):
     name: str
 
     async def complete(
-        self, messages: list[ChatCompletionMessageParam], *, max_tokens: int
+        self,
+        messages: list[ChatCompletionMessageParam],
+        *,
+        max_tokens: int,
+        temperature: float | None = None,
+        top_p: float | None = None,
     ) -> Completion: ...
 
 
@@ -37,8 +42,18 @@ class DeepSeek:
         )
 
     async def complete(
-        self, messages: list[ChatCompletionMessageParam], *, max_tokens: int
+        self,
+        messages: list[ChatCompletionMessageParam],
+        *,
+        max_tokens: int,
+        temperature: float | None = None,
+        top_p: float | None = None,
     ) -> Completion:
+        parameters = {}
+        if temperature is not None:
+            parameters["temperature"] = temperature
+        if top_p is not None:
+            parameters["top_p"] = top_p
         try:
             async with asyncio.timeout(self.timeout):
                 result = await self.client.chat.completions.create(
@@ -46,6 +61,7 @@ class DeepSeek:
                     messages=messages,
                     max_tokens=max_tokens,
                     extra_body={"thinking": {"type": "disabled"}},
+                    **parameters,
                 )
         except (APIError, TimeoutError, ValueError, TypeError) as error:
             raise ModelUnavailable(type(error).__name__) from None
