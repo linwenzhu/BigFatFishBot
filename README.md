@@ -1,0 +1,108 @@
+# BigFatFishBot 大肥鱼机器人
+
+在微信私聊中使用 DeepSeek。每个用户独立审批、授权存储、保有对话和长期偏好。机器人由 Python 3.12 和 SQLite 运行，可在 macOS 启动或部署到 Linux systemd。
+
+## 选择微信入口
+
+| 入口 | 好友如何使用 | 服务端所需 |
+| --- | --- | --- |
+| 微信客服 | 点开同一个客服链接或扫同一个客服二维码，在微信私聊里先发消息 | 企业微信管理员配置 API 权限、客服账号、可信 IP 和公网 HTTPS 回调 |
+| 微信 ClawBot | 每位好友单独扫码，随后打开自己微信里的「微信 ClawBot」会话 | 用户有 ClawBot 功能，同一进程运行多个账号，无需公网回调 |
+
+给你的个人微信账号发送普通好友消息不会触发机器人。希望分享一个入口时，选择微信客服。两个渠道可以同时开启，同一个人在不同渠道拥有各自独立的审批和记忆。参见 [微信接入调研](docs/wechat-research.md)。
+
+## macOS 本地启动
+
+在项目目录运行以下命令。将真实 Key 写进本地 `.env`，文件权限需为 0600。
+
+```sh
+uv sync --locked
+umask 077
+cp -n .env.example .env
+chmod 600 .env
+./scripts/init-db.sh
+uv run --locked bigfatfish model-probe
+```
+
+`model-probe` 发起一次计费很小的真实请求，只打印模型和 token 数。没有 Key 时可先用离线模式体验本地流程及文件写入。
+
+```sh
+./scripts/start-macos.sh --channel console --demo
+```
+
+在终端依次输入 `/help`、`/consent`、一条聊天消息和 `/quit`。演练数据位于 `data/demo`。
+
+### iLink 授权
+
+1. 运行 `uv run --locked bigfatfish ilink-login owner`。用自己的微信扫描终端二维码，在手机上确认授权。若微信手机端显示验证码，将数字输入终端。
+2. 运行 `./scripts/verify-wechat.sh --channel ilink --alias owner`。在手机微信的「微信 ClawBot」会话发送 `/ping`。应收到 `pong` 和申请编号。验证模式只回复 `/ping`，消费渠道更新并保存游标。停止验证模式后再运行机器人。
+3. 将自己的编号填入 `.env` 的 `ADMIN_IDS`，使用 JSON 数组格式。运行 `./scripts/start-macos.sh --channel ilink`。
+4. 为第二个微信账号运行 `uv run --locked bigfatfish ilink-login friend1`，给对应好友单独扫码。扫码和机器人进程共用实例锁，新增账号或续期前需停止运行进程。重新启动后同一进程连接所有已绑定账号。
+5. 若日志出现 `ilink_session_expired`，按 `account_alias` 指定原别名重新扫码。只有微信返回相同的 bot ID 时才会重用该别名。遇到平台异主实名授权要求时，可改用微信客服入口。
+
+### 微信客服共享链接
+
+1. 企业微信管理员在管理后台创建或选择「微信客服」账号，开启 API 管理。准备企业 ID、客服 Secret、客服账号 ID、事件回调 Token 和 EncodingAESKey。在允许的应用或接口配置中授权该客服账号，按后台要求配置服务器的公网出口可信 IP。
+2. 把值分别填入 `WECOM_CORP_ID`、`WECOM_SECRET`、`WECOM_ACCOUNT_IDS`、`WECOM_CALLBACK_TOKEN` 和 `WECOM_ENCODING_AES_KEY`。`WECOM_ACCOUNT_IDS` 使用 JSON 数组。
+3. 将公网 HTTPS 的 `/wecom/callback` 转发到 `127.0.0.1:8080`，可参考 [Caddy 配置](deploy/Caddyfile.example)。仅转发回调路径，关闭该路径的访问日志，避免记录签名和回调参数。启动 `./scripts/verify-wechat.sh --channel wecom`，随后在企微后台保存回调配置。
+4. 从微信客服后台获取客服链接或二维码并发给好友。企业需要让客服账号保持在 API 可回复的接待状态。用两台手机打开同一客服入口，各自发送 `/ping`，应分别收到 `pong` 和不同的编号。
+5. 把你的编号加入 `ADMIN_IDS`。退出验证模式，运行 `./scripts/start-macos.sh --channel wecom`。需要同时连接 ClawBot 时改为 `--channel both`。
+
+微信客服每次用户开口后最多可发送 5 条，回复窗口通常为 48 小时。机器人按 UTF-8 字节分段，最多发送 5 段，超出时在末尾标注。第一版处理文字消息。iLink 与微信客服的真人验收结果见 [测试报告](TEST_REPORT.md)。
+
+## 审批、同意和命令
+
+好友在私聊发 `/status`，把返回的编号给你。作为管理员，在自己的机器人私聊中使用 `/allow <编号>`。好友阅读隐私说明并发 `/consent` 后即可聊天。首次直接输入 `/consent` 会先返回说明，再输入一次才会记录同意。管理员自己的聊天也需要存储同意。
+
+| 命令 | 用途 |
+| --- | --- |
+| `/help` | 查看命令和数据处理说明 |
+| `/status` | 查看申请编号、准入和存储同意 |
+| `/consent` | 同意存储并启用聊天 |
+| `/reset` | 清空近期上下文，保留长期摘要和偏好 |
+| `/forget` | 删除聊天、摘要、偏好和个人用量，撤回存储同意 |
+| `/model` | 显示当前模型，由环境变量配置 |
+| `/usage` | 查看个人用量 |
+| `/users [页码]`、`/allow <编号>`、`/block <编号>`、`/usage all` | 管理员查看、审批、封禁和全局用量 |
+
+应用先校验管理员编号再执行命令。好友数据按渠道、机器人账号和发送者隔离。连续文字合并后作为一次处理，同一用户依到达顺序执行，不同用户可同时处理。用户发送的内容在同意之前不会保存为聊天记录或发给 DeepSeek。审批和去重保留必要的派生标识，去重记录保留 7 天，访问控制状态在 `/forget` 后继续有效。日志记录事件和错误类型。
+
+## Linux 部署
+
+在支持 systemd 的 Linux 服务器上安装可供系统用户运行的 Python 3.12 与 uv。克隆本仓库到部署目录，再执行：
+
+```sh
+sudo env "PATH=$PATH" ./scripts/deploy-linux.sh
+sudoedit /etc/bigfatfishbot/bot.env
+sudo systemctl enable --now bigfatfishbot@wecom.service
+sudo journalctl -u bigfatfishbot@wecom.service -f
+```
+
+服务账号为 `bigfatfishbot`，应用位于 `/opt/bigfatfishbot`，运行数据位于 `/var/lib/bigfatfishbot`。服务名的实例参数可选 `ilink`、`wecom` 或 `both`。同一数据目录只启动一个实例。用 `ilink` 或 `both` 时先扫码，已有同一目录下的服务需先停止。
+
+```sh
+sudo -u bigfatfishbot env DATA_DIR=/var/lib/bigfatfishbot \
+  /opt/bigfatfishbot/.venv/bin/bigfatfish ilink-login owner
+```
+
+部署后先用两部手机执行真实验收。两账号各发一条标记消息，确认回复与记忆互不串线。再检查审批、同意、长回复、`/forget`、重启续传以及停机后的再次连接。企业微信配置了 HTTPS 代理时，内部可用 `curl --fail http://127.0.0.1:8080/healthz` 检查 HTTP 监听。
+
+## 备份和运行维护
+
+macOS 运行 `./scripts/backup-db.sh`，或传入自定义的备份文件路径。可以在机器人运行期间完成 SQLite 一致性备份，脚本校验完整性并原子生成权限为 0600 的文件。Linux 可用服务账号执行：
+
+```sh
+sudo -u bigfatfishbot env DATA_DIR=/var/lib/bigfatfishbot \
+  /opt/bigfatfishbot/.venv/bin/bigfatfish backup \
+  "/var/lib/bigfatfishbot/backups/bot-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+```
+
+建议由管理员按使用场景设置备份保留周期，例如 7 天。旧备份会保留创建时存在的数据。恢复时先停止服务，把现有数据库及同名 WAL/SHM 移到私有归档位置，再以 0600 权限和正确服务账号所有权将备份复制为 `bot.sqlite3`，确认完整性后启动服务。凭证和渠道断点存放于数据目录的独立子目录，应单独加密保管。数据库和备份包含聊天内容，依赖系统文件权限和磁盘保护。
+
+处理在入站去重记录持久化后开始，渠道游标在处理完成后写入。若进程恰好在模型或平台调用期间中断，部分消息可能需要用户重发。该策略限制重复推理和重复发送。网络接收错误会退避，发送失败会记录错误并停止后续分段，避免向用户连发不完整回复。升级前停止服务并备份数据库。
+
+```sh
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked pytest
+```

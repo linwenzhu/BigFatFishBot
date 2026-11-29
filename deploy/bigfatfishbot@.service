@@ -1,0 +1,27 @@
+[Unit]
+Description=BigFatFishBot WeChat AI service (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=bigfatfishbot
+Group=bigfatfishbot
+WorkingDirectory=/opt/bigfatfishbot
+Environment=DATA_DIR=/var/lib/bigfatfishbot
+EnvironmentFile=/etc/bigfatfishbot/bot.env
+ExecStart=/opt/bigfatfishbot/.venv/bin/bigfatfish run --channel %i
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=100s
+UMask=0077
+StateDirectory=bigfatfishbot
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

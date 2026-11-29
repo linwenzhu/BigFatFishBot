@@ -1,0 +1,5 @@
+bot.example.com {
+    @wechat path /wecom/callback
+    reverse_proxy @wechat 127.0.0.1:8080
+    respond 404
+}
