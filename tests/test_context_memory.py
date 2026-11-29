@@ -48,3 +48,19 @@ async def test_memory_commands_scope_conflict_correction_and_forget(tmp_path):
         assert await store.user(user) == ("allowed", False)
         assert "已记录同意" in await app.send("alpha", "/consent")
         assert "暂无" in await app.send("alpha", "/memories")
+
+
+async def test_layered_context_recall_and_card_profile_ablation(tmp_path):
+    async with Store.open(tmp_path / "db") as store:
+        app = Harness(store, persona_test_mode=True)
+        first = await app.approve_and_consent("alpha")
+        await app.approve_and_consent("beta")
+        await app.send("alpha", "/remember 代号=石花钥匙")
+        await app.send("beta", "/remember 代号=晴窗")
+        text = "你还知道我的暗号吗"
+        await app.send("alpha", text)
+        context = str(app.model.calls[-1])
+        assert "石花钥匙" in context and "晴窗" not in context
+        role, _ = await app.bot.personas.resolve(first)
+        await app.bot.chat(first, text, persona=role.model_copy(update={"context_profile": "card"}))
+        assert "石花钥匙" not in str(app.model.calls[-1])

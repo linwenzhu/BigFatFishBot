@@ -277,6 +277,15 @@ class Bot:
             max(keep, style.catchphrase_interval if style.catchphrases else keep),
             persona_id=persona.id,
         )
+        layered = (
+            await self.memories.recall(user, persona.id, text, history)
+            if persona.context_profile == "layered"
+            else []
+        )
+        if persona.context_profile == "card":
+            summary, preferences = "", ""
+        elif summary or preferences:
+            layered = [item for item in layered if item.kind != "legacy"]
         saved_state = await self.store.persona_state(user, persona.id)
         try:
             previous = (
@@ -310,6 +319,7 @@ class Bot:
                 prompt_data,
                 instruction=additional,
                 json_history=structured,
+                layered=layered,
             ).messages
 
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})

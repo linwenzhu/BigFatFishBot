@@ -281,6 +281,7 @@ class Persona(Config):
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)] = ""
     enabled: bool = True
     test_only: bool = False
+    context_profile: Literal["layered", "card"] = "layered"
     core: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3600)] = ""
     voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1800)] = ""
     profile: dict[Section, Annotated[dict[str, Fact], Field(max_length=64)]] = Field(

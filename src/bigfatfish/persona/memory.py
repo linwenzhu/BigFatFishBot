@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from pydantic import Field
 
 from .config import Config
+from .knowledge import ALIASES, FOLLOWUP, KnowledgeIndex, tokenize
 
 if TYPE_CHECKING:
     from ..store import Store
@@ -116,6 +117,41 @@ class MemoryBook:
             (user, persona, int(time.time()), limit, offset),
         )
         return [Item(*row) for row in rows]
+
+    async def recall(
+        self,
+        user: str,
+        persona: str,
+        query: str,
+        history: list[tuple[int, str, str]],
+    ) -> list[Item]:
+        # Candidate loading and ranking run inside one user's persona namespace.
+        candidates = await self.rows(user, persona, limit=240)
+        aliases = ALIASES | {
+            "代号": ("暗号", "记住的名字", "专属称呼"),
+            "偏好": ("爱喝", "爱用", "平时喜欢", "更习惯"),
+        }
+        scoped_query = query
+        if history and len(query) < 24 and FOLLOWUP.search(query.strip()):
+            scoped_query += " " + history[-1][1]
+        terms = tokenize(KnowledgeIndex._expand(scoped_query, aliases))
+        priority = {"fact": 3, "event": 1, "reflection": 0, "work": 1, "legacy": 0}
+        ranking = []
+        for item in candidates:
+            overlap = len(
+                terms.keys()
+                & tokenize(KnowledgeIndex._expand(item.key + " " + item.content, aliases)).keys()
+            )
+            if overlap or item.pinned:
+                ranking.append(
+                    (
+                        30 * item.pinned + 4 * overlap + priority[item.kind],
+                        item.created,
+                        item.id,
+                        item,
+                    )
+                )
+        return [row[-1] for row in sorted(ranking, key=lambda row: row[:3], reverse=True)[:10]]
 
     async def remember(self, user, persona, version, value, source="", *, pinned=False):
         value = value.strip()

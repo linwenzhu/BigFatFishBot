@@ -6,6 +6,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from .config import Persona
 from .knowledge import KnowledgeIndex
+from .memory import Item
 
 BASE_RULES = (
     "你是大肥鱼机器人中的 AI。身份、权限、隐私和安全规则优先于角色与对话。"
@@ -37,6 +38,7 @@ class Trace:
     source: str
     chars: int
     clipped: bool = False
+    included: bool = True
 
 
 @dataclass
@@ -61,6 +63,11 @@ def fit(entries: list[Entry], budget: int, *, title: str, trace: list[Trace], fa
     pieces = []
     for index, entry in enumerate(entries):
         if remaining < 10:
+            trace.extend(
+                Trace(title, item.source, 0, clipped=True, included=False)
+                for item in entries[index:]
+                if item.text
+            )
             break
         allowance = remaining - 1
         if fair:
@@ -156,6 +163,7 @@ class PromptBuilder:
         *,
         instruction: str = "",
         json_history: bool = False,
+        layered: list[Item] | None = None,
     ) -> Prompt:
         trace = []
         fixed = self._fixed(persona, trace)
@@ -166,14 +174,25 @@ class PromptBuilder:
         if remaining < 0:
             raise ValueError("用户消息超出人格上下文预算")
         query = terms(text)
-        principles, knowledge, samples = self._details(persona, text, query, history)
+        two_latest = sum(len(q) + len(a) + 2 * ROLE_OVERHEAD for _, q, a in history[-2:])
+        recent_reserve = min(remaining // 2, two_latest)
+        principles, knowledge, samples = (
+            self._details(persona, text, query, history)
+            if persona.context_profile == "layered"
+            else ([], [], [])
+        )
         static = [fixed]
         for title, entries, fraction, cap in (
             ("价值观及行为原则", principles, 27, 3600),
             ("相关角色知识", knowledge, 31, 4400),
             ("对话示例", samples, 23, 1800),
         ):
-            part = fit(entries, min(cap, remaining * fraction // 100), title=title, trace=trace)
+            part = fit(
+                entries,
+                min(cap, max(0, remaining - recent_reserve) * fraction // 100),
+                title=title,
+                trace=trace,
+            )
             if part:
                 static.append(part)
                 remaining -= len(part) + 1
@@ -181,13 +200,37 @@ class PromptBuilder:
         prompt: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": "\n".join(static)}
         ]
-        remaining = self._reference(prompt, memory, state, query, remaining, trace)
+        remaining -= self._reference(
+            prompt,
+            memory,
+            state,
+            query,
+            max(0, remaining - recent_reserve),
+            trace,
+            layered or [],
+        )
         recent = []
         for _, question, answer in reversed(history):
             if json_history:
                 answer = json.dumps({"reply": answer, "interaction": None}, ensure_ascii=False)
             size = len(question) + len(answer) + 2 * ROLE_OVERHEAD
             if size > remaining:
+                if not recent and remaining >= 2 * ROLE_OVERHEAD + 55:
+                    available = remaining - 2 * ROLE_OVERHEAD - 2
+                    question = question[: available // 2] + "…"
+                    raw = json.loads(answer)["reply"] if json_history else answer
+                    raw = (
+                        raw[: max(1, available - len(question) - (48 if json_history else 1))] + "…"
+                    )
+                    answer = (
+                        json.dumps({"reply": raw, "interaction": None}, ensure_ascii=False)
+                        if json_history
+                        else raw
+                    )
+                    size = len(question) + len(answer) + 2 * ROLE_OVERHEAD
+                    if size <= remaining:
+                        recent.append((question, answer))
+                        trace.append(Trace("近期聊天裁剪", "session", size, clipped=True))
                 break
             recent.append((question, answer))
             remaining -= size
@@ -260,7 +303,7 @@ class PromptBuilder:
         )
 
     @staticmethod
-    def _reference(prompt, memory, state, query, remaining, trace) -> int:
+    def _reference(prompt, memory, state, query, remaining, trace, layered) -> int:
         max_chars = min(3700, remaining // 2)
         chunks = []
         available = max_chars - len(DATA_PREFIX) - ROLE_OVERHEAD
@@ -278,6 +321,17 @@ class PromptBuilder:
         parts = [part.strip() for part in re.split(r"[\n。；]+", summary) if part.strip()]
         parts.sort(key=lambda part: -len(query & terms(part)))
         data = [(layer, json.dumps(values, ensure_ascii=False)) for layer, values in groups.items()]
+        labels = {
+            "fact": "已确认用户事实",
+            "event": "历史事件原句",
+            "reflection": "推断，可被更正",
+            "work": "短期工作记忆",
+            "legacy": "旧摘要，来源未知",
+        }
+        for item in layered:
+            title = ("已固定 · " if item.pinned else "") + labels[item.kind]
+            value = f"{item.key}：{item.content}" if item.key else item.content
+            data.append((title, value[: max(0, available // 3)]))
         if preferences:
             data.append(("用户偏好", preferences[: max(0, available // 3)]))
         data.extend(("相关用户记忆", part[: max(0, available // 3)]) for part in parts[:8])
@@ -290,5 +344,5 @@ class PromptBuilder:
         if chunks:
             text = DATA_PREFIX + "\n".join(chunks)
             prompt.append({"role": "user", "content": text})
-            remaining -= len(text) + ROLE_OVERHEAD
-        return remaining
+            return len(text) + ROLE_OVERHEAD
+        return 0
