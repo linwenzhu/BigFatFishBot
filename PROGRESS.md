@@ -32,3 +32,7 @@
 - 两个微信账号已真实绑定并连入同一后台，两台手机分别验证四轮真实 DeepSeek 私聊和上下文隔离。两路重启复连通过。修复压缩遗漏用户明确要求记住的代号后，用两份专项聊天复验独立长期记忆。验收状态见 [微信多人验收](docs/wechat-multiuser-acceptance.md)。企业微信客服共享链接仍待实际主体与公网配置。
 - QQ 已审阅 acidify/Yogurt、Lagrange.Milky 和 LuckyLilliaBot 分发链。优先核查 acidify/Yogurt，备用 Lagrange.Milky。平台许可和外部签名仍阻塞实号试验。详见 [QQ Milky 调研](docs/qq-milky-research.md)。
 - 全量自动化 30 项通过，Ruff lint 和格式检查通过。见 [测试报告](TEST_REPORT.md)。
+
+## Persona System 第一阶段（2026-11-29）
+
+- S0：以 `c99c895` 为基线建立独立分支，完成消息、存储、模型和微信通道审查。已确认原始工作簿 17 个工作表和可填写列。设计见 [人格系统](docs/persona-system-design.md)。
