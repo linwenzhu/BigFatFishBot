@@ -1,7 +1,9 @@
 import json
 import os
+import sqlite3
 import stat
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 
@@ -45,3 +47,30 @@ def read_state(path: Path) -> dict:
         return json.loads(read_private(path))
     except FileNotFoundError:
         return {}
+
+
+def backup_database(source: Path, destination: Path) -> None:
+    if not source.is_file() or source.is_symlink():
+        raise ValueError("数据库不存在或路径无效，请先初始化")
+    private_dir(destination.parent)
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("备份目标已存在")
+    fd, name = tempfile.mkstemp(dir=destination.parent)
+    os.close(fd)
+    tmp = Path(name)
+    try:
+        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as origin:
+            with closing(sqlite3.connect(tmp)) as copy:
+                origin.backup(copy)
+                if copy.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                    raise ValueError("备份数据库校验失败")
+        with tmp.open("rb") as stream:
+            os.fsync(stream.fileno())
+        os.link(tmp, destination)
+        directory = os.open(destination.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        tmp.unlink(missing_ok=True)

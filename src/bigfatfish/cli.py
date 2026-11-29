@@ -5,11 +5,9 @@ import json
 import logging
 import os
 import signal
-import sqlite3
 import sys
-import tempfile
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +17,7 @@ from pydantic import ValidationError
 from .bot import Bot
 from .channels import ilink, wecom
 from .dispatcher import Dispatcher
+from .files import backup_database as backup
 from .files import private_dir
 from .messages import Message
 from .model import Completion, DeepSeek, ModelUnavailable
@@ -58,33 +57,6 @@ def instance_lock(root: Path):
         except BlockingIOError:
             raise ValueError("该数据目录已有机器人或扫码进程运行") from None
         yield
-
-
-def backup(source: Path, destination: Path) -> None:
-    if not source.is_file() or source.is_symlink():
-        raise ValueError("数据库不存在或路径无效，请先初始化")
-    private_dir(destination.parent)
-    if destination.exists() or destination.is_symlink():
-        raise ValueError("备份目标已存在")
-    fd, name = tempfile.mkstemp(dir=destination.parent)
-    os.close(fd)
-    tmp = Path(name)
-    try:
-        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as origin:
-            with closing(sqlite3.connect(tmp)) as copy:
-                origin.backup(copy)
-                if copy.execute("PRAGMA integrity_check").fetchone() != ("ok",):
-                    raise ValueError("备份数据库校验失败")
-        with tmp.open("rb") as stream:
-            os.fsync(stream.fileno())
-        os.link(tmp, destination)
-        directory = os.open(destination.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 async def probe(messages: list[Message]) -> None:

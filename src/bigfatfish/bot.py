@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .messages import Message, split_text
 from .model import ChatModel, ModelUnavailable
+from .persona.config import Persona
 from .persona.manager import PersonaManager
 from .persona.registry import PersonaRegistry
 from .settings import Settings
@@ -19,15 +20,15 @@ log = logging.getLogger(__name__)
 
 PRIVACY = (
     "我是大肥鱼机器人，回复由 AI 生成。聊天开启后，你的文字和相关历史会发送给 "
-    "DeepSeek 生成回复及提取记忆。我们在本机保存对话、摘要、偏好和用量，"
+    "DeepSeek 生成回复及提取记忆。我们在本机保存按人格分隔的对话、摘要、偏好、互动状态和用量，"
     "并为审批与去重保留必要的标识。请勿发送敏感信息。\n"
     "同意后发送 /consent。用 /forget 删除本机器人中的聊天数据并撤回存储同意。"
     "备份按运维保留周期清理，平台侧数据适用各自政策。"
 )
 HELP = (
     "/help 查看说明\n/status 查看申请编号和授权状态\n"
-    "/consent 同意数据处理\n/reset 清空近期对话\n"
-    "/forget 删除聊天、记忆和用量并撤回同意\n"
+    "/consent 同意数据处理\n/reset 清空当前人格的近期对话\n"
+    "/forget 删除所有人格的聊天、记忆、状态和用量并撤回同意\n"
     "/model 查看模型\n/usage 查看用量\n/personas 查看人格，/persona help 查看切换用法\n"
     "管理员可用 /users [页码]、/allow <编号>、/block <编号>、/usage all"
 )
@@ -81,6 +82,7 @@ class Bot:
         fields = message.text.strip().split(maxsplit=1)
         command, arg = (fields + ["", ""])[:2]
         handled_chat = False
+        persona = None
         if len(messages) == 1 and command.startswith("/"):
             reply = await self.command(user, command.lower(), arg.strip(), state, consent, admin)
         elif state == "blocked":
@@ -98,7 +100,8 @@ class Bot:
             if len(text) > self.settings.max_input_chars:
                 reply = f"消息超过 {self.settings.max_input_chars} 字符，请缩短后重发。"
             else:
-                reply = await self.chat(user, text)
+                persona, _ = await self.personas.resolve(user)
+                reply = await self.chat(user, text, persona=persona)
                 handled_chat = bool(reply)
                 if (await self.store.user(user))[0] == "blocked":
                     return
@@ -115,7 +118,7 @@ class Bot:
             if PRIVACY in reply:
                 await self.store.mark_notice(user)
         if handled_chat:
-            await self.compact(user)
+            await self.compact(user, persona=persona)
 
     async def command(
         self, user: str, command: str, arg: str, state: str, consent: bool, admin: bool
@@ -123,7 +126,7 @@ class Bot:
         if command == "/forget":
             await self.store.reset(user, forget=True)
             self.rates.pop(user, None)
-            return "已删除本机器人数据库中的聊天、摘要、偏好和用量，已撤回存储同意。"
+            return "已删除所有人格的对话、记忆、状态、选择和个人用量，已撤回存储同意。"
         if command == "/status":
             status = (
                 "管理员"
@@ -177,8 +180,9 @@ class Bot:
             await self.store.consent(user)
             return "已记录同意。现在可以发消息，用 /forget 可撤回同意。"
         if command == "/reset":
-            await self.store.reset(user)
-            return "已清空近期对话。用 /forget 可一并删除长期记忆。"
+            persona, _ = await self.personas.resolve(user)
+            await self.store.reset(user, persona_id=persona.id)
+            return "已清空近期对话（当前人格）。用 /forget 可删除所有人格的个人数据。"
         if command == "/model":
             return f"当前模型 {self.model.name}"
         if command == "/usage" and arg in {"", "all"}:
@@ -186,12 +190,14 @@ class Bot:
             return f"模型请求 {count} 次\n输入 {prompt} tokens\n输出 {output} tokens"
         return "未知命令或参数。输入 /help 查看用法。"
 
-    async def chat(self, user: str, text: str) -> str:
-        summary, preferences = await self.store.memory(user)
+    async def chat(self, user: str, text: str, *, persona: Persona | None = None) -> str:
+        if persona is None:
+            persona, _ = await self.personas.resolve(user)
+        summary, preferences = await self.store.memory(user, persona_id=persona.id)
         keep = self.settings.history_turns
-        history = await self.store.history(user, keep + self.settings.compress_after_turns)
+        history = await self.store.history(user, keep, persona_id=persona.id)
         prompt: list[ChatCompletionMessageParam] = [
-            {"role": "system", "content": self.settings.persona}
+            {"role": "system", "content": persona.core or self.settings.persona}
         ]
         if summary or preferences:
             prompt.append(
@@ -228,16 +234,22 @@ class Bot:
         except ModelUnavailable:
             log.warning("model_unavailable")
             return "模型暂时无法回复，请稍后重试。"
-        await self.store.add_usage(
-            user, self.model.name, result.prompt_tokens, result.completion_tokens
+        accepted = await self.store.record_chat(
+            user,
+            persona.id,
+            persona.version,
+            text,
+            result.text,
+            (self.model.name, result.prompt_tokens, result.completion_tokens),
         )
-        await self.store.save_turn(user, text, result.text)
-        return result.text
+        return result.text if accepted else ""
 
-    async def compact(self, user: str) -> None:
+    async def compact(self, user: str, *, persona: Persona | None = None) -> None:
+        if persona is None:
+            persona, _ = await self.personas.resolve(user)
         keep = self.settings.history_turns
         threshold = self.settings.compress_after_turns
-        history = await self.store.history(user, 300)
+        history = await self.store.history(user, 300, persona_id=persona.id)
         if len(history) < keep + threshold:
             return
         old = history[:-keep]
@@ -249,7 +261,7 @@ class Bot:
                 break
             selected.append(turn)
             remaining -= size
-        summary, preferences = await self.store.memory(user)
+        summary, preferences = await self.store.memory(user, persona_id=persona.id)
         data = json.dumps(
             {
                 "summary": summary,
@@ -283,6 +295,13 @@ class Bot:
             if raw.startswith("```json") and raw.endswith("```"):
                 raw = raw.removeprefix("```json").removesuffix("```").strip()
             memory = Memory.model_validate_json(raw)
-            await self.store.compress(user, selected[-1][0], memory.summary, memory.preferences)
+            await self.store.compress(
+                user,
+                selected[-1][0],
+                memory.summary,
+                memory.preferences,
+                persona_id=persona.id,
+                persona_version=persona.version,
+            )
         except (ModelUnavailable, ValidationError) as error:
             log.warning("memory_compression_failed", extra={"error_type": type(error).__name__})

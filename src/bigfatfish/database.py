@@ -1,0 +1,124 @@
+import asyncio
+import time
+from pathlib import Path
+
+import aiosqlite
+
+from .files import backup_database
+
+SCHEMA_VERSION = 1
+PRAGMAS = (
+    "PRAGMA busy_timeout = 5000",
+    "PRAGMA journal_mode = WAL",
+    "PRAGMA foreign_keys = ON",
+    "PRAGMA secure_delete = ON",
+)
+
+MEMORY_TABLE = """
+CREATE TABLE IF NOT EXISTS memory (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    persona_id TEXT NOT NULL DEFAULT 'default',
+    persona_version INTEGER NOT NULL DEFAULT 1,
+    summary TEXT NOT NULL,
+    preferences TEXT NOT NULL,
+    PRIMARY KEY (user_id, persona_id)
+)
+"""
+
+SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','allowed','blocked')),
+        consent INTEGER NOT NULL DEFAULT 0,
+        notice INTEGER NOT NULL DEFAULT 0,
+        created INTEGER NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS seen (
+        fingerprint TEXT PRIMARY KEY,
+        expires INTEGER NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires)",
+    """CREATE TABLE IF NOT EXISTS turns (
+        id INTEGER PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL DEFAULT 'default',
+        persona_version INTEGER NOT NULL DEFAULT 1,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS turn_user_persona ON turns(user_id, persona_id, id)",
+    MEMORY_TABLE,
+    """CREATE TABLE IF NOT EXISTS usage (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        requests INTEGER NOT NULL,
+        input INTEGER NOT NULL,
+        output INTEGER NOT NULL,
+        PRIMARY KEY (user_id, model)
+    )""",
+    """CREATE TABLE IF NOT EXISTS persona_selection (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS persona_availability (
+        persona_id TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
+    )""",
+    """CREATE TABLE IF NOT EXISTS persona_state (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL,
+        persona_version INTEGER NOT NULL,
+        state_json TEXT NOT NULL,
+        PRIMARY KEY (user_id, persona_id)
+    )""",
+)
+
+UPGRADE = (
+    "ALTER TABLE turns ADD COLUMN persona_id TEXT NOT NULL DEFAULT 'default'",
+    "ALTER TABLE turns ADD COLUMN persona_version INTEGER NOT NULL DEFAULT 1",
+    "DROP INDEX IF EXISTS turn_user",
+    "ALTER TABLE memory RENAME TO memory_v0",
+    MEMORY_TABLE,
+    "INSERT INTO memory (user_id, summary, preferences) SELECT user_id, summary, preferences FROM memory_v0",
+    "DROP TABLE memory_v0",
+)
+
+
+async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
+    for pragma in PRAGMAS:
+        async with connection.execute(pragma):
+            pass
+    await connection.execute("BEGIN IMMEDIATE")
+    try:
+        async with connection.execute("PRAGMA user_version") as rows:
+            result = await rows.fetchone()
+        version = result[0]
+        if version > SCHEMA_VERSION:
+            raise ValueError("SQLite 数据库版本高于当前程序支持的版本")
+        if version < SCHEMA_VERSION:
+            async with connection.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ) as rows:
+                tables = {name for (name,) in await rows.fetchall()}
+            if tables:
+                if (
+                    not {"users", "turns", "memory", "seen", "usage"} <= tables
+                    or path == ":memory:"
+                ):
+                    raise ValueError("无法识别现有 SQLite 数据结构")
+                source = Path(path)
+                destination = source.parent / "backups" / f"pre-persona-{time.time_ns()}.sqlite3"
+                # A separate reader copies the last committed state while this writer holds the lock.
+                await asyncio.to_thread(backup_database, source, destination)
+                for statement in UPGRADE:
+                    await connection.execute(statement)
+            for statement in SCHEMA:
+                await connection.execute(statement)
+            async with connection.execute("PRAGMA foreign_key_check") as rows:
+                if await rows.fetchone():
+                    raise ValueError("迁移后的数据库外键校验失败")
+            await connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        await connection.commit()
+    except BaseException:
+        await connection.rollback()
+        raise

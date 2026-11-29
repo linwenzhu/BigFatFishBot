@@ -6,52 +6,12 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA = """
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
-PRAGMA secure_delete = ON;
-CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','allowed','blocked')),
-    consent INTEGER NOT NULL DEFAULT 0,
-    notice INTEGER NOT NULL DEFAULT 0,
-    created INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS persona_selection (
-    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    persona_id TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS persona_availability (
-    persona_id TEXT PRIMARY KEY,
-    enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
-);
-CREATE TABLE IF NOT EXISTS seen (
-    fingerprint TEXT PRIMARY KEY,
-    expires INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);
-CREATE TABLE IF NOT EXISTS turns (
-    id INTEGER PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    question TEXT NOT NULL,
-    answer TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS turn_user ON turns(user_id, id);
-CREATE TABLE IF NOT EXISTS memory (
-    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    summary TEXT NOT NULL,
-    preferences TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS usage (
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    model TEXT NOT NULL,
-    requests INTEGER NOT NULL,
-    input INTEGER NOT NULL,
-    output INTEGER NOT NULL,
-    PRIMARY KEY (user_id, model)
-);
-"""
+from .database import migrate
+from .persona.config import DEFAULT_ID
+
+USAGE_UPDATE = """INSERT INTO usage VALUES (?, ?, 1, ?, ?)
+    ON CONFLICT(user_id, model) DO UPDATE SET requests=requests+1,
+    input=input+excluded.input, output=output+excluded.output"""
 
 
 def fingerprint(*parts: str) -> str:
@@ -71,9 +31,9 @@ class Store:
 
     @classmethod
     @asynccontextmanager
-    async def open(cls, path: Path):
+    async def open(cls, path: Path | str):
         async with aiosqlite.connect(path, isolation_level=None) as connection:
-            await connection.executescript(SCHEMA)
+            await migrate(connection, path)
             yield cls(connection)
 
     async def _rows(self, sql: str, args: tuple = ()) -> list:
@@ -140,7 +100,7 @@ class Store:
 
     async def selected_persona(self, user: str) -> str:
         rows = await self._rows("SELECT persona_id FROM persona_selection WHERE user_id=?", (user,))
-        return rows[0][0] if rows else "default"
+        return rows[0][0] if rows else DEFAULT_ID
 
     async def select_persona(self, user: str, persona_id: str) -> None:
         await self._write(
@@ -160,50 +120,121 @@ class Store:
             (persona_id, enabled),
         )
 
-    async def history(self, user: str, limit: int) -> list[tuple[int, str, str]]:
+    async def history(
+        self, user: str, limit: int, *, persona_id: str = DEFAULT_ID
+    ) -> list[tuple[int, str, str]]:
         rows = await self._rows(
-            "SELECT id, question, answer FROM turns WHERE user_id=? ORDER BY id DESC LIMIT ?",
-            (user, limit),
+            "SELECT id, question, answer FROM turns "
+            "WHERE user_id=? AND persona_id=? ORDER BY id DESC LIMIT ?",
+            (user, persona_id, limit),
         )
         return rows[::-1]
 
-    async def memory(self, user: str) -> tuple[str, str]:
-        rows = await self._rows("SELECT summary, preferences FROM memory WHERE user_id=?", (user,))
+    async def memory(self, user: str, *, persona_id: str = DEFAULT_ID) -> tuple[str, str]:
+        rows = await self._rows(
+            "SELECT summary, preferences FROM memory WHERE user_id=? AND persona_id=?",
+            (user, persona_id),
+        )
         return rows[0] if rows else ("", "")
 
-    async def save_turn(self, user: str, question: str, answer: str) -> None:
+    async def persona_state(self, user: str, persona_id: str) -> tuple[int, str] | None:
+        rows = await self._rows(
+            "SELECT persona_version, state_json FROM persona_state WHERE user_id=? AND persona_id=?",
+            (user, persona_id),
+        )
+        return rows[0] if rows else None
+
+    async def save_turn(
+        self,
+        user: str,
+        question: str,
+        answer: str,
+        *,
+        persona_id: str = DEFAULT_ID,
+        persona_version: int = 1,
+    ) -> None:
+        async with self.transaction():
+            await self._insert_turn(user, question, answer, persona_id, persona_version)
+
+    async def _insert_turn(
+        self, user: str, question: str, answer: str, persona_id: str, persona_version: int
+    ) -> None:
+        await self.db.execute(
+            "INSERT INTO turns (user_id, persona_id, persona_version, question, answer) VALUES (?, ?, ?, ?, ?)",
+            (user, persona_id, persona_version, question, answer),
+        )
+        await self.db.execute(
+            """DELETE FROM turns WHERE user_id=? AND persona_id=? AND id < (
+               SELECT id FROM turns WHERE user_id=? AND persona_id=? ORDER BY id DESC LIMIT 1 OFFSET 299)""",
+            (user, persona_id, user, persona_id),
+        )
+
+    async def record_chat(
+        self,
+        user: str,
+        persona_id: str,
+        persona_version: int,
+        question: str,
+        answer: str,
+        usage: tuple[str, int, int],
+        *,
+        state_json: str | None = None,
+    ) -> bool:
+        async with self.transaction():
+            async with self.db.execute(
+                "SELECT state, consent FROM users WHERE id=?", (user,)
+            ) as rows:
+                actor = await rows.fetchone()
+            if not actor or actor[0] == "blocked" or not actor[1]:
+                return False
+            await self._insert_turn(user, question, answer, persona_id, persona_version)
+            await self.db.execute(USAGE_UPDATE, (user, *usage))
+            if state_json is not None:
+                await self.db.execute(
+                    "INSERT INTO persona_state VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT (user_id, persona_id) DO UPDATE SET "
+                    "persona_version=excluded.persona_version, state_json=excluded.state_json",
+                    (user, persona_id, persona_version, state_json),
+                )
+            return True
+
+    async def compress(
+        self,
+        user: str,
+        last_id: int,
+        summary: str,
+        preferences: str,
+        *,
+        persona_id: str = DEFAULT_ID,
+        persona_version: int = 1,
+    ) -> None:
         async with self.transaction():
             await self.db.execute(
-                "INSERT INTO turns (user_id, question, answer) VALUES (?, ?, ?)",
-                (user, question, answer),
+                "INSERT INTO memory VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, persona_id) DO UPDATE SET "
+                "persona_version=excluded.persona_version, summary=excluded.summary, "
+                "preferences=excluded.preferences",
+                (user, persona_id, persona_version, summary, preferences),
             )
             await self.db.execute(
-                """DELETE FROM turns WHERE user_id=? AND id < (
-                   SELECT id FROM turns WHERE user_id=? ORDER BY id DESC LIMIT 1 OFFSET 299)""",
-                (user, user),
+                "DELETE FROM turns WHERE user_id=? AND persona_id=? AND id<=?",
+                (user, persona_id, last_id),
             )
 
-    async def compress(self, user: str, last_id: int, summary: str, preferences: str) -> None:
+    async def reset(self, user: str, *, persona_id: str = DEFAULT_ID, forget: bool = False) -> None:
         async with self.transaction():
-            await self.db.execute(
-                "INSERT OR REPLACE INTO memory VALUES (?, ?, ?)", (user, summary, preferences)
-            )
-            await self.db.execute("DELETE FROM turns WHERE user_id=? AND id<=?", (user, last_id))
-
-    async def reset(self, user: str, *, forget: bool = False) -> None:
-        async with self.transaction():
-            await self.db.execute("DELETE FROM turns WHERE user_id=?", (user,))
-            if forget:
-                await self.db.execute("DELETE FROM persona_selection WHERE user_id=?", (user,))
-                await self.db.execute("DELETE FROM memory WHERE user_id=?", (user,))
-                await self.db.execute("DELETE FROM usage WHERE user_id=?", (user,))
-                await self.db.execute("UPDATE users SET consent=0, notice=0 WHERE id=?", (user,))
+            if not forget:
+                await self.db.execute(
+                    "DELETE FROM turns WHERE user_id=? AND persona_id=?", (user, persona_id)
+                )
+                return
+            for table in ("turns", "memory", "usage", "persona_selection", "persona_state"):
+                await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user,))
+            await self.db.execute("UPDATE users SET consent=0, notice=0 WHERE id=?", (user,))
 
     async def add_usage(self, user: str, model: str, prompt: int, output: int) -> None:
         await self._write(
-            """INSERT INTO usage VALUES (?, ?, 1, ?, ?)
-               ON CONFLICT(user_id, model) DO UPDATE SET requests=requests+1,
-               input=input+excluded.input, output=output+excluded.output""",
+            USAGE_UPDATE,
             (user, model, prompt, output),
         )
 
