@@ -13,6 +13,7 @@ from .persona.config import Persona
 from .persona.manager import PersonaManager
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
+from .persona.state import EmotionEngine, PersonaState
 from .settings import Settings
 from .store import Store
 
@@ -198,7 +199,26 @@ class Bot:
         summary, preferences = await self.store.memory(user, persona_id=persona.id)
         keep = self.settings.history_turns
         history = await self.store.history(user, keep, persona_id=persona.id)
-        prompt = self.prompt_builder.build(persona, text, history, (summary, preferences))
+        saved_state = await self.store.persona_state(user, persona.id)
+        try:
+            previous = (
+                PersonaState.model_validate_json(saved_state[1]) if saved_state else PersonaState()
+            )
+        except ValidationError:
+            log.warning("persona_state_invalid")
+            previous = PersonaState()
+        now = int(time.time())
+        engine = EmotionEngine(persona.emotion)
+        next_emotion = engine.advance(previous.emotion, text, now)
+        current = engine.effective(next_emotion, now)
+        state = PersonaState(emotion=next_emotion)
+        prompt = self.prompt_builder.build(
+            persona,
+            text,
+            history,
+            (summary, preferences),
+            {"情绪": current.mood, "情绪强度": current.intensity},
+        )
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
         max_tokens = min(
             persona.model.max_tokens or self.settings.max_output_tokens,
@@ -219,6 +239,7 @@ class Bot:
             text,
             result.text,
             (self.model.name, result.prompt_tokens, result.completion_tokens),
+            state_json=state.model_dump_json(),
         )
         return result.text if accepted else ""
 
