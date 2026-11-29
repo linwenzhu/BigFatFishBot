@@ -218,6 +218,25 @@ async def persona_debug(args) -> None:
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
+async def persona_evaluate(args) -> None:
+    from .persona.evaluation import evaluate, read_inputs, write_report
+
+    persona, suite, recorded = read_inputs(args.config, args.suite, args.replies)
+    settings = Settings() if args.live or args.judge else Settings(_env_file=None)
+    async with httpx.AsyncClient(follow_redirects=False) as http:
+        model = build_model(settings, http) if args.live or args.judge else None
+        report = await evaluate(
+            suite,
+            persona,
+            settings,
+            model=model if args.live else None,
+            judge=model if args.judge else None,
+            recorded=recorded,
+            limit=args.limit,
+        )
+    write_report(args.output, report)
+
+
 async def model_probe(settings: Settings) -> None:
     async with httpx.AsyncClient(follow_redirects=False) as http:
         model = build_model(settings, http)
@@ -282,6 +301,15 @@ def main() -> int:
     debug.add_argument(
         "--live", action="store_true", help="发送该测试内容到 DeepSeek，获取实际用量"
     )
+    assessment = commands.add_parser("persona-eval", help="按作者用例评估测试人格")
+    assessment.add_argument("config", type=Path)
+    assessment.add_argument("suite", type=Path)
+    assessment.add_argument("--output", type=Path, required=True)
+    mode = assessment.add_mutually_exclusive_group()
+    mode.add_argument("--live", action="store_true")
+    mode.add_argument("--replies", type=Path)
+    assessment.add_argument("--judge", action="store_true")
+    assessment.add_argument("--limit", type=int, choices=range(1, 31), default=12, metavar="1–30")
     args = parser.parse_args()
     phase = args.command
 
@@ -290,6 +318,9 @@ def main() -> int:
             print("数据库初始化成功。")
 
     try:
+        if phase == "persona-eval":
+            asyncio.run(persona_evaluate(args))
+            return 0
         if phase == "persona-debug":
             asyncio.run(persona_debug(args))
             return 0
