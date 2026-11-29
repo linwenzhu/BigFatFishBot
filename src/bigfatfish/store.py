@@ -144,6 +144,20 @@ class Store:
         )
         return rows[0] if rows else None
 
+    async def narrative(self, user: str, persona: str) -> tuple[int, str, int, int] | None:
+        rows = await self._rows(
+            "SELECT persona_version,content,expires,last_turn FROM narrative_state WHERE user_id=? AND persona_id=?",
+            (user, persona),
+        )
+        return rows[0] if rows else None
+
+    async def turns_since(self, user: str, persona: str, after: int) -> int:
+        rows = await self._rows(
+            "SELECT count(*) FROM turns WHERE user_id=? AND persona_id=? AND id>?",
+            (user, persona, after),
+        )
+        return rows[0][0]
+
     async def save_turn(
         self,
         user: str,
@@ -158,16 +172,18 @@ class Store:
 
     async def _insert_turn(
         self, user: str, question: str, answer: str, persona_id: str, persona_version: int
-    ) -> None:
-        await self.db.execute(
+    ) -> int:
+        async with self.db.execute(
             "INSERT INTO turns (user_id, persona_id, persona_version, question, answer) VALUES (?, ?, ?, ?, ?)",
             (user, persona_id, persona_version, question, answer),
-        )
+        ) as result:
+            turn_id = result.lastrowid
         await self.db.execute(
             """DELETE FROM turns WHERE user_id=? AND persona_id=? AND id < (
                SELECT id FROM turns WHERE user_id=? AND persona_id=? ORDER BY id DESC LIMIT 1 OFFSET 299)""",
             (user, persona_id, user, persona_id),
         )
+        return turn_id
 
     async def record_chat(
         self,
@@ -179,6 +195,9 @@ class Store:
         usage: tuple[str, int, int],
         *,
         state_json: str | None = None,
+        narrative_attempt: bool = False,
+        clear_numeric: bool = False,
+        note: tuple[str, int] | None = None,
     ) -> bool:
         async with self.transaction():
             async with self.db.execute(
@@ -187,7 +206,7 @@ class Store:
                 actor = await rows.fetchone()
             if not actor or actor[0] == "blocked" or not actor[1]:
                 return False
-            await self._insert_turn(user, question, answer, persona_id, persona_version)
+            turn_id = await self._insert_turn(user, question, answer, persona_id, persona_version)
             await self.db.execute(USAGE_UPDATE, (user, *usage))
             if state_json is not None:
                 await self.db.execute(
@@ -195,6 +214,33 @@ class Store:
                     "ON CONFLICT (user_id, persona_id) DO UPDATE SET "
                     "persona_version=excluded.persona_version, state_json=excluded.state_json",
                     (user, persona_id, persona_version, state_json),
+                )
+            if clear_numeric:
+                await self.db.execute(
+                    "DELETE FROM persona_state WHERE user_id=? AND persona_id=?",
+                    (user, persona_id),
+                )
+            if narrative_attempt:
+                content, expiry = note or ("", 0)
+                await self.db.execute(
+                    "INSERT INTO narrative_state VALUES (?,?,?,?,?,?,?) "
+                    "ON CONFLICT(user_id,persona_id) DO UPDATE SET last_turn=excluded.last_turn, "
+                    "persona_version=excluded.persona_version, "
+                    "evidence_turn=CASE WHEN excluded.content<>'' THEN excluded.evidence_turn "
+                    "WHEN narrative_state.persona_version=excluded.persona_version THEN narrative_state.evidence_turn ELSE NULL END, "
+                    "content=CASE WHEN excluded.content<>'' THEN excluded.content "
+                    "WHEN narrative_state.persona_version=excluded.persona_version THEN narrative_state.content ELSE '' END, "
+                    "expires=CASE WHEN excluded.content<>'' THEN excluded.expires "
+                    "WHEN narrative_state.persona_version=excluded.persona_version THEN narrative_state.expires ELSE 0 END",
+                    (
+                        user,
+                        persona_id,
+                        persona_version,
+                        content,
+                        expiry,
+                        turn_id,
+                        turn_id if note else None,
+                    ),
                 )
             return True
 

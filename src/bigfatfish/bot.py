@@ -11,9 +11,10 @@ from .budget import BudgetExceeded, ModelBudget
 from .messages import Message
 from .model import ChatModel, ModelUnavailable
 from .persona.config import Persona
-from .persona.dialogue import configured_events, generate, state_instruction
+from .persona.dialogue import Interaction, configured_events, generate, state_instruction
 from .persona.manager import PersonaManager
 from .persona.memory import PAGE_SIZE, MemoryBook
+from .persona.narrative import NARRATIVE_INSTRUCTION, NARRATIVE_TTL, Note
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
 from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
@@ -286,18 +287,37 @@ class Bot:
             summary, preferences = "", ""
         elif summary or preferences:
             layered = [item for item in layered if item.kind != "legacy"]
-        saved_state = await self.store.persona_state(user, persona.id)
-        try:
-            previous = (
-                PersonaState.model_validate_json(saved_state[1]) if saved_state else PersonaState()
-            )
-        except ValidationError:
-            log.warning("persona_state_invalid")
-            previous = PersonaState()
+        mode = persona.selected_state_mode
+        saved_state = None
+        state = PersonaState()
+        prompt_data = {}
         now = int(time.time())
-        state = previous.advance(persona, text, now)
-        prompt_data = state.prompt_data(persona, now)
-        instruction = state_instruction(persona)
+        instruction = ""
+        events = set()
+        narrative_attempt = False
+        if mode == "rules":
+            saved_state = await self.store.persona_state(user, persona.id)
+            try:
+                state = PersonaState.model_validate_json(saved_state[1]) if saved_state else state
+            except ValidationError:
+                log.warning("persona_state_invalid")
+            state = state.advance(persona, text, now)
+            prompt_data = state.prompt_data(persona, now)
+            events = configured_events(persona)
+            instruction = state_instruction(persona)
+        elif mode == "narrative":
+            record = await self.store.narrative(user, persona.id)
+            last_turn = record[3] if record and record[0] == persona.version else 0
+            if record and record[0] == persona.version and record[2] > now:
+                try:
+                    note = Note.model_validate_json(record[1])
+                    prompt_data = {"虚构角色心理与关系": note.model_dump(exclude_defaults=True)}
+                except ValidationError:
+                    log.warning("narrative_state_invalid")
+            completed = await self.store.turns_since(user, persona.id, last_turn)
+            narrative_attempt = completed >= self.settings.narrative_interval - 1
+            if narrative_attempt:
+                instruction = NARRATIVE_INSTRUCTION
         style_note = style_instruction(style, text, history)
 
         combined = "\n".join(part for part in (instruction, style_note) if part)
@@ -340,10 +360,11 @@ class Bot:
                     self.budget,
                     user,
                     text,
-                    configured_events(persona),
+                    events,
                     make_prompt,
                     max_tokens=max_tokens,
                     model_options=model_options,
+                    narrative=narrative_attempt,
                 )
         except BudgetExceeded:
             return LIMIT_ERROR
@@ -351,11 +372,11 @@ class Bot:
             log.warning("model_unavailable")
             return MODEL_ERROR
         reply = result.text
-        if hint and state.emotion:
+        if isinstance(hint, Interaction) and state.emotion:
             state = state.model_copy(
                 update={"emotion": EmotionEngine(persona.emotion).suggest(state.emotion, hint, now)}
             )
-        if hint and state.relationship:
+        if isinstance(hint, Interaction) and state.relationship:
             state = state.model_copy(
                 update={
                     "relationship": RelationshipEngine(persona.relationship).suggest(
@@ -372,7 +393,12 @@ class Bot:
             text,
             reply,
             (self.model.name, result.prompt_tokens, result.completion_tokens),
-            state_json=state.model_dump_json() if prompt_data or saved_state else None,
+            state_json=state.model_dump_json()
+            if mode == "rules" and (prompt_data or saved_state)
+            else None,
+            narrative_attempt=narrative_attempt,
+            clear_numeric=mode != "rules",
+            note=(hint.model_dump_json(), now + NARRATIVE_TTL) if isinstance(hint, Note) else None,
         )
         return reply if accepted else ""
 

@@ -89,6 +89,8 @@ SCHEMA = (
         persona_version INTEGER NOT NULL,
         content TEXT NOT NULL,
         expires INTEGER NOT NULL,
+        last_turn INTEGER NOT NULL,
+        evidence_turn INTEGER,
         PRIMARY KEY (user_id,persona_id)
     )""",
     """CREATE TABLE IF NOT EXISTS usage (

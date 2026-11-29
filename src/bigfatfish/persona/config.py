@@ -282,6 +282,7 @@ class Persona(Config):
     enabled: bool = True
     test_only: bool = False
     context_profile: Literal["layered", "card"] = "layered"
+    state_mode: Literal["context", "narrative", "rules"] | None = None
     core: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3600)] = ""
     voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1800)] = ""
     profile: dict[Section, Annotated[dict[str, Fact], Field(max_length=64)]] = Field(
@@ -297,6 +298,19 @@ class Persona(Config):
     story: StoryRules = Field(default_factory=StoryRules)
     reply_style: ReplyStyle = Field(default_factory=ReplyStyle)
     model: ModelParameters = Field(default_factory=ModelParameters)
+
+    @property
+    def selected_state_mode(self) -> str:
+        if self.state_mode:
+            return self.state_mode
+        # Older role files opt in through their explicitly configured state rules.
+        if (
+            self.emotion.model_fields_set
+            or self.relationship.model_fields_set
+            or self.story.model_fields_set
+        ):
+            return "rules"
+        return "context"
 
     @model_validator(mode="after")
     def validate_id(self):

@@ -246,7 +246,7 @@ def compile_workbook(path: Path, *, previous: Path | None = None) -> Draft:
             unresolved.append(f"{field.ref} 保留原文，未识别出可执行规则")
     return Draft(
         persona=report.persona.model_copy(
-            update={"source": source, "reply_style": compile_style(fields)}
+            update={"source": source, "reply_style": compile_style(fields), "state_mode": "context"}
         ),
         proposals=proposals,
         missing=missing,

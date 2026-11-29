@@ -8,6 +8,7 @@ from pydantic import Field, ValidationError
 from ..budget import ModelBudget
 from ..model import Completion, EmptyCompletion
 from .config import Config, InteractionEvent, Name, Persona, normalize_phrase
+from .narrative import Note, decode_note
 
 log = logging.getLogger(__name__)
 
@@ -86,9 +87,10 @@ async def generate(
     *,
     max_tokens: int,
     model_options: dict,
-) -> tuple[Completion, Interaction | None]:
+    narrative: bool = False,
+) -> tuple[Completion, Interaction | Note | None]:
     measured_input = measured_output = 0
-    if events:
+    if events or narrative:
         try:
             response = await budget.complete(
                 user, make_prompt(True), max_tokens=max_tokens, json_mode=True, **model_options
@@ -97,7 +99,11 @@ async def generate(
             measured_input, measured_output = error.prompt_tokens, error.completion_tokens
             log.info("persona_empty_json_retry")
         else:
-            reply, hint = interpret(response.text, user_text, events)
+            reply, hint = (
+                decode_note(response.text, user_text)
+                if narrative
+                else interpret(response.text, user_text, events)
+            )
             if reply:
                 return Completion(reply, response.prompt_tokens, response.completion_tokens), hint
             measured_input = response.prompt_tokens

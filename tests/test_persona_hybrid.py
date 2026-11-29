@@ -172,6 +172,7 @@ async def test_config_revision_preserves_valid_state_and_clears_removed_mood(tmp
         version, state = await store.persona_state(user, "versioned")
         assert version == 2 and PersonaState.model_validate_json(state).emotion.mood == "专注"
         raw["version"] = 3
+        raw["state_mode"] = "rules"
         del raw["emotion"]
         path.write_text(json.dumps(raw))
         assert "已重新加载" in await app.send("owner", "/persona-admin reload")

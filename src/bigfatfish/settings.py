@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     max_input_chars: int = Field(6000, ge=128, le=30000)
     history_turns: int = Field(8, ge=2, le=32)
     context_chars: int = Field(18000, ge=1000, le=100000)
+    narrative_interval: int = Field(5, ge=3, le=30)
     compress_after_turns: int = Field(12, ge=2, le=64)
     wecom_corp_id: str = ""
     wecom_secret: SecretStr | None = None
