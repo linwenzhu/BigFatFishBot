@@ -191,6 +191,7 @@ class Persona(Config):
         default_factory=dict
     )
     source: PersonaSource | None = None
+    retrieval_aliases: dict[Name, Keywords] = Field(default_factory=dict, max_length=40)
     engineering_notes: dict[str, Text] = Field(default_factory=dict, max_length=48)
     scenes: list[SceneRule] = Field(default_factory=list, max_length=60)
     examples: list[Example] = Field(default_factory=list, max_length=60)

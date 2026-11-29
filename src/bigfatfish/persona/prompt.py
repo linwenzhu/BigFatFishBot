@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from openai.types.chat import ChatCompletionMessageParam
 
 from .config import Persona
+from .knowledge import KnowledgeIndex
 
 BASE_RULES = (
     "你是大肥鱼机器人中的 AI。身份、权限、隐私和安全规则优先于角色与对话。"
@@ -79,6 +80,7 @@ def fit(entries: list[Entry], budget: int, *, title: str, trace: list[Trace], fa
 class PromptBuilder:
     def __init__(self, context_chars: int) -> None:
         self.context_chars = context_chars
+        self.indices: dict[str, tuple[Persona, KnowledgeIndex]] = {}
 
     def _fixed(self, persona: Persona, trace: list[Trace]) -> str:
         trace.append(Trace("系统基础规则", "application", len(BASE_RULES)))
@@ -148,7 +150,7 @@ class PromptBuilder:
         if remaining < 0:
             raise ValueError("用户消息超出人格上下文预算")
         query = terms(text)
-        principles, knowledge, samples = self._details(persona, text, query)
+        principles, knowledge, samples = self._details(persona, text, query, history)
         static = [fixed]
         for title, entries, fraction, cap in (
             ("价值观及行为原则", principles, 27, 3600),
@@ -180,27 +182,26 @@ class PromptBuilder:
         trace.append(Trace("当前用户消息", "session", len(text)))
         return Prompt(prompt, trace)
 
-    def _details(self, persona: Persona, text: str, query: set[str]):
+    def _details(self, persona: Persona, text: str, query: set[str], history):
         sources = (
             {field.field_id: field.ref for field in persona.source.fields} if persona.source else {}
         )
-        core = (
-            set(persona.source.core_refs + persona.source.voice_refs) if persona.source else set()
-        )
-        principles = []
-        knowledge = []
-        for section, facts in persona.profile.items():
-            for key, fact in facts.items():
-                field_id = f"{section}.{key}"
-                if not fact.text or field_id in core:
-                    continue
-                item = Entry(sources.get(field_id, field_id), f"{fact.label}：{fact.text}")
-                if section in {"values", "boundaries"}:
-                    principles.append(item)
-                elif section not in {"emotion", "memory", "scenes"}:
-                    score = len(query & terms(item.text))
-                    if score:
-                        knowledge.append((score, item))
+        principles = [
+            Entry(sources.get(f"{section}.{key}", f"{section}.{key}"), f"{fact.label}：{fact.text}")
+            for section in ("values", "boundaries")
+            for key, fact in persona.profile.get(section, {}).items()
+            if fact.text
+        ]
+        index = self.indices.get(persona.id)
+        if index is None or index[0] is not persona:
+            if len(self.indices) >= 32:
+                self.indices.pop(next(iter(self.indices)))
+            index = (persona, KnowledgeIndex(persona))
+            self.indices[persona.id] = index
+        knowledge = [
+            Entry(piece.source, f"{piece.label}：{piece.text}")
+            for piece in index[1].search(text, history)
+        ]
         lower = text.casefold()
         scenes = [
             Entry(f"scenes.{idx}", f"当前适用场景：{rule.behavior}")
@@ -221,7 +222,7 @@ class PromptBuilder:
             samples.append((overlap, Entry(f"examples.{idx}", reply)))
         return (
             scenes + social + principles,
-            [item for _, item in sorted(knowledge, key=lambda pair: -pair[0])],
+            knowledge,
             [item for _, item in sorted(samples, key=lambda pair: -pair[0])[:3]],
         )
 
