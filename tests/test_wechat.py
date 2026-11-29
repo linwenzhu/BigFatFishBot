@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import time
 
 import httpx
@@ -258,7 +259,8 @@ async def test_wecom_encrypted_callback_and_shared_customer_entry(tmp_path):
     assert read_state(inbox.path) == {"cursor": "k-next", "token": ""}
 
 
-async def test_ilink_retries_http_errors_then_fences_expired_session(tmp_path, monkeypatch):
+async def test_ilink_retries_http_errors_then_fences_expired_session(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=ilink.__name__)
     results = iter(
         [
             httpx.Response(503, text="simulated transient failure"),
@@ -282,6 +284,12 @@ async def test_ilink_retries_http_errors_then_fences_expired_session(tmp_path, m
         await ilink.poll("bot", sdk, checkpoint, dispatcher, asyncio.Event())
     assert delays == [2, 0.25]
     assert read_private(checkpoint) == "after-retry"
+    assert [record.msg for record in caplog.records] == [
+        "ilink_poll_retry",
+        "ilink_poll_recovered",
+        "ilink_session_expired",
+    ]
+    assert caplog.records[1].attempt == 1
 
 
 async def test_ilink_restart_uses_each_accounts_own_checkpoint(tmp_path, monkeypatch):

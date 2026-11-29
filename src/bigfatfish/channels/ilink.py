@@ -226,6 +226,7 @@ async def poll(
     with suppress(FileNotFoundError):
         cursor = read_private(checkpoint)
     failures = 0
+    connected = False
     pending: deque[tuple[str, list[asyncio.Future[bool]]]] = deque()
 
     async def flush(*, wait: bool = False) -> None:
@@ -253,6 +254,14 @@ async def poll(
             except (OSError, httpx.HTTPError, SDKHTTPError, ValueError, TypeError):
                 failures += 1
             else:
+                if failures:
+                    log.info(
+                        "ilink_poll_recovered",
+                        extra={"attempt": failures, "account_alias": checkpoint.name},
+                    )
+                elif not connected:
+                    log.info("ilink_poll_connected", extra={"account_alias": checkpoint.name})
+                connected = True
                 failures = 0
                 receipts = []
                 for raw in response.msgs:

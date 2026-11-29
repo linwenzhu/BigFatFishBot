@@ -6,6 +6,8 @@
 
 项目目标是好友直接添加独立的普通微信号或普通 QQ 号，在原生私聊收取 DeepSeek 回复。两条普通账号渠道均待真人验收。下面的 ClawBot 和微信客服是现有独立渠道。普通账号候选、阻塞和测试条件见 [渠道可行性](docs/channel-feasibility.md)。
 
+本轮已在 Mac 验收 iLink 扫码、真实收发、管理员和模型对话，并配置 macOS 登录时后台启动。查看 [iLink 真实验收与本机运维](docs/wechat-live-acceptance.md)。
+
 ## 选择现有微信入口
 
 | 入口 | 好友如何使用 | 服务端所需 |
