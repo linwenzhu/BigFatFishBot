@@ -1,6 +1,6 @@
 # BigFatFishBot 开发约定
 
-- 使用 Python 3.12、uv、SQLite，以模块化单体和渠道适配器实现微信文字私聊。
+- 使用 Python 3.12、uv、SQLite，以模块化单体和渠道适配器支持独立普通微信账号和普通 QQ 账号的文字私聊。普通好友真实双向收发才计为该渠道验收。
 - 渠道只处理平台传输和身份映射。权限、同意、限流和会话顺序由程序实现。大模型只生成回复和记忆。
 - 使用 `uv sync --locked`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest` 验证改动。
 - 不提交真实 .env、API Key、登录令牌、运行数据库、备份或聊天记录。日志不得包含消息、身份原始值、URL 查询和凭证。

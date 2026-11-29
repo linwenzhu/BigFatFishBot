@@ -11,3 +11,9 @@
 - S7：完成 macOS、数据库、微信验证与 Linux 部署脚本以及 systemd、反代示例。目标目录已安装锁定依赖，24 项测试和 Ruff 全部通过，实跑本地启动与备份。
 - 真实 iLink 二维码接口返回 HTTP 200 和所需字段。真人扫码及微信收发、真实 DeepSeek 调用、Linux 上线待现场验收。操作步骤见 README.md 与 TEST_REPORT.md。
 - 交付复核：新增 iLink 双账号凭证与游标重启恢复测试，25 项通过；锁定发布安装和 CLI 入口可用。
+
+## 普通微信和 QQ 专项调研（2026-11-29）
+
+- 项目验收改为两条独立普通账号上由两位好友直接加号、私聊及收发。完成本机微信/QQ/App 架构、权限及 ARM64 Linux 容器预检。
+- 微信拟验证 macOS AX 路由，Windows wxauto4 为备用；当前无稳定身份及台前/恢复实测。NapCat 官方公开项目已结束，保留 OneBot 11 接口设计，LuckyLillia v9 作为待核验候选。
+- 平台许可和用户授权仍待确认，QQ 还需核验真实运行组件来源。未启动实号试验。详细候选与验收矩阵见 docs/channel-feasibility.md。
