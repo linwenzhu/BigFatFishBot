@@ -1,0 +1,180 @@
+import re
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+DEFAULT_ID = "default"
+RESERVED_IDS = {"info", "help"}
+Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Keywords = Annotated[list[Name], Field(min_length=1, max_length=16)]
+Section = Literal[
+    "identity",
+    "appearance",
+    "world",
+    "personality",
+    "values",
+    "lifestyle",
+    "social",
+    "language",
+    "emotion",
+    "scenes",
+    "memory",
+    "boundaries",
+    "story",
+]
+
+
+class Config(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class Fact(Config):
+    label: Name
+    text: Text
+    priority: Literal["core", "optional"] = "optional"
+
+
+class Example(Config):
+    scene: Text = ""
+    user: Text = ""
+    reply: Text = ""
+    avoid: Text = ""
+    note: Text = ""
+
+    @model_validator(mode="after")
+    def has_authored_response(self):
+        if not (self.reply or self.avoid):
+            raise ValueError("样例需要角色回复或反例")
+        return self
+
+
+class SceneRule(Config):
+    keywords: Keywords
+    behavior: Text
+
+
+class EmotionRule(Config):
+    phrases: Keywords
+    emotion: Name
+    intensity: int = Field(ge=1, le=100)
+
+
+class EmotionRules(Config):
+    initial: Name = "平静"
+    types: list[Name] = Field(default_factory=lambda: ["平静"], min_length=1, max_length=32)
+    max_step: int = Field(25, ge=1, le=30)
+    hold_seconds: int = Field(120, ge=0, le=86400)
+    recovery_seconds: int = Field(600, ge=30, le=604800)
+    triggers: list[EmotionRule] = Field(default_factory=list, max_length=48)
+
+    @model_validator(mode="after")
+    def validate_types(self):
+        if len(set(self.types)) != len(self.types) or self.initial not in self.types:
+            raise ValueError("情绪类型须唯一且包含初始情绪")
+        if any(rule.emotion not in self.types for rule in self.triggers):
+            raise ValueError("情绪触发规则引用了未声明类型")
+        return self
+
+
+class RelationshipRule(Config):
+    id: Identifier
+    phrases: Keywords
+    from_stage: Name
+    to_stage: Name
+    familiarity_delta: int = Field(0, ge=-10, le=10)
+    trust_delta: int = Field(0, ge=-10, le=10)
+
+
+class RelationshipRules(Config):
+    initial: Name = "初识"
+    stages: list[Name] = Field(default_factory=lambda: ["初识"], min_length=1, max_length=24)
+    initial_familiarity: int = Field(0, ge=0, le=100)
+    initial_trust: int = Field(0, ge=0, le=100)
+    habits: list[Text] = Field(default_factory=list, max_length=12)
+    boundaries: list[Text] = Field(default_factory=list, max_length=12)
+    transitions: list[RelationshipRule] = Field(default_factory=list, max_length=48)
+
+    @model_validator(mode="after")
+    def validate_transitions(self):
+        if len(set(self.stages)) != len(self.stages) or self.initial not in self.stages:
+            raise ValueError("关系阶段须唯一且包含初始阶段")
+        rules = {rule.id for rule in self.transitions}
+        if len(rules) != len(self.transitions):
+            raise ValueError("关系规则 ID 重复")
+        for rule in self.transitions:
+            if not {rule.from_stage, rule.to_stage} <= set(self.stages):
+                raise ValueError("关系规则引用了未声明阶段")
+            if abs(self.stages.index(rule.from_stage) - self.stages.index(rule.to_stage)) > 1:
+                raise ValueError("关系规则每次最多变化一个阶段")
+        return self
+
+
+class StoryRule(Config):
+    phrases: Keywords
+    from_stage: Name
+    to_stage: Name
+
+
+class StoryRules(Config):
+    initial: Name = "起点"
+    stages: list[Name] = Field(default_factory=lambda: ["起点"], min_length=1, max_length=36)
+    transitions: list[StoryRule] = Field(default_factory=list, max_length=48)
+
+    @model_validator(mode="after")
+    def validate_transitions(self):
+        if len(set(self.stages)) != len(self.stages) or self.initial not in self.stages:
+            raise ValueError("剧情阶段须唯一且包含起点")
+        if any(
+            not {rule.from_stage, rule.to_stage} <= set(self.stages) for rule in self.transitions
+        ):
+            raise ValueError("剧情规则引用了未声明阶段")
+        return self
+
+
+class ModelParameters(Config):
+    temperature: float | None = Field(None, ge=0, le=2)
+    top_p: float | None = Field(None, gt=0, le=1)
+    max_tokens: int | None = Field(None, ge=32, le=8000)
+
+
+class Persona(Config):
+    schema_version: Literal[1] = 1
+    id: Identifier
+    version: int = Field(1, ge=1, le=2147483647)
+    name: Name
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)] = ""
+    enabled: bool = True
+    test_only: bool = False
+    core: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
+    voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    profile: dict[Section, Annotated[dict[str, Fact], Field(max_length=64)]] = Field(
+        default_factory=dict
+    )
+    engineering_notes: dict[str, Text] = Field(default_factory=dict, max_length=48)
+    scenes: list[SceneRule] = Field(default_factory=list, max_length=60)
+    examples: list[Example] = Field(default_factory=list, max_length=60)
+    emotion: EmotionRules = Field(default_factory=EmotionRules)
+    relationship: RelationshipRules = Field(default_factory=RelationshipRules)
+    story: StoryRules = Field(default_factory=StoryRules)
+    model: ModelParameters = Field(default_factory=ModelParameters)
+
+    @model_validator(mode="after")
+    def validate_id(self):
+        if self.id in RESERVED_IDS:
+            raise ValueError("角色 ID 与命令保留字冲突")
+        if self.id == DEFAULT_ID and (not self.enabled or self.test_only):
+            raise ValueError("默认助手必须启用")
+        return self
+
+
+def validation_messages(error) -> list[str]:
+    return [
+        f"{'.'.join(map(str, item['loc'])) or '配置'} {item['msg']}"
+        for item in error.errors(include_input=False, include_url=False)
+    ]
+
+
+def normalize_phrase(text: str) -> str:
+    return re.sub(r"[\s。！!？?，,；;：:、]+", "", text).casefold()

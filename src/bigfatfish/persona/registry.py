@@ -1,0 +1,87 @@
+from importlib.resources import files
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from .config import DEFAULT_ID, Persona, validation_messages
+
+MAX_CONFIG_BYTES = 256 * 1024
+
+
+class RegistryError(ValueError):
+    pass
+
+
+def load_persona(raw: bytes, label: str) -> Persona:
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise RegistryError(f"{label} 配置文件超过 256 KiB")
+    try:
+        return Persona.model_validate_json(raw)
+    except ValidationError as error:
+        raise RegistryError(f"{label} · " + "；".join(validation_messages(error))) from None
+
+
+class PersonaRegistry:
+    def __init__(
+        self,
+        directory: Path | None,
+        legacy_prompt: str,
+        *,
+        include_tests: bool = False,
+    ) -> None:
+        self.directory = directory
+        self.legacy_prompt = legacy_prompt
+        self.include_tests = include_tests
+        self._entries = self.load()
+
+    def load(self) -> dict[str, Persona]:
+        root = files("bigfatfish.persona").joinpath("builtin")
+        builtin = ["default.json"]
+        if self.include_tests:
+            builtin.extend(["test-brief.json", "test-story.json"])
+        entries = {}
+        for name in builtin:
+            persona = load_persona(root.joinpath(name).read_bytes(), name)
+            if persona.id == DEFAULT_ID:
+                if len(self.legacy_prompt.strip()) > 400:
+                    # Long legacy prompts are supported through the default prompt builder budget.
+                    persona = persona.model_copy(update={"core": self.legacy_prompt.strip()})
+                else:
+                    persona = Persona.model_validate(
+                        persona.model_dump() | {"core": self.legacy_prompt}
+                    )
+            entries[persona.id] = persona
+        if self.directory is None:
+            return entries
+        if not self.directory.is_dir() or self.directory.is_symlink():
+            raise RegistryError("PERSONA_DIR 必须指向普通配置目录")
+        seen = {"default", "test-brief", "test-story"}
+        for path in sorted(self.directory.glob("*.json")):
+            if not path.is_file() or path.is_symlink():
+                raise RegistryError(f"{path.name} 必须是普通配置文件")
+            with path.open("rb") as stream:
+                persona = load_persona(stream.read(MAX_CONFIG_BYTES + 1), path.name)
+            if persona.id in seen:
+                raise RegistryError(f"{path.name} 的人格 ID 已占用")
+            seen.add(persona.id)
+            if not persona.test_only or self.include_tests:
+                entries[persona.id] = persona
+        return entries
+
+    def get(self, persona_id: str) -> Persona | None:
+        return self._entries.get(persona_id)
+
+    def entries(self) -> tuple[Persona, ...]:
+        return tuple(self._entries.values())
+
+    def reload(self) -> None:
+        candidate = self.load()
+        for persona_id, persona in candidate.items():
+            previous = self._entries.get(persona_id)
+            if previous is None or persona_id == DEFAULT_ID:
+                continue
+            if persona.version < previous.version or (
+                persona.version == previous.version and persona != previous
+            ):
+                raise RegistryError(f"{persona_id} 的配置变化需要提高版本号")
+        self._entries = candidate
