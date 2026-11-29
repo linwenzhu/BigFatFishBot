@@ -4,3 +4,4 @@
 - S0 环境验证：锁定 42 项依赖并完成安装，成功导入 OpeniLink、aiohttp、aiosqlite。
 - S1：DeepSeek 异步客户端通过 5 项 HTTP 模拟测试。真实模型请求待配置 API Key。
 - S2：统一消息、按用户调度、SQLite 对话核心完成，Ruff 检查和 3 项调度测试通过。
+- S3：iLink 扫码、手机 PIN、发送、游标和微信客服回调完成，6 项渠道模拟测试通过。真人微信验收待授权。

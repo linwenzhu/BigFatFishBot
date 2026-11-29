@@ -1,0 +1,320 @@
+import argparse
+import asyncio
+import fcntl
+import json
+import logging
+import os
+import signal
+import sqlite3
+import sys
+import tempfile
+import uuid
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+from pydantic import ValidationError
+
+from .bot import Bot
+from .channels import ilink, wecom
+from .dispatcher import Dispatcher
+from .files import private_dir
+from .messages import Message
+from .model import Completion, DeepSeek, ModelUnavailable
+from .settings import Settings
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+
+class JSONLog(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        data = {
+            "time": datetime.fromtimestamp(record.created, UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "event": record.msg,
+        }
+        for key in ("channel", "error_type", "attempt", "platform_code"):
+            if key in record.__dict__:
+                data[key] = record.__dict__[key]
+        return json.dumps(data, ensure_ascii=False)
+
+
+class DemoModel:
+    name = "console-demo"
+
+    async def complete(self, messages, *, max_tokens):
+        return Completion("本地演练回复：" + messages[-1]["content"], 0, 0)
+
+
+@contextmanager
+def instance_lock(root: Path):
+    fd = os.open(root / "instance.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("该数据目录已有机器人或扫码进程运行") from None
+        yield
+
+
+def backup(source: Path, destination: Path) -> None:
+    if not source.is_file() or source.is_symlink():
+        raise ValueError("数据库不存在或路径无效，请先初始化")
+    private_dir(destination.parent)
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("备份目标已存在")
+    fd, name = tempfile.mkstemp(dir=destination.parent)
+    os.close(fd)
+    tmp = Path(name)
+    try:
+        from contextlib import closing
+
+        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as origin:
+            with closing(sqlite3.connect(tmp)) as copy:
+                origin.backup(copy)
+                if copy.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                    raise ValueError("备份数据库校验失败")
+        with tmp.open("rb") as stream:
+            os.fsync(stream.fileno())
+        os.link(tmp, destination)
+        directory = os.open(destination.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+async def probe(messages: list[Message]) -> None:
+    for message in messages:
+        if message.text.strip() == "/ping":
+            await message.reply(f"pong\n申请编号 {message.user}", 0)
+
+
+async def console(dispatcher: Dispatcher, stop: asyncio.Event) -> None:
+    loop = asyncio.get_running_loop()
+    stream = asyncio.StreamReader(limit=65536)
+    transport, _ = await loop.connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(stream), sys.stdin
+    )
+    print("本地终端已启动。输入 /status 查看申请编号，/quit 退出。", flush=True)
+
+    async def reply(text: str, _: int) -> None:
+        print(text, flush=True)
+
+    try:
+        while not stop.is_set():
+            reading = asyncio.create_task(stream.readline())
+            stopping = asyncio.create_task(stop.wait())
+            _, pending = await asyncio.wait(
+                {reading, stopping}, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            if stop.is_set():
+                return
+            data = reading.result()
+            text = data.decode(errors="replace").strip()
+            if not data or text == "/quit":
+                return
+            if text:
+                done = await dispatcher.submit(
+                    Message(
+                        channel="console",
+                        account="local",
+                        sender="operator",
+                        message_id=uuid.uuid4().hex,
+                        text=text,
+                        reply=reply,
+                    )
+                )
+                if not await done:
+                    print("命令处理失败，请检查日志。", file=sys.stderr)
+    finally:
+        transport.close()
+
+
+def key_for(settings: Settings) -> str:
+    if not settings.deepseek_api_key or not settings.deepseek_api_key.get_secret_value().strip():
+        raise ValueError("请在权限为 0600 的 .env 中设置 DEEPSEEK_API_KEY")
+    return settings.deepseek_api_key.get_secret_value()
+
+
+def build_model(settings: Settings, http: httpx.AsyncClient) -> DeepSeek:
+    return DeepSeek(
+        key_for(settings),
+        str(settings.deepseek_base_url),
+        settings.deepseek_model,
+        settings.deepseek_timeout,
+        http=http,
+    )
+
+
+async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alias: str) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+
+    if channel in {"ilink", "both"}:
+        files, cursors = ilink.accounts(settings.data_dir)
+        if alias:
+            files = [path for path in files if path.stem == alias]
+        if not files:
+            raise ValueError("无 iLink 凭证，请运行 bigfatfish ilink-login <别名> 后扫码")
+    if channel in {"wecom", "both"}:
+        wecom.wecom_config(settings)
+    if demo:
+        key = Message(
+            channel="console",
+            account="local",
+            sender="operator",
+            message_id="demo",
+            text="",
+            reply=probe,
+        ).user
+        settings = settings.model_copy(
+            update={"admin_ids": {key}, "data_dir": private_dir(settings.data_dir / "demo")}
+        )
+    elif not verify:
+        key_for(settings)
+
+    async with (
+        httpx.AsyncClient(follow_redirects=False) as http,
+        Store.open(":memory:" if verify else settings.data_dir / "bot.sqlite3") as store,
+    ):
+        if verify:
+            callback = probe
+        else:
+            model = DemoModel() if demo else build_model(settings, http)
+            callback = Bot(settings, store, model).handle
+        dispatcher = Dispatcher(callback, settings.queue_size, settings.merge_seconds)
+
+        async def ilink_service() -> None:
+            async with asyncio.TaskGroup() as group:
+                for path in files:
+                    group.create_task(ilink.run_account(path, cursors, dispatcher, stop))
+            if not stop.is_set():
+                if channel == "ilink":
+                    print("所有 iLink 账号均已退出，请检查日志并重新扫码。", file=sys.stderr)
+                    stop.set()
+                    raise RuntimeError("ilink_accounts_stopped")
+                log.error("ilink_accounts_stopped")
+
+        if verify:
+            print(
+                "微信连通性验证已启动。在渠道私聊中发送 /ping，收到 pong 后按 Ctrl+C。", flush=True
+            )
+        log.info("service_started", extra={"channel": channel})
+        try:
+            async with asyncio.TaskGroup() as group:
+                tasks = []
+                if channel in {"ilink", "both"}:
+                    tasks.append(group.create_task(ilink_service()))
+                if channel in {"wecom", "both"}:
+                    tasks.append(group.create_task(wecom.run(settings, dispatcher, stop)))
+                if channel == "console":
+                    await console(dispatcher, stop)
+                    stop.set()
+                await stop.wait()
+                _, unfinished = await asyncio.wait(tasks, timeout=50) if tasks else (set(), set())
+                for task in unfinished:
+                    task.cancel()
+        finally:
+            await dispatcher.close(timeout=20)
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.remove_signal_handler(sig)
+            log.info("service_stopped", extra={"channel": channel})
+
+
+async def model_probe(settings: Settings) -> None:
+    async with httpx.AsyncClient(follow_redirects=False) as http:
+        model = build_model(settings, http)
+        result = await model.complete([{"role": "user", "content": "仅回复 OK。"}], max_tokens=32)
+    print(
+        f"DeepSeek 调用成功。模型 {settings.deepseek_model}，输入 {result.prompt_tokens}，输出 {result.completion_tokens}。"
+    )
+
+
+def main() -> int:
+    os.umask(0o077)
+    root_logger = logging.getLogger()
+    handler = logging.StreamHandler()
+    handler.setFormatter(JSONLog())
+    root_logger.addHandler(handler)
+    root_logger.setLevel(logging.INFO)
+    for logger_name in ("openai", "httpx", "httpcore", "openilink", "aiohttp"):
+        logging.getLogger(logger_name).setLevel(logging.CRITICAL)
+
+    parser = argparse.ArgumentParser(prog="bigfatfish")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run")
+    run.add_argument("--channel", choices=["console", "ilink", "wecom", "both"], default="ilink")
+    run.add_argument("--demo", action="store_true", help="仅在本地终端使用离线演练模型")
+    verify = commands.add_parser("wechat-probe")
+    verify.add_argument("--channel", choices=["ilink", "wecom"], default="ilink")
+    verify.add_argument("--alias", default="")
+    login = commands.add_parser("ilink-login")
+    login.add_argument("alias")
+    commands.add_parser("init-db")
+    commands.add_parser("model-probe")
+    saved = commands.add_parser("backup")
+    saved.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    phase = args.command
+
+    async def init_db(path: Path) -> None:
+        async with Store.open(path):
+            print("数据库初始化成功。")
+
+    try:
+        if Path(".env").is_file() and (
+            Path(".env").is_symlink() or Path(".env").stat().st_mode & 0o077
+        ):
+            raise ValueError(".env 必须是权限为 0600 的普通文件")
+        settings = Settings()
+        if phase == "model-probe":
+            asyncio.run(model_probe(settings))
+            return 0
+        data = private_dir(settings.data_dir)
+        if phase == "backup":
+            backup(data / "bot.sqlite3", args.destination)
+            print(f"备份已创建 {args.destination}")
+            return 0
+        with instance_lock(data):
+            if phase == "ilink-login":
+                ilink.login(private_dir(data / "ilink"), args.alias)
+                print(f"已保存账号 {args.alias} 的授权凭证。")
+            elif phase == "init-db":
+                asyncio.run(init_db(data / "bot.sqlite3"))
+            elif phase == "run":
+                if args.demo and args.channel != "console":
+                    raise ValueError("--demo 只能与 console 渠道一起使用")
+                asyncio.run(serve(settings, args.channel, args.demo, False, ""))
+            elif phase == "wechat-probe":
+                asyncio.run(serve(settings, args.channel, False, True, args.alias))
+    except ValidationError as error:
+        keys = ", ".join(str(item["loc"][0]) for item in error.errors() if item["loc"])
+        print(f"配置字段无效 {keys}", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except (OSError, ModelUnavailable, httpx.HTTPError, ExceptionGroup) as error:
+        log.error("operation_failed", extra={"error_type": type(error).__name__})
+        if isinstance(error, ExceptionGroup):
+            for problem in error.exceptions:
+                log.error("worker_failed", extra={"error_type": type(problem).__name__})
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
