@@ -15,10 +15,10 @@ class RecordingModel:
     def __init__(self):
         self.calls = []
 
-    async def complete(self, messages, *, max_tokens):
+    async def complete(self, messages, *, max_tokens, json_mode=False):
         self.calls.append(messages)
         if "压缩同一用户" in messages[0]["content"]:
-            return Completion('{"summary":"旧对话摘要","preferences":"使用中文"}', 10, 8)
+            return Completion('{"events":[],"reflections":[],"work":[]}', 10, 8)
         if messages[-1]["content"] == "fail":
             raise ModelUnavailable("timeout")
         return Completion("答复 " + messages[-1]["content"], 3, 2)
@@ -108,17 +108,21 @@ async def test_compression_reset_and_forget(tmp_path):
         summary_prompt = app.model.calls[-1]
         assert "用户明确要求记住的非敏感事实" in summary_prompt[0]["content"]
         assert "纸飞机" in summary_prompt[-1]["content"]
-        assert await db.memory(user) == ("旧对话摘要", "使用中文")
+        assert any(
+            item.content == "纸飞机" and item.kind == "fact"
+            for item in await app.bot.memories.rows(user, "default")
+        )
         assert [row[1] for row in await db.history(user, 10)] == ["three", "four"]
         assert await db.usage(user) == (5, 22, 16)
         await app.send("friend", "/reset")
         assert await db.history(user, 10) == []
-        await app.send("friend", "next")
-        assert "使用中文" in str(app.model.calls[-1])
+        await app.send("friend", "我的代号是什么")
+        assert "纸飞机" in str(app.model.calls[-1])
         await app.send("friend", "/forget")
         assert await db.user(user) == ("allowed", False)
         assert await db.history(user, 10) == []
         assert await db.memory(user) == ("", "")
+        assert not await app.bot.memories.rows(user, "default")
         assert await db.usage(user) == (0, 0, 0)
         assert "AI 生成" in await app.send("friend", "/consent")
 

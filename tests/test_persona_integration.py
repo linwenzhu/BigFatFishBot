@@ -71,10 +71,14 @@ async def test_persona_compaction_and_reset_on_switch(tmp_path):
         compression = app.model.calls[-1][-1]["content"]
         assert "角色专属事实" in compression and "默认人格私有对话" not in compression
         assert await store.memory(user) == ("", "")
-        assert await store.memory(user, persona_id="test-story") == ("旧对话摘要", "使用中文")
+        assert any(
+            item.content == "角色专属事实"
+            for item in await app.bot.memories.rows(user, "test-story")
+        )
         await app.send("a", "/reset")
         assert not await store.history(user, 5, persona_id="test-story")
         assert await store.history(user, 5)
         await app.send("a", "/forget")
         assert not await store.history(user, 5)
         assert await store.memory(user, persona_id="test-story") == ("", "")
+        assert not await app.bot.memories.rows(user, "test-story")

@@ -64,3 +64,43 @@ async def test_layered_context_recall_and_card_profile_ablation(tmp_path):
         role, _ = await app.bot.personas.resolve(first)
         await app.bot.chat(first, text, persona=role.model_copy(update={"context_profile": "card"}))
         assert "石花钥匙" not in str(app.model.calls[-1])
+
+
+async def test_reflections_verify_scope_and_cannot_revive_deleted_data(tmp_path):
+    from bigfatfish.persona.memory import Batch, Candidate, Evidence
+
+    async with Store.open(tmp_path / "record") as store:
+        app = Harness(store)
+        actor = await app.approve_and_consent("actor")
+        peer = await app.approve_and_consent("peer")
+        await store.save_turn(actor, "我在准备虚构展览。", "明白")
+        await store.save_turn(actor, "这周要整理虚构展品。", "好的")
+        await store.save_turn(peer, "别人的私有原句。", "知道了")
+        first, second = await store.history(actor, 10)
+        (foreign,) = await store.history(peer, 10)
+        good = Candidate(
+            content="看起来在认真准备活动",
+            sources=[
+                Evidence(turn=first[0], quote="准备虚构展览"),
+                Evidence(turn=second[0], quote="整理虚构展品"),
+            ],
+        )
+        bad = Candidate(
+            content="别人的私有原句", sources=[Evidence(turn=foreign[0], quote="别人的私有原句")]
+        )
+        book = app.bot.memories
+        original_segment = [first, second]
+        assert await book.archive(
+            actor, "default", 1, original_segment, Batch(events=[bad], reflections=[good])
+        )
+        stored = await book.rows(actor, "default")
+        (reflection,) = [item for item in stored if item.kind == "reflection"]
+        assert reflection.provenance == "model_inference"
+        assert all("别人的" not in item.content for item in stored)
+        revoked = await book.change(actor, "default", 1, "delete", reflection.id)
+        assert "已删除" in revoked
+        assert not await book.archive(
+            actor, "default", 1, original_segment, Batch(reflections=[good])
+        )
+        assert not await book.rows(actor, "default")
+        assert await store.history(peer, 10) == [foreign]
