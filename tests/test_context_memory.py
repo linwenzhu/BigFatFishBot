@@ -197,3 +197,38 @@ async def test_invalid_archive_waits_a_segment_and_recovers_after_reopen(tmp_pat
         await reloaded.bot.compact(user)
         assert len(reloaded.model.calls) == 1
         assert await reloaded.bot.memories.deferred_at(user, "default") is None
+
+
+async def test_v2_database_shaped_fixture_migrates_without_reclassifying_legacy(tmp_path):
+    path = tmp_path / "schema2"
+    async with Store.open(path) as store:
+        await store.register("legacy")
+        await store.consent("legacy")
+        await store.save_turn("legacy", "仍在的短期对话", "原回复", persona_id="one")
+        await store.compress(
+            "legacy",
+            0,
+            "旧摘要",
+            "旧偏好",
+            persona_id="one",
+            persona_version=7,
+        )
+        await store.add_usage("legacy", "fixture", 23, 17)
+    with closing(sqlite3.connect(path)) as old:
+        old.executescript(
+            "DROP TABLE archive_retry; DROP TABLE narrative_state; "
+            "DROP TABLE memory_items; PRAGMA user_version=2;"
+        )
+    async with Store.open(path) as store:
+        assert await store._rows("PRAGMA user_version") == [(3,)]
+        assert await store.history("legacy", 4, persona_id="one") == [
+            (1, "仍在的短期对话", "原回复")
+        ]
+        assert await store.usage("legacy") == (1, 23, 17)
+        book = MemoryBook(store)
+        assert all(item.kind == "legacy" for item in await book.rows("legacy", "one"))
+        assert await store._rows("SELECT DISTINCT persona_version FROM memory_items") == [(7,)]
+    (backup,) = list((tmp_path / "backups").glob("*.sqlite3"))
+    with closing(sqlite3.connect(backup)) as old:
+        assert old.execute("PRAGMA user_version").fetchone() == (2,)
+        assert old.execute("PRAGMA integrity_check").fetchone() == ("ok",)

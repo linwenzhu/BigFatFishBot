@@ -267,9 +267,15 @@ async def persona_evaluate(args) -> None:
 
 
 async def model_probe(settings: Settings) -> None:
-    async with httpx.AsyncClient(follow_redirects=False) as http:
-        model = build_model(settings, http)
-        result = await model.complete([{"role": "user", "content": "仅回复 OK。"}], max_tokens=32)
+    async with httpx.AsyncClient(follow_redirects=False) as http, Store.open(":memory:") as store:
+        try:
+            result = await ModelBudget(store, build_model(settings, http), settings).complete(
+                "model-probe",
+                [{"role": "user", "content": "仅回复 OK。"}],
+                max_tokens=32,
+            )
+        except BudgetExceeded:
+            raise ValueError("探测请求超过当前预算") from None
     print(
         f"DeepSeek 调用成功。模型 {settings.deepseek_model}，输入 {result.prompt_tokens}，输出 {result.completion_tokens}。"
     )

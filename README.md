@@ -109,6 +109,17 @@ uv run bigfatfish persona-eval ./已审角色.json ./测试工作簿.xlsx --outp
 
 线上聊天和记忆压缩共用持久的模型请求及 Token 额度。同一数据库的所有账户合计可启用金额上限。金额使用一致币种的百万分之一单位，在 `.env` 设置输入、输出每百万 Token 价格与每日限额。以北京时间划分日期，默认开启请求及 Token 限额，金额限额需运营者配置。若模型收费结果不明确，保留请求前的预留。评估使用自己的独立库及预算。详见 [编译](docs/persona-compiler-design.md)、[Prompt 与检索](docs/persona-prompt-design.md)、[状态规则](docs/persona-emotion-design.md)、[评估](docs/persona-evaluation.md)。
 
+### 第三阶段 角色上下文与分层记忆
+
+新编译角色默认使用角色卡、世界书、近期会话和分层记忆，由模型理解角色的情绪和关系。可用 `state_mode: "narrative"` 启用带出处、会过期的自然语言情境，或设为 `"rules"` 使用旧数值规则。旧 JSON 中显式配置规则的角色继续按规则运行。作者仍用自然语言填写 Excel，编译和审核结果会列出每个原字段的运行路径。
+
+- `/remember [键=]内容` 保存当前人格的确认事实，重复内容会去重。
+- `/memories [页码]` 查看当前人格记忆及来源类型。
+- `/memory pin|unpin|delete <编号>` 管理条目。`/memory correct <编号> 新内容` 更正确认事实。
+- `/reset` 清近期对话、工作记忆和自然语言情境。`/forget` 删除所有人格的个人数据并撤回同意，匿名全局用量保留到日账本到期。
+
+删除和更正记忆会同步清理该角色可能复述旧内容的历史、派生记忆和状态。验证和恢复步骤见 [记忆设计](docs/persona-memory-design.md)。[合成对照实验](docs/persona-context-experiments.md) 记录 B 的世界书和分层记忆收益，以及自然语言状态和显式规则的开销与限制。
+
 ## Linux 部署
 
 在支持 systemd 的 Linux 服务器上安装可供系统用户运行的 Python 3.12 与 uv。克隆本仓库到部署目录，再执行：
