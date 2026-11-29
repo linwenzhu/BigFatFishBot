@@ -1,0 +1,43 @@
+[project]
+name = "bigfatfishbot"
+version = "0.1.0"
+description = "大肥鱼机器人"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "aiosqlite>=0.21,<1",
+    "aiohttp>=3.12,<4",
+    "cryptography>=44",
+    "defusedxml>=0.7,<1",
+    "httpx>=0.28,<1",
+    "openai>=2,<3",
+    "openilink-sdk-python[qrcode]",
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.8,<3",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.11,<1"]
+
+[project.scripts]
+bigfatfish = "bigfatfish.cli:main"
+
+[tool.uv.sources]
+openilink-sdk-python = { git = "https://github.com/openilink/openilink-sdk-python.git", rev = "ccb3b46337acc0aad01d83329b4f298048ae1ac3" }
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bigfatfish"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
