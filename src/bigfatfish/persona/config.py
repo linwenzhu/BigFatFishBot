@@ -206,6 +206,20 @@ class StoryRules(Config):
         return self
 
 
+class ReplyStyle(Config):
+    cadence: Literal["balanced", "short", "flowing"] = "balanced"
+    layout: Literal["single", "natural"] = "single"
+    max_bubbles: int = Field(3, ge=1, le=5)
+    catchphrases: list[Name] = Field(default_factory=list, max_length=10)
+    catchphrase_interval: int = Field(6, ge=1, le=30)
+    emojis: Literal["free", "sparse", "none"] = "free"
+    punctuation: Annotated[str, StringConstraints(max_length=200)] = ""
+    length: Literal["adaptive", "brief", "detailed"] = "adaptive"
+    followup: Literal["automatic", "useful", "avoid"] = "automatic"
+    light_markdown: bool = True
+    avoid_repetition: bool = True
+
+
 class ModelParameters(Config):
     temperature: float | None = Field(None, ge=0, le=2)
     top_p: float | None = Field(None, gt=0, le=1)
@@ -271,6 +285,7 @@ class Persona(Config):
     emotion: EmotionRules = Field(default_factory=EmotionRules)
     relationship: RelationshipRules = Field(default_factory=RelationshipRules)
     story: StoryRules = Field(default_factory=StoryRules)
+    reply_style: ReplyStyle = Field(default_factory=ReplyStyle)
     model: ModelParameters = Field(default_factory=ModelParameters)
 
     @model_validator(mode="after")

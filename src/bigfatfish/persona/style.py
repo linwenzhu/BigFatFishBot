@@ -1,0 +1,117 @@
+import re
+
+from ..messages import split_text
+from .config import ReplyStyle, SourceField
+
+EMOJI = re.compile(
+    r"[\U0001f1e6-\U0001f1ff\U0001f300-\U0001faff\u2600-\u26ff\u2700-\u27bf][\ufe0f\u200d]?"
+)
+EXACT_REPLY = re.compile(r"逐字|原样|代码|代码块|正则|JSON|表格|Markdown", re.IGNORECASE)
+SUBSTANTIAL = re.compile(r"详细|一步一步|解释原理|深入|完整|比较|示例|怎么做")
+
+
+def compile_style(fields: list[SourceField]) -> ReplyStyle:
+    content = {item.key: item.value.strip() for item in fields if item.section == "language"}
+    options = {}
+    cadence = content.get("sentence", "")
+    if "短句" in cadence:
+        options["cadence"] = "short"
+    elif "长句" in cadence:
+        options["cadence"] = "flowing"
+    if "分段" in content.get("bubble_style", "") and "不分段" not in content["bubble_style"]:
+        options["layout"] = "natural"
+    emoji = content.get("emoji", "")
+    if any(phrase in emoji for phrase in ("不用", "不使用", "禁止")):
+        options["emojis"] = "none"
+    elif "少" in emoji or "偶尔" in emoji:
+        options["emojis"] = "sparse"
+    if 0 < len(content.get("punctuation", "")) <= 200:
+        options["punctuation"] = content["punctuation"]
+    length = content.get("reply_length", "")
+    if "简短" in length:
+        options["length"] = "brief"
+    elif "详细" in length and "按需" not in length:
+        options["length"] = "detailed"
+    count = content.get("question_rate", "")
+    if "不反问" in count or "不追问" in count:
+        options["followup"] = "avoid"
+    elif "必要" in count:
+        options["followup"] = "useful"
+    found = re.findall(r"[“「]([^”」]{1,80})[”」]", content.get("catchphrases", ""))
+    if found:
+        options["catchphrases"] = list(dict.fromkeys(found))[:10]
+    return ReplyStyle.model_validate(options)
+
+
+def recurring(style: ReplyStyle, history: list[tuple[int, str, str]]) -> set[str]:
+    recent = history[-style.catchphrase_interval :]
+    return {
+        phrase for phrase in style.catchphrases if any(phrase in answer for _, _, answer in recent)
+    }
+
+
+def style_instruction(style: ReplyStyle, text: str, history: list[tuple[int, str, str]]) -> str:
+    if not style.model_fields_set:
+        return ""
+    instructions = []
+    cadence = {"short": "以短句为主。", "flowing": "可用连贯长句，注意自然停顿。"}
+    if style.cadence in cadence:
+        instructions.append(cadence[style.cadence])
+    adaptive = style.length != "detailed" and not SUBSTANTIAL.search(text)
+    if adaptive and (style.length == "brief" or style.length == "adaptive"):
+        instructions.append("日常话题先直接回应，用一到三句。复杂问题可按需要展开。")
+    if style.layout == "natural":
+        instructions.append("在话题转折处用空行自然分段，避免逐句拆段。")
+    if style.emojis != "free":
+        instructions.append(
+            "不用表情。" if style.emojis == "none" else "表情仅在对语气有帮助时少量使用。"
+        )
+    if style.punctuation:
+        instructions.append("标点习惯：" + style.punctuation)
+    if style.followup == "avoid":
+        instructions.append("日常回应不用反问结尾，缺少必要信息时可澄清。")
+    elif style.followup == "useful":
+        instructions.append("只有确实能推进话题时才问一个追问。")
+    if style.light_markdown and not EXACT_REPLY.search(text):
+        instructions.append("普通闲聊用纯文本，避免标题、分隔线和机械总结。")
+    if style.avoid_repetition:
+        instructions.append("避免复述用户刚说的话、重复上轮起承转合或机械总结。")
+    unavailable = recurring(style, history)
+    if available := [phrase for phrase in style.catchphrases if phrase not in unavailable]:
+        instructions.append("合适时最多用一次口头禅：" + "、".join(available))
+    if unavailable:
+        instructions.append("近期已用过，暂缓再用：" + "、".join(sorted(unavailable)))
+    return "".join(instructions)
+
+
+def shape_reply(
+    reply: str, style: ReplyStyle, text: str, history: list[tuple[int, str, str]]
+) -> str:
+    if EXACT_REPLY.search(text) or "```" in reply:
+        return reply
+    if style.emojis == "none":
+        cleaned = EMOJI.sub("", reply).strip()
+        if cleaned:
+            reply = cleaned
+    # Only remove a standalone catchphrase. Mentioned or quoted content stays intact.
+    used = recurring(style, history)
+    rows = []
+    for line in reply.split("\n"):
+        bare = line.strip().rstrip("。！!？? ").strip()
+        if bare in style.catchphrases:
+            if bare in used:
+                continue
+            used.add(bare)
+        rows.append(line)
+    return "\n".join(rows).strip() or reply
+
+
+def bubbles(reply: str, style: ReplyStyle | None, byte_limit: int, part_limit: int) -> list[str]:
+    if style and style.layout == "natural" and "```" not in reply:
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", reply) if part.strip()]
+        maximum = min(part_limit, style.max_bubbles)
+        if len(paragraphs) > maximum:
+            paragraphs = paragraphs[: maximum - 1] + ["\n\n".join(paragraphs[maximum - 1 :])]
+        if paragraphs and all(len(part.encode()) <= byte_limit for part in paragraphs):
+            return paragraphs
+    return split_text(reply, byte_limit, part_limit)

@@ -20,6 +20,7 @@ from .config import (
     validation_messages,
 )
 from .registry import MAX_CONFIG_BYTES
+from .style import compile_style
 from .workbook import export_new, import_workbook
 
 DRAFT_BYTES = 5 * 1024 * 1024
@@ -238,7 +239,9 @@ def compile_workbook(path: Path, *, previous: Path | None = None) -> Draft:
         if not found:
             unresolved.append(f"{field.ref} 保留原文，未识别出可执行规则")
     return Draft(
-        persona=report.persona.model_copy(update={"source": source}),
+        persona=report.persona.model_copy(
+            update={"source": source, "reply_style": compile_style(fields)}
+        ),
         proposals=proposals,
         missing=missing,
         conflicts=_conflicts(fields),

@@ -7,7 +7,7 @@ from collections import deque
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .messages import Message, split_text
+from .messages import Message
 from .model import ChatModel, ModelUnavailable
 from .persona.config import Persona
 from .persona.dialogue import configured_events, interpret, state_instruction
@@ -15,6 +15,7 @@ from .persona.manager import PersonaManager
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
 from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
+from .persona.style import bubbles, shape_reply, style_instruction
 from .settings import Settings
 from .store import Store
 
@@ -103,7 +104,13 @@ class Bot:
             persona, _ = await self.personas.resolve(user)
             limit = min(
                 self.settings.max_input_chars,
-                self.prompt_builder.input_limit(persona) - len(state_instruction(persona)),
+                self.prompt_builder.input_limit(persona)
+                - len(state_instruction(persona))
+                - (
+                    len(style_instruction(persona.reply_style, text, [])) + 32
+                    if persona.reply_style.model_fields_set
+                    else 0
+                ),
             )
             if len(text) > limit:
                 reply = f"消息超过 {limit} 字符，请缩短后重发。"
@@ -112,7 +119,10 @@ class Bot:
                 handled_chat = bool(reply)
                 if (await self.store.user(user))[0] == "blocked":
                     return
-        for index, chunk in enumerate(split_text(reply, message.chunk_bytes, message.max_parts)):
+        style = persona.reply_style if persona and handled_chat else None
+        for index, chunk in enumerate(
+            bubbles(reply, style, message.chunk_bytes, message.max_parts)
+        ):
             try:
                 await message.reply(chunk, index)
             except Exception as error:
@@ -202,7 +212,12 @@ class Bot:
             persona, _ = await self.personas.resolve(user)
         summary, preferences = await self.store.memory(user, persona_id=persona.id)
         keep = self.settings.history_turns
-        history = await self.store.history(user, keep, persona_id=persona.id)
+        style = persona.reply_style
+        history = await self.store.history(
+            user,
+            max(keep, style.catchphrase_interval if style.catchphrases else keep),
+            persona_id=persona.id,
+        )
         saved_state = await self.store.persona_state(user, persona.id)
         try:
             previous = (
@@ -215,13 +230,15 @@ class Bot:
         state = previous.advance(persona, text, now)
         prompt_data = state.prompt_data(persona, now)
         instruction = state_instruction(persona)
+        style_note = style_instruction(style, text, history)
+        additional = "\n".join(part for part in (instruction, style_note) if part)
         prompt = self.prompt_builder.assemble(
             persona,
             text,
-            history,
+            history[-keep:],
             (summary, preferences),
             prompt_data,
-            instruction=instruction,
+            instruction=additional,
         ).messages
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
         if instruction:
@@ -258,6 +275,8 @@ class Bot:
                         )
                     }
                 )
+        if style.model_fields_set:
+            reply = shape_reply(reply, style, text, history)
         accepted = await self.store.record_chat(
             user,
             persona.id,
