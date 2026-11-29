@@ -13,6 +13,7 @@ from .model import ChatModel, ModelUnavailable
 from .persona.config import Persona
 from .persona.dialogue import configured_events, generate, state_instruction
 from .persona.manager import PersonaManager
+from .persona.memory import PAGE_SIZE, MemoryBook
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
 from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
@@ -38,6 +39,7 @@ HELP = (
     "/consent 同意数据处理\n/reset 清空当前人格的近期对话\n"
     "/forget 删除所有人格的聊天、记忆、状态和用量并撤回同意\n"
     "/model 查看模型\n/usage 查看用量\n/personas 查看人格，/persona help 查看切换用法\n"
+    "/memories [页码] /remember [键=]内容 /memory pin|unpin|delete|correct\n"
     "管理员可用 /users [页码]、/allow <编号>、/block <编号>、/usage all"
 )
 
@@ -53,6 +55,7 @@ class Bot:
         self.store = store
         self.model = model
         self.budget = ModelBudget(store, model, settings)
+        self.memories = MemoryBook(store)
         self.prompt_builder = PromptBuilder(settings.context_chars)
         self.personas = PersonaManager(
             PersonaRegistry(
@@ -94,7 +97,9 @@ class Bot:
         handled_chat = False
         persona = None
         if len(messages) == 1 and command.startswith("/"):
-            reply = await self.command(user, command.lower(), arg.strip(), state, consent, admin)
+            reply = await self.command(
+                user, command.lower(), arg.strip(), state, consent, admin, source=message.dedup_key
+            )
         elif state == "blocked":
             return
         elif not self.within_rate(user):
@@ -133,7 +138,15 @@ class Bot:
             await self.compact(user, persona=persona)
 
     async def command(
-        self, user: str, command: str, arg: str, state: str, consent: bool, admin: bool
+        self,
+        user: str,
+        command: str,
+        arg: str,
+        state: str,
+        consent: bool,
+        admin: bool,
+        *,
+        source: str = "",
     ) -> str:
         if command == "/forget":
             await self.store.reset(user, forget=True)
@@ -159,6 +172,13 @@ class Bot:
                 return "此命令需要管理员权限。"
         if command == "/persona-admin":
             return await self.personas.admin_command(arg)
+        if command in {"/memories", "/remember", "/memory"}:
+            if state != "allowed" and not admin:
+                return "请等待管理员批准后管理记忆。"
+            if not consent:
+                return PRIVACY
+            persona, _ = await self.personas.resolve(user)
+            return await self.memory_command(user, persona, command, arg, source)
         if command == "/personas" and not arg:
             return await self.personas.list()
         if command == "/persona":
@@ -194,13 +214,57 @@ class Bot:
         if command == "/reset":
             persona, _ = await self.personas.resolve(user)
             await self.store.reset(user, persona_id=persona.id)
-            return "已清空近期对话（当前人格）。用 /forget 可删除所有人格的个人数据。"
+            return "已清空近期对话（当前人格），并清除短期工作记忆和自然语言状态。用 /forget 可删除所有人格的个人数据。"
         if command == "/model":
             return f"当前模型 {self.model.name}"
         if command == "/usage" and arg in {"", "all"}:
             count, prompt, output = await self.store.usage(None if arg else user)
             return f"模型请求 {count} 次\n输入 {prompt} tokens\n输出 {output} tokens"
         return "未知命令或参数。输入 /help 查看用法。"
+
+    async def memory_command(
+        self, user: str, persona: Persona, command: str, arg: str, source: str
+    ) -> str:
+        ref = f"command:{source}" if source else ""
+        if command == "/remember":
+            return await self.memories.remember(user, persona.id, persona.version, arg, ref)
+        if command == "/memories":
+            if arg and (not re.fullmatch(r"[1-9][0-9]{0,4}", arg)):
+                return "用法 /memories [页码，从 1 开始]"
+            page = int(arg or "1")
+            items = await self.memories.rows(
+                user, persona.id, offset=(page - 1) * PAGE_SIZE, limit=PAGE_SIZE + 1
+            )
+            names = {
+                "fact": "已确认",
+                "event": "事件",
+                "reflection": "推断",
+                "work": "短期",
+                "legacy": "旧摘要",
+            }
+            lines = [
+                f"{item.id} · {names[item.kind]}{' · 固定' if item.pinned else ''} · {item.content}"
+                for item in items[:PAGE_SIZE]
+            ]
+            if len(items) > PAGE_SIZE:
+                lines.append(f"下一页 /memories {page + 1}")
+            return "\n".join(lines) or "当前人格暂无记忆。"
+        parts = arg.split(maxsplit=2)
+        if len(parts) >= 2 and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1]):
+            action, item_id = parts[:2]
+            if (action == "correct" and len(parts) == 3) or (
+                action in {"pin", "unpin", "delete"} and len(parts) == 2
+            ):
+                return await self.memories.change(
+                    user,
+                    persona.id,
+                    persona.version,
+                    action,
+                    int(item_id),
+                    parts[2] if len(parts) == 3 else "",
+                    ref,
+                )
+        return "用法 /memory pin|unpin|delete <编号>，或 /memory correct <编号> 新内容"
 
     async def chat(self, user: str, text: str, *, persona: Persona | None = None) -> str:
         if persona is None:

@@ -227,8 +227,24 @@ class Store:
                 await self.db.execute(
                     "DELETE FROM turns WHERE user_id=? AND persona_id=?", (user, persona_id)
                 )
+                await self.db.execute(
+                    "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND kind='work'",
+                    (user, persona_id),
+                )
+                await self.db.execute(
+                    "DELETE FROM narrative_state WHERE user_id=? AND persona_id=?",
+                    (user, persona_id),
+                )
                 return
-            for table in ("turns", "memory", "usage", "persona_selection", "persona_state"):
+            for table in (
+                "turns",
+                "memory",
+                "memory_items",
+                "usage",
+                "persona_selection",
+                "persona_state",
+                "narrative_state",
+            ):
                 await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user,))
             await self.db.execute("DELETE FROM model_daily WHERE scope=?", (f"user:{user}",))
             await self.db.execute("UPDATE users SET consent=0, notice=0 WHERE id=?", (user,))

@@ -1,0 +1,50 @@
+import sqlite3
+from contextlib import closing
+
+from test_bot import Harness
+from test_persona_database import LEGACY
+
+from bigfatfish.persona.memory import MemoryBook
+from bigfatfish.store import Store
+
+
+async def test_memory_migration_marks_legacy_and_keeps_scope(tmp_path):
+    path = tmp_path / "fixture.sqlite3"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(LEGACY)
+    async with Store.open(path) as store:
+        book = MemoryBook(store)
+        items = await book.rows("a", "default")
+        assert {item.kind for item in items} == {"legacy"}
+        assert {item.provenance for item in items} == {"legacy_summary"}
+        assert not await book.rows("b", "default")
+        assert not await book.rows("a", "second-role")
+    assert len(list((tmp_path / "backups").glob("pre-persona-*.sqlite3"))) == 1
+
+
+async def test_memory_commands_scope_conflict_correction_and_forget(tmp_path):
+    async with Store.open(tmp_path / "fixture.sqlite3") as store:
+        app = Harness(store, persona_test_mode=True)
+        user = await app.approve_and_consent("alpha")
+        other = await app.approve_and_consent("beta")
+        assert "已记住" in await app.send("alpha", "/remember 代号=石花钥匙")
+        assert "已存在" in await app.send("alpha", "/remember 代号=石花钥匙")
+        assert "内容不同" in await app.send("alpha", "/remember 代号=晴窗")
+        (saved,) = await app.bot.memories.rows(user, "default")
+        assert "已固定" in await app.send("alpha", f"/memory pin {saved.id}")
+        assert "没有" in await app.send("beta", f"/memory delete {saved.id}")
+        assert not await app.bot.memories.rows(other, "default")
+        assert "不符合" in await app.send("alpha", "/remember 验证码=验证码1234")
+        await store.save_turn(user, "我的代号", "石花钥匙")
+        assert "已更正" in await app.send("alpha", f"/memory correct {saved.id} 晴窗")
+        assert not await store.history(user, 10)
+        (fixed,) = await app.bot.memories.rows(user, "default")
+        assert fixed.pinned and fixed.content == "晴窗"
+        await app.send("alpha", "/persona test-story")
+        assert "暂无" in await app.send("alpha", "/memories")
+        await app.send("alpha", "/forget")
+        assert "存储同意" in await app.send("alpha", "/remember 星糖")
+        assert not await app.bot.memories.rows(user, "default")
+        assert await store.user(user) == ("allowed", False)
+        assert "已记录同意" in await app.send("alpha", "/consent")
+        assert "暂无" in await app.send("alpha", "/memories")

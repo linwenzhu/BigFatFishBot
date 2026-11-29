@@ -6,7 +6,7 @@ import aiosqlite
 
 from .files import backup_database
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -36,6 +36,26 @@ CREATE TABLE IF NOT EXISTS model_daily (
 )
 """
 
+MEMORY_ITEMS_TABLE = """
+CREATE TABLE IF NOT EXISTS memory_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    persona_id TEXT NOT NULL,
+    persona_version INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('fact','event','reflection','work','legacy')),
+    content TEXT NOT NULL,
+    fact_key TEXT NOT NULL DEFAULT '',
+    digest TEXT NOT NULL,
+    provenance TEXT NOT NULL,
+    sources TEXT NOT NULL DEFAULT '[]',
+    created INTEGER NOT NULL,
+    expires INTEGER,
+    pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0,1)),
+    supersedes_id INTEGER,
+    UNIQUE(user_id, persona_id, kind, digest)
+)
+"""
+
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
@@ -60,6 +80,17 @@ SCHEMA = (
     "CREATE INDEX IF NOT EXISTS turn_user_persona ON turns(user_id, persona_id, id)",
     BUDGET_TABLE,
     MEMORY_TABLE,
+    MEMORY_ITEMS_TABLE,
+    "CREATE INDEX IF NOT EXISTS memory_scope ON memory_items(user_id,persona_id,pinned DESC,id DESC)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS memory_fact_key ON memory_items(user_id,persona_id,fact_key) WHERE kind='fact' AND fact_key<>''",
+    """CREATE TABLE IF NOT EXISTS narrative_state (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL,
+        persona_version INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        expires INTEGER NOT NULL,
+        PRIMARY KEY (user_id,persona_id)
+    )""",
     """CREATE TABLE IF NOT EXISTS usage (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         model TEXT NOT NULL,
@@ -127,6 +158,16 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                         await connection.execute(statement)
             for statement in SCHEMA:
                 await connection.execute(statement)
+            # Legacy summaries lack individual source turns. Keep migration provenance explicit.
+            for field in ("summary", "preferences"):
+                await connection.execute(
+                    f"""INSERT OR IGNORE INTO memory_items
+                    (user_id,persona_id,persona_version,kind,content,digest,provenance,created)
+                    SELECT user_id,persona_id,persona_version,'legacy',{field},?,
+                           'legacy_summary',strftime('%s','now') FROM memory
+                    WHERE trim({field})<>''""",
+                    (f"legacy.{field}",),
+                )
             async with connection.execute("PRAGMA foreign_key_check") as rows:
                 if await rows.fetchone():
                     raise ValueError("迁移后的数据库外键校验失败")
