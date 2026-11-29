@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .messages import Message, split_text
 from .model import ChatModel, ModelUnavailable
+from .persona.manager import PersonaManager
+from .persona.registry import PersonaRegistry
 from .settings import Settings
 from .store import Store
 
@@ -26,7 +28,7 @@ HELP = (
     "/help 查看说明\n/status 查看申请编号和授权状态\n"
     "/consent 同意数据处理\n/reset 清空近期对话\n"
     "/forget 删除聊天、记忆和用量并撤回同意\n"
-    "/model 查看模型\n/usage 查看用量\n"
+    "/model 查看模型\n/usage 查看用量\n/personas 查看人格，/persona help 查看切换用法\n"
     "管理员可用 /users [页码]、/allow <编号>、/block <编号>、/usage all"
 )
 
@@ -41,6 +43,12 @@ class Bot:
         self.settings = settings
         self.store = store
         self.model = model
+        self.personas = PersonaManager(
+            PersonaRegistry(
+                settings.persona_dir, settings.persona, include_tests=settings.persona_test_mode
+            ),
+            store,
+        )
         self.model_slots = asyncio.Semaphore(settings.model_concurrency)
         self.rates: dict[str, deque[float]] = {}
         self.next_rate_cleanup = 0.0
@@ -129,9 +137,22 @@ class Bot:
             return f"{HELP}\n\n{PRIVACY}"
         if not self.within_rate(user):
             return "命令太频繁，请稍后再试。"
-        if command in {"/users", "/allow", "/block"} or (command == "/usage" and arg):
+        if command in {"/users", "/allow", "/block", "/persona-admin"} or (
+            command == "/usage" and arg
+        ):
             if not admin:
                 return "此命令需要管理员权限。"
+        if command == "/persona-admin":
+            return await self.personas.admin_command(arg)
+        if command == "/personas" and not arg:
+            return await self.personas.list()
+        if command == "/persona":
+            if arg not in {"", "info", "help"}:
+                if state != "allowed" and not admin:
+                    return "请等待管理员批准后切换人格。"
+                if not consent:
+                    return PRIVACY
+            return await self.personas.user_command(user, arg)
         if command in {"/allow", "/block"}:
             if not re.fullmatch(r"[0-9a-f]{32}", arg):
                 return f"用法 {command} <32 位申请编号>"

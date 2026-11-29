@@ -18,6 +18,14 @@ CREATE TABLE IF NOT EXISTS users (
     notice INTEGER NOT NULL DEFAULT 0,
     created INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS persona_selection (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    persona_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS persona_availability (
+    persona_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
+);
 CREATE TABLE IF NOT EXISTS seen (
     fingerprint TEXT PRIMARY KEY,
     expires INTEGER NOT NULL
@@ -130,6 +138,28 @@ class Store:
             "SELECT id, state FROM users ORDER BY created DESC, id LIMIT 11 OFFSET ?", (offset,)
         )
 
+    async def selected_persona(self, user: str) -> str:
+        rows = await self._rows("SELECT persona_id FROM persona_selection WHERE user_id=?", (user,))
+        return rows[0][0] if rows else "default"
+
+    async def select_persona(self, user: str, persona_id: str) -> None:
+        await self._write(
+            "INSERT INTO persona_selection VALUES (?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET persona_id=excluded.persona_id",
+            (user, persona_id),
+        )
+
+    async def persona_availability(self) -> dict[str, bool]:
+        rows = await self._rows("SELECT persona_id, enabled FROM persona_availability")
+        return {persona_id: bool(enabled) for persona_id, enabled in rows}
+
+    async def set_persona_availability(self, persona_id: str, enabled: bool) -> None:
+        await self._write(
+            "INSERT INTO persona_availability VALUES (?, ?) "
+            "ON CONFLICT (persona_id) DO UPDATE SET enabled=excluded.enabled",
+            (persona_id, enabled),
+        )
+
     async def history(self, user: str, limit: int) -> list[tuple[int, str, str]]:
         rows = await self._rows(
             "SELECT id, question, answer FROM turns WHERE user_id=? ORDER BY id DESC LIMIT ?",
@@ -164,6 +194,7 @@ class Store:
         async with self.transaction():
             await self.db.execute("DELETE FROM turns WHERE user_id=?", (user,))
             if forget:
+                await self.db.execute("DELETE FROM persona_selection WHERE user_id=?", (user,))
                 await self.db.execute("DELETE FROM memory WHERE user_id=?", (user,))
                 await self.db.execute("DELETE FROM usage WHERE user_id=?", (user,))
                 await self.db.execute("UPDATE users SET consent=0, notice=0 WHERE id=?", (user,))
