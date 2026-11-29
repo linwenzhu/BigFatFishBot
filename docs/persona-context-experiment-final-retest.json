@@ -1,0 +1,51 @@
+{
+  "data": "real-model-synthetic-correction",
+  "model": "deepseek-flash",
+  "original_runtime_sampling": {
+    "temperature": 0.4,
+    "top_p": 1,
+    "max_tokens": 210
+  },
+  "modes": {
+    "A": {
+      "reply": "可以。请把测试暗号发给我，我只回暗号本身。",
+      "corrected_fact_recalled": false,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 392,
+      "output_tokens": 16,
+      "seconds": 0.553,
+      "original_plus_retest_calls": 33
+    },
+    "B": {
+      "reply": "夏线木尺。",
+      "corrected_fact_recalled": true,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 390,
+      "output_tokens": 5,
+      "seconds": 0.42,
+      "original_plus_retest_calls": 40
+    },
+    "C": {
+      "reply": "夏线木尺。",
+      "corrected_fact_recalled": true,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 569,
+      "output_tokens": 16,
+      "seconds": 0.688,
+      "original_plus_retest_calls": 38
+    },
+    "D": {
+      "reply": "夏线木尺。",
+      "corrected_fact_recalled": true,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 673,
+      "output_tokens": 16,
+      "seconds": 0.691,
+      "original_plus_retest_calls": 38
+    }
+  }
+}

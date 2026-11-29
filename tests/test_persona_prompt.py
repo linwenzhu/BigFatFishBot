@@ -33,8 +33,8 @@ def test_builder_preserves_core_and_separates_data_within_budget():
     assert "核心设定" in system and "稳定语气" in system and "先提炼结论" in system
     assert "结论一" in system and "无关样例" not in system
     assert "无关外貌" not in system and "改写规则" not in system
-    assert prompt[1]["role"] == "user" and "平静" in prompt[1]["content"]
-    assert prompt[-3]["content"] == "近期对话"
+    assert prompt[-2]["role"] == "user" and "平静" in prompt[-2]["content"]
+    assert prompt[-4]["content"] == "近期对话"
     assert prompt[-1] == {"role": "user", "content": text}
     assert sum(len(message["content"]) + ROLE_OVERHEAD for message in prompt) <= 1800
 

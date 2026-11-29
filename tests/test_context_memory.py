@@ -104,3 +104,96 @@ async def test_reflections_verify_scope_and_cannot_revive_deleted_data(tmp_path)
         )
         assert not await book.rows(actor, "default")
         assert await store.history(peer, 10) == [foreign]
+
+
+async def test_concurrent_users_keep_same_role_prompts_scoped_and_reopen(tmp_path):
+    import asyncio
+
+    from bigfatfish.dispatcher import Dispatcher
+    from bigfatfish.model import Completion
+
+    path = tmp_path / "isolated"
+    async with Store.open(path) as store:
+        app = Harness(store)
+        a = await app.approve_and_consent("alpha")
+        b = await app.approve_and_consent("beta")
+        await app.send("alpha", "/remember 代号=紫粒风图")
+        await app.send("beta", "/remember 代号=蓝棉石牌")
+        pending = {}
+        both_entered = asyncio.Event()
+
+        async def model(messages, *, max_tokens):
+            last = messages[-1]["content"]
+            pending[last] = str(messages)
+            if len(pending) >= 2:
+                both_entered.set()
+            await both_entered.wait()
+            return Completion("正确路由")
+
+        app.model.complete = model
+        dispatcher = Dispatcher(app.bot.handle, 8, 0)
+        first = await dispatcher.submit(app.msg("alpha", "甲的代号是什么"))
+        second = await dispatcher.submit(app.msg("beta", "乙的代号是什么"))
+        async with asyncio.timeout(2):
+            assert all(await asyncio.gather(first, second))
+        await dispatcher.close(1)
+        assert (
+            "紫粒风图" in pending["甲的代号是什么"] and "蓝棉石牌" not in pending["甲的代号是什么"]
+        )
+        assert (
+            "蓝棉石牌" in pending["乙的代号是什么"] and "紫粒风图" not in pending["乙的代号是什么"]
+        )
+    async with Store.open(path) as reopened:
+        book = MemoryBook(reopened)
+        assert (await book.recall(a, "default", "暗号", []))[0].content == "紫粒风图"
+        assert (await book.recall(b, "default", "暗号", []))[0].content == "蓝棉石牌"
+
+
+async def test_input_over_actual_dynamic_context_never_calls_model(tmp_path):
+    from bigfatfish.persona.config import Persona
+
+    role = Persona.model_validate(
+        {
+            "id": "oversized",
+            "name": "临时",
+            "state_mode": "narrative",
+            "core": "固定内容。" * 100,
+            "reply_style": {"catchphrases": ["一段较长固定文本。" * 6, "第二段较长固定文字。" * 6]},
+        }
+    )
+    async with Store.open(tmp_path / "isolated") as store:
+        app = Harness(store, context_chars=1000, narrative_interval=3)
+        actor = await app.approve_and_consent("alpha")
+        for text in ("第一条旧消息", "第二条旧消息"):
+            await store.save_turn(actor, text, "旧回复", persona_id=role.id)
+        reply = await app.bot.chat(actor, "超过上下文范围。" * 250, persona=role)
+        assert "消息过长" in reply and not app.model.calls
+        assert len(await store.history(actor, 10, persona_id=role.id)) == 2
+
+
+async def test_invalid_archive_waits_a_segment_and_recovers_after_reopen(tmp_path):
+    from bigfatfish.model import Completion
+
+    path = tmp_path / "isolated"
+    async with Store.open(path) as store:
+        app = Harness(store, history_turns=2, compress_after_turns=2)
+        user = await app.approve_and_consent("alpha")
+        for _ in range(4):
+            await store.save_turn(user, "这是一条实例文本", "旧答复")
+
+        async def malformed(messages, *, max_tokens, json_mode=False):
+            return Completion("无效结构")
+
+        app.model.complete = malformed
+        await app.bot.compact(user)
+        assert await app.bot.memories.deferred_at(user, "default") is not None
+        assert len(await store.history(user, 20)) == 4
+    async with Store.open(path) as store:
+        reloaded = Harness(store, history_turns=2, compress_after_turns=2)
+        await store.save_turn(user, "一次新的消息", "旧答复")
+        await reloaded.bot.compact(user)
+        assert not reloaded.model.calls
+        await store.save_turn(user, "第二次新的消息", "旧答复")
+        await reloaded.bot.compact(user)
+        assert len(reloaded.model.calls) == 1
+        assert await reloaded.bot.memories.deferred_at(user, "default") is None

@@ -93,6 +93,12 @@ SCHEMA = (
         evidence_turn INTEGER,
         PRIMARY KEY (user_id,persona_id)
     )""",
+    """CREATE TABLE IF NOT EXISTS archive_retry (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL,
+        last_turn INTEGER NOT NULL,
+        PRIMARY KEY (user_id,persona_id)
+    )""",
     """CREATE TABLE IF NOT EXISTS usage (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         model TEXT NOT NULL,

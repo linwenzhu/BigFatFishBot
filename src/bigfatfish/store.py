@@ -277,10 +277,10 @@ class Store:
                     "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND kind='work'",
                     (user, persona_id),
                 )
-                await self.db.execute(
-                    "DELETE FROM narrative_state WHERE user_id=? AND persona_id=?",
-                    (user, persona_id),
-                )
+                for table in ("narrative_state", "archive_retry"):
+                    await self.db.execute(
+                        f"DELETE FROM {table} WHERE user_id=? AND persona_id=?", (user, persona_id)
+                    )
                 return
             for table in (
                 "turns",
@@ -290,6 +290,7 @@ class Store:
                 "persona_selection",
                 "persona_state",
                 "narrative_state",
+                "archive_retry",
             ):
                 await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user,))
             await self.db.execute("DELETE FROM model_daily WHERE scope=?", (f"user:{user}",))

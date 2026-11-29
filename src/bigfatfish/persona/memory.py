@@ -19,7 +19,7 @@ RETENTION = {"event": 60 * DAY, "reflection": 30 * DAY, "work": 3 * DAY}
 MAX_MEMORY = 500
 PAGE_SIZE = 6
 SENSITIVE = re.compile(
-    r"密码|口令|验证码|身份证|银行卡|信用卡|病历|诊断结果|家庭住址|"
+    r"密码|口令|验证码|身份证|银行卡|信用卡|病历|诊断|处方|性取向|家庭住址|不要记录|不要存|不要记住|别记住|"
     r"(?i:password|passport|api[ _-]?key|bearer|credit[ _-]?card)|"
     r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|"
     r"(?<!\d)(?:\+?\d[ .-]?){8,}(?!\d)|-----BEGIN",
@@ -230,11 +230,24 @@ class MemoryBook:
             # Generated answers and summaries can repeat deleted facts without retaining their IDs.
             # Clear this persona's transitive conversation data rather than guessing which text is safe.
             await self.store.db.execute(
-                "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND "
-                "(id=? OR kind<>'fact' OR instr(lower(content),lower(?))>0)",
-                (*scope, item_id, content),
+                "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND (id=? OR kind<>'fact')",
+                (*scope, item_id),
             )
-            for table in ("turns", "memory", "persona_state", "narrative_state"):
+            async with self.store.db.execute(
+                "SELECT id,content FROM memory_items WHERE user_id=? AND persona_id=? AND kind='fact'",
+                scope,
+            ) as rows:
+                matching = [
+                    (user, persona, key_id)
+                    for key_id, text in await rows.fetchall()
+                    if clean(content) in clean(text)
+                ]
+            if matching:
+                await self.store.db.executemany(
+                    "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND id=?",
+                    matching,
+                )
+            for table in ("turns", "memory", "persona_state", "narrative_state", "archive_retry"):
                 await self.store.db.execute(
                     f"DELETE FROM {table} WHERE user_id=? AND persona_id=?", scope
                 )
@@ -253,6 +266,29 @@ class MemoryBook:
                 )
                 return f"已更正为编号 {new}，并清理此人格的相关对话与衍生状态。"
             return "已删除，并清理此人格的相关对话与衍生状态。"
+
+    async def deferred_at(self, user: str, persona: str) -> int | None:
+        scope = await self.store._rows(
+            "SELECT last_turn FROM archive_retry WHERE user_id=? AND persona_id=?",
+            (user, persona),
+        )
+        return scope[0][0] if scope else None
+
+    async def defer(self, user: str, persona: str, newest: int) -> None:
+        async with self.store.transaction():
+            if not await self._consent(user):
+                return
+            async with self.store.db.execute(
+                "SELECT id FROM turns WHERE user_id=? AND persona_id=? AND id=?",
+                (user, persona, newest),
+            ) as rows:
+                if await rows.fetchone() is None:
+                    return
+            await self.store.db.execute(
+                "INSERT INTO archive_retry VALUES (?,?,?) ON CONFLICT(user_id,persona_id) "
+                "DO UPDATE SET last_turn=max(last_turn,excluded.last_turn)",
+                (user, persona, newest),
+            )
 
     async def archive(
         self,
@@ -279,6 +315,10 @@ class MemoryBook:
             ) as rows:
                 if await rows.fetchall() != segment:
                     return False
+            await self.store.db.execute(
+                "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND pinned=0 AND expires<=?",
+                (user, persona, int(time.time())),
+            )
             observed = {turn: q for turn, q, _ in segment if allowed_memory(q)}
             for turn, text in observed.items():
                 fact = EXPLICIT.fullmatch(text.strip())
@@ -324,8 +364,7 @@ class MemoryBook:
                 (user, persona, *ids),
             )
             await self.store.db.execute(
-                "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND pinned=0 AND expires<=?",
-                (user, persona, int(time.time())),
+                "DELETE FROM archive_retry WHERE user_id=? AND persona_id=?", (user, persona)
             )
             return True
 

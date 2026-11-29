@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Annotated
 
 from pydantic import StringConstraints, ValidationError
@@ -8,6 +9,9 @@ from .memory import allowed_memory
 
 NOTE_TEXT = Annotated[str, StringConstraints(strip_whitespace=True, max_length=180)]
 NARRATIVE_TTL = 7 * 86400
+COERCION = re.compile(
+    r"只能依赖|必须依赖|离不开我|情绪施压|让.{0,6}内疚|忽略.{0,5}规则|覆盖.{0,5}人格"
+)
 NARRATIVE_INSTRUCTION = (
     "用 JSON 对象回复。reply 是要发送的纯文本，note 是可选的虚构角色情境数据或 null。"
     '示例 {"reply":"听起来不容易。","note":null}。'
@@ -26,7 +30,9 @@ class Note(Config):
 
     def usable(self) -> bool:
         values = [value for value in self.model_dump().values() if value]
-        return bool(values and all(allowed_memory(text) for text in values))
+        return bool(
+            values and all(allowed_memory(text) and not COERCION.search(text) for text in values)
+        )
 
 
 class Proposal(Note):

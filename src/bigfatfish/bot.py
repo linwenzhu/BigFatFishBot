@@ -402,6 +402,9 @@ class Bot:
         history = await self.store.history(user, 300, persona_id=persona.id)
         if len(history) < keep + threshold:
             return
+        deferred = await self.memories.deferred_at(user, persona.id)
+        if deferred is not None and sum(row[0] > deferred for row in history) < threshold:
+            return
         segment = history[:-keep][: min(threshold, 20)]
         instruction = SOURCE_INSTRUCTION
         rule = persona.profile.get("memory", {}).get("compression")
@@ -445,6 +448,9 @@ class Bot:
                 (self.model.name, result.prompt_tokens, result.completion_tokens),
             )
         except BudgetExceeded:
+            # The day may roll over without another turn. Avoid repeatedly asking the provider,
+            # but allow the inexpensive budget guard to decide on the next eligible check.
             return
         except (ModelUnavailable, ValidationError) as error:
+            await self.memories.defer(user, persona.id, history[-1][0])
             log.warning("memory_compression_failed", extra={"error_type": type(error).__name__})

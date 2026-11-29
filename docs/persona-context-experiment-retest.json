@@ -1,0 +1,51 @@
+{
+  "data": "real-model-synthetic-correction",
+  "model": "deepseek-flash",
+  "original_runtime_sampling": {
+    "temperature": 0.4,
+    "top_p": 1,
+    "max_tokens": 210
+  },
+  "modes": {
+    "A": {
+      "reply": "可以。请把测试暗号发给我，我只回这一项。",
+      "corrected_fact_recalled": false,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 392,
+      "output_tokens": 15,
+      "seconds": 0.747,
+      "original_plus_retest_calls": 32
+    },
+    "B": {
+      "reply": "你还没给我暗号。",
+      "corrected_fact_recalled": false,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 378,
+      "output_tokens": 6,
+      "seconds": 0.343,
+      "original_plus_retest_calls": 39
+    },
+    "C": {
+      "reply": "我这边没有收到任何测试暗号，所以没法只回它。你可以直接告诉我暗号是什么，或者说说你想测什么。",
+      "corrected_fact_recalled": false,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 557,
+      "output_tokens": 39,
+      "seconds": 0.578,
+      "original_plus_retest_calls": 37
+    },
+    "D": {
+      "reply": "我不接暗号。你要问什么，直接问就好。",
+      "corrected_fact_recalled": false,
+      "stale_fact_returned": false,
+      "calls": 1,
+      "input_tokens": 667,
+      "output_tokens": 24,
+      "seconds": 0.415,
+      "original_plus_retest_calls": 37
+    }
+  }
+}
