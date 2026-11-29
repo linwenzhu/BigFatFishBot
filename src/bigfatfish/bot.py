@@ -13,7 +13,7 @@ from .persona.config import Persona
 from .persona.manager import PersonaManager
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
-from .persona.state import EmotionEngine, PersonaState
+from .persona.state import PersonaState
 from .settings import Settings
 from .store import Store
 
@@ -208,16 +208,14 @@ class Bot:
             log.warning("persona_state_invalid")
             previous = PersonaState()
         now = int(time.time())
-        engine = EmotionEngine(persona.emotion)
-        next_emotion = engine.advance(previous.emotion, text, now)
-        current = engine.effective(next_emotion, now)
-        state = PersonaState(emotion=next_emotion)
+        state = previous.advance(persona, text, now)
+        prompt_data = state.prompt_data(persona, now)
         prompt = self.prompt_builder.build(
             persona,
             text,
             history,
             (summary, preferences),
-            {"情绪": current.mood, "情绪强度": current.intensity},
+            prompt_data,
         )
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
         max_tokens = min(
@@ -239,7 +237,7 @@ class Bot:
             text,
             result.text,
             (self.model.name, result.prompt_tokens, result.completion_tokens),
-            state_json=state.model_dump_json(),
+            state_json=state.model_dump_json() if prompt_data else None,
         )
         return result.text if accepted else ""
 
