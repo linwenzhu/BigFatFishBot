@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator
+from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     persona_dir: Path | None = None
     persona_test_mode: bool = False
     model_concurrency: int = Field(4, ge=1, le=64)
+    user_daily_requests: int = Field(160, ge=0, le=100000)
+    user_daily_tokens: int = Field(400000, ge=0, le=100_000_000)
+    global_daily_requests: int = Field(2500, ge=0, le=1_000_000)
+    global_daily_tokens: int = Field(5_000_000, ge=0, le=1_000_000_000)
+    global_daily_cost_micros: int = Field(0, ge=0, le=1_000_000_000_000)
+    input_price_micros_per_million: int = Field(0, ge=0, le=1_000_000_000_000)
+    output_price_micros_per_million: int = Field(0, ge=0, le=1_000_000_000_000)
     user_per_minute: int = Field(8, ge=1, le=120)
     queue_size: int = Field(128, ge=4, le=1024)
     merge_seconds: float = Field(0.65, ge=0, le=3)
@@ -45,3 +52,11 @@ class Settings(BaseSettings):
         ):
             raise ValueError("DeepSeek API 地址必须使用 HTTPS，且不含登录信息、查询参数或片段")
         return value
+
+    @model_validator(mode="after")
+    def cost_rates_required(self):
+        if self.global_daily_cost_micros and not (
+            self.input_price_micros_per_million and self.output_price_micros_per_million
+        ):
+            raise ValueError("启用全局金额限额时必须配置输入和输出价格")
+        return self

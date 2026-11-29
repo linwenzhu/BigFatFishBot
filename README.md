@@ -94,6 +94,21 @@ uv run --locked bigfatfish persona-import ./角色工作簿.xlsx --output ./新�
 
 命令仅读取工作簿。空白模板会生成校验报告，至少填写人格 ID 和显示名才会输出配置。升级可加 `--previous ./上一版角色.json` 校验 ID 一致及版本递增。文件输出使用新路径。工作簿、正式角色配置和生产数据库请保存在项目仓库之外。见 [人格设计、字段映射与数据库回滚](docs/persona-system-design.md)。
 
+### 第二阶段 人格编译、调试和评估
+
+作者先填写原模板中的自然语言。编译器把原文和单元格出处保存在草稿，提炼核心与语言字段，并列出待审规则、缺项和冲突。浏览草稿后可逐项 `--accept <建议ID>`；确认全部建议再使用 `--accept all`。正式角色文件仍由创作者审核及发布。
+
+```sh
+uv run bigfatfish persona-compile ./角色工作簿.xlsx --draft ./草稿.json
+uv run bigfatfish persona-review ./草稿.json --approve --accept all --output ./已审角色.json
+uv run bigfatfish persona-debug ./已审角色.json --sample '这是一个虚构测试话题'
+uv run bigfatfish persona-eval ./已审角色.json ./测试工作簿.xlsx --output ./评估.json
+```
+
+调试和评估默认在本地运行。评估可以加 `--live` 调用 DeepSeek，或用 `--replies` 读已授权的测试样本。可选 `--judge` 的分数只供复核。已编译角色支持本地中文知识检索、情绪及关系事件和自然分段。状态建议需要出处、允许事件和程序限幅。
+
+线上聊天和记忆压缩共用持久的模型请求及 Token 额度。同一数据库的所有账户合计可启用金额上限。金额使用一致币种的百万分之一单位，在 `.env` 设置输入、输出每百万 Token 价格与每日限额。以北京时间划分日期，默认开启请求及 Token 限额，金额限额需运营者配置。若模型收费结果不明确，保留请求前的预留。评估使用自己的独立库及预算。详见 [编译](docs/persona-compiler-design.md)、[Prompt 与检索](docs/persona-prompt-design.md)、[状态规则](docs/persona-emotion-design.md)、[评估](docs/persona-evaluation.md)。
+
 ## Linux 部署
 
 在支持 systemd 的 Linux 服务器上安装可供系统用户运行的 Python 3.12 与 uv。克隆本仓库到部署目录，再执行：

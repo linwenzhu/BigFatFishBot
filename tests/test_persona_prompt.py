@@ -72,3 +72,42 @@ def test_compiled_core_and_voice_get_dedicated_budget_and_source_only_trace():
     trace = prompt.report()
     assert {"虚构表!E5", "虚构表!E6"} <= {item["source"] for item in trace["fields"]}
     assert "绝密虚构" not in str(trace)
+
+
+def test_complete_role_stays_bounded_and_keeps_source_of_all_relevant_sections():
+    categories = ("world", "appearance", "lifestyle", "social", "story")
+    persona = Persona.model_validate(
+        {
+            "id": "full-role",
+            "name": "临时完整配置",
+            "core": "核心设定保持不变。" * 100,
+            "voice": "核心声音用平稳的短句。" * 90,
+            "profile": {
+                **{
+                    section: {
+                        f"field{k}": {
+                            "label": f"相关故事资料{k}",
+                            "text": f"山灯索引与资料{k}。" * 15,
+                        }
+                        for k in range(40)
+                    }
+                    for section in categories
+                },
+                "boundaries": {
+                    "b": {"label": "明确边界", "text": "尊重现实选择。", "priority": "core"}
+                },
+            },
+        }
+    )
+    prompt = PromptBuilder(18000).assemble(
+        persona,
+        "请说说山灯与相关故事。",
+        [(1, "历史", "虚拟回复")],
+        ("记忆", "虚拟偏好"),
+        {"情绪": "平静", "关系阶段": "初识"},
+    )
+    result = prompt.report()
+    assert result["characters_with_framing"] <= 18000
+    assert len([row for row in result["fields"] if row["layer"] == "相关角色知识"]) > 10
+    assert "明确边界" in prompt.messages[0]["content"]
+    assert "虚拟偏好" not in str(result)

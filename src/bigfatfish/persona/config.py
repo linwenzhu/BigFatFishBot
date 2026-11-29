@@ -107,6 +107,9 @@ class EmotionRules(Config):
             rule.emotion not in self.types for rule in self.triggers
         ):
             raise ValueError("情绪触发规则引用了未声明类型")
+        events = [rule.event for rule in self.triggers if rule.event]
+        if len(events) != len(set(events)):
+            raise ValueError("情绪事件映射重复，请确认同一事件的主情绪")
         return self
 
 
@@ -255,11 +258,16 @@ class PersonaSource(Config):
     examples: list[SourceExample] = Field(default_factory=list, max_length=60)
     core_refs: list[str] = Field(default_factory=list, max_length=36)
     voice_refs: list[str] = Field(default_factory=list, max_length=36)
+    rule_refs: dict[str, str] = Field(default_factory=dict, max_length=160)
 
     @model_validator(mode="after")
     def validate_refs(self):
         refs = {field.field_id for field in self.fields}
-        if len(refs) != len(self.fields) or not set(self.core_refs + self.voice_refs) <= refs:
+        if (
+            len(refs) != len(self.fields)
+            or not set(self.core_refs + self.voice_refs) <= refs
+            or not set(self.rule_refs.values()) <= {item.ref for item in self.fields}
+        ):
             raise ValueError("原始字段重复或核心字段溯源缺失")
         return self
 

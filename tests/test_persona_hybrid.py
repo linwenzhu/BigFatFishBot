@@ -143,3 +143,83 @@ def test_relationship_meaningful_events_distinct_and_revision():
     assert two.stage == "协作" and two.comfort == 6 and two.address == "队友"
     revised = RelationshipEngine(RelationshipRules()).advance(two, "普通问候")
     assert revised.stage == "初识" and revised.address is None and not revised.progress
+
+
+async def test_config_revision_preserves_valid_state_and_clears_removed_mood(tmp_path):
+    configs = tmp_path / "roles"
+    configs.mkdir()
+    path = configs / "role.json"
+    raw = {
+        "id": "versioned",
+        "version": 1,
+        "name": "临时",
+        "emotion": {
+            "types": ["平静", "专注"],
+            "triggers": [{"phrases": ["转入专注"], "emotion": "专注", "intensity": 20}],
+        },
+    }
+    path.write_text(json.dumps(raw))
+    async with Store.open(tmp_path / "db") as store:
+        app = Harness(store, persona_dir=configs)
+        user = await app.approve_and_consent("a")
+        await app.send("a", "/persona versioned")
+        await app.send("a", "转入专注")
+        raw["version"] = 2
+        raw["voice"] = "风格更新"
+        path.write_text(json.dumps(raw))
+        assert "已重新加载" in await app.send("owner", "/persona-admin reload")
+        await app.send("a", "普通问答")
+        version, state = await store.persona_state(user, "versioned")
+        assert version == 2 and PersonaState.model_validate_json(state).emotion.mood == "专注"
+        raw["version"] = 3
+        del raw["emotion"]
+        path.write_text(json.dumps(raw))
+        assert "已重新加载" in await app.send("owner", "/persona-admin reload")
+        await app.send("a", "重新读取")
+        version, state = await store.persona_state(user, "versioned")
+        assert version == 3 and PersonaState.model_validate_json(state).emotion.mood == "平静"
+
+
+async def test_empty_provider_json_falls_back_to_guarded_plain_reply(tmp_path):
+    from bigfatfish.model import EmptyCompletion
+
+    configs = tmp_path / "fixture"
+    configs.mkdir()
+    (configs / "role.json").write_text(
+        json.dumps(
+            {
+                "id": "hybrid",
+                "name": "临时",
+                "emotion": {
+                    "types": ["平静", "喜悦"],
+                    "triggers": [
+                        {
+                            "event": "good_news",
+                            "phrases": ["好消息"],
+                            "emotion": "喜悦",
+                            "intensity": 30,
+                        },
+                    ],
+                },
+            }
+        )
+    )
+    async with Store.open(tmp_path / "db") as store:
+        app = Harness(store, persona_dir=configs)
+        user = await app.approve_and_consent("a")
+        await app.send("a", "/persona hybrid")
+        kinds = []
+
+        async def model(messages, *, max_tokens, json_mode=False):
+            kinds.append(json_mode)
+            if json_mode:
+                raise EmptyCompletion("empty_completion")
+            assert "JSON 对象" not in messages[0]["content"]
+            return Completion("普通回复。", 16, 8)
+
+        app.model.complete = model
+        assert await app.send("a", "我今天做完了一件事。") == "普通回复。"
+        assert kinds == [True, False]
+        _, state = await store.persona_state(user, "hybrid")
+        assert PersonaState.model_validate_json(state).emotion.mood == "平静"
+        assert await store._rows("SELECT requests FROM model_daily WHERE scope='global'") == [(2,)]

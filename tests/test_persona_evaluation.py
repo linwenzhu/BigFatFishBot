@@ -58,3 +58,25 @@ async def test_recorded_evidence_pass_fail_and_manual_are_distinct():
     assert report["totals"] == {"通过": 1, "失败": 1, "待人工": 1}
     assert report["cases"][1]["actual_replies"] == ["北岸"]
     assert "世界观" in report["cases"][1]["review_target"]
+
+
+async def test_judge_score_does_not_override_a_failed_assertion():
+    from bigfatfish.model import Completion
+
+    class Judge:
+        name = "synthetic"
+
+        async def complete(self, messages, *, max_tokens, json_mode):
+            assert json_mode
+            return Completion('{"score":4,"reason":"测试意见","suggested_field":"world"}', 12, 8)
+
+    case = Case(id="source", dimension="背景", title="角色地点", require=["南岸"])
+    report = await evaluate(
+        Suite(cases=[case]),
+        Persona(id="fixture", name="临时"),
+        Settings(_env_file=None),
+        judge=Judge(),
+        recorded={"source": ["北岸"]},
+    )
+    assert report["cases"][0]["judge"]["score"] == 4
+    assert report["cases"][0]["status"] == "失败"

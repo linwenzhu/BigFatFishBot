@@ -1,8 +1,15 @@
 import json
+import logging
+from collections.abc import Callable
 
+from openai.types.chat import ChatCompletionMessageParam
 from pydantic import Field, ValidationError
 
+from ..budget import ModelBudget
+from ..model import Completion, EmptyCompletion
 from .config import Config, InteractionEvent, Name, Persona, normalize_phrase
+
+log = logging.getLogger(__name__)
 
 EVENT_LABELS = {
     "good_news": "分享好消息",
@@ -68,3 +75,38 @@ def interpret(raw: str, user_text: str, allowed: set[str]) -> tuple[str, Interac
     if suggestion and (suggestion.event not in allowed or not suggestion.verified(user_text)):
         suggestion = None
     return reply.strip(), suggestion
+
+
+async def generate(
+    budget: ModelBudget,
+    user: str,
+    user_text: str,
+    events: set[str],
+    make_prompt: Callable[[bool], list[ChatCompletionMessageParam]],
+    *,
+    max_tokens: int,
+    model_options: dict,
+) -> tuple[Completion, Interaction | None]:
+    measured_input = measured_output = 0
+    if events:
+        try:
+            response = await budget.complete(
+                user, make_prompt(True), max_tokens=max_tokens, json_mode=True, **model_options
+            )
+        except EmptyCompletion:
+            log.info("persona_empty_json_retry")
+        else:
+            reply, hint = interpret(response.text, user_text, events)
+            if reply:
+                return Completion(reply, response.prompt_tokens, response.completion_tokens), hint
+            measured_input = response.prompt_tokens
+            measured_output = response.completion_tokens
+            log.info("persona_invalid_json_retry")
+    response = await budget.complete(
+        user, make_prompt(False), max_tokens=max_tokens, **model_options
+    )
+    return Completion(
+        response.text,
+        response.prompt_tokens + measured_input,
+        response.completion_tokens + measured_output,
+    ), None

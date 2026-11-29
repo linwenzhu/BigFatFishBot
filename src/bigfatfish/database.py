@@ -6,7 +6,7 @@ import aiosqlite
 
 from .files import backup_database
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -22,6 +22,17 @@ CREATE TABLE IF NOT EXISTS memory (
     summary TEXT NOT NULL,
     preferences TEXT NOT NULL,
     PRIMARY KEY (user_id, persona_id)
+)
+"""
+
+BUDGET_TABLE = """
+CREATE TABLE IF NOT EXISTS model_daily (
+    day TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    requests INTEGER NOT NULL,
+    tokens INTEGER NOT NULL,
+    cost INTEGER NOT NULL,
+    PRIMARY KEY (day, scope)
 )
 """
 
@@ -47,6 +58,7 @@ SCHEMA = (
         answer TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS turn_user_persona ON turns(user_id, persona_id, id)",
+    BUDGET_TABLE,
     MEMORY_TABLE,
     """CREATE TABLE IF NOT EXISTS usage (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -110,8 +122,9 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                 destination = source.parent / "backups" / f"pre-persona-{time.time_ns()}.sqlite3"
                 # A separate reader copies the last committed state while this writer holds the lock.
                 await asyncio.to_thread(backup_database, source, destination)
-                for statement in UPGRADE:
-                    await connection.execute(statement)
+                if version == 0:
+                    for statement in UPGRADE:
+                        await connection.execute(statement)
             for statement in SCHEMA:
                 await connection.execute(statement)
             async with connection.execute("PRAGMA foreign_key_check") as rows:

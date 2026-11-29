@@ -181,6 +181,7 @@ def _rules(field: SourceField) -> list[Proposal]:
 
 def _conflicts(sources: list[SourceField]) -> list[str]:
     outcomes = {}
+    conflicts = set()
     for field in sources:
         for sentence in re.split(r"[。；;\n]", field.value):
             match = re.match(r"\s*(必须|总是|禁止|从不|绝不)\s*([^，,]{2,32})\s*$", sentence)
@@ -190,9 +191,9 @@ def _conflicts(sources: list[SourceField]) -> list[str]:
             key = re.sub(r"\s+", "", match[2])
             peer = outcomes.get((key, not positive))
             if peer is not None:
-                return [f"相同动作包含相反硬性要求 · {peer} / {field.ref}"]
+                conflicts.add(f"相同动作包含相反硬性要求 · {peer} / {field.ref}")
             outcomes[(key, positive)] = field.ref
-    return []
+    return sorted(conflicts)
 
 
 def compile_workbook(path: Path, *, previous: Path | None = None) -> Draft:
@@ -261,19 +262,24 @@ def approve(draft: Draft, accepted: set[str]) -> Persona:
     events = []
     timings = {}
     stages = []
+    locations = {}
     for item in draft.proposals:
         if item.id not in accepted:
             continue
         rule = item.rule
         if isinstance(rule, SceneRule):
+            locations[f"scenes.{len(data['scenes'])}"] = item.source_ref
             data["scenes"].append(rule.model_dump())
         elif isinstance(rule, EmotionRule):
             if rule.emotion not in data["emotion"]["types"]:
                 data["emotion"]["types"].append(rule.emotion)
+            locations[f"emotion.triggers.{len(data['emotion']['triggers'])}"] = item.source_ref
             data["emotion"]["triggers"].append(rule.model_dump())
         elif isinstance(rule, RelationshipEventRule):
+            locations[f"relationship.events.{len(events)}"] = item.source_ref
             events.append(rule)
         elif isinstance(rule, RelationshipRule):
+            locations[f"relationship.transitions.{len(turns)}"] = item.source_ref
             turns.append(rule)
         elif isinstance(rule, Stages):
             stages = rule.stages
@@ -295,6 +301,7 @@ def approve(draft: Draft, accepted: set[str]) -> Persona:
         data["relationship"].update(
             initial=stages[0], stages=stages, transitions=[rule.model_dump() for rule in turns]
         )
+    data["source"]["rule_refs"] = locations
     return Persona.model_validate(data)
 
 

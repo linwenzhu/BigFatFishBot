@@ -103,6 +103,7 @@ class PromptBuilder:
                     for key, fact in persona.profile.get(section, {}).items()
                     if fact.priority == "core"
                 )
+        principles = self._principles(persona, core=True)
         budgets = (
             min(4300, self.context_chars * 22 // 100),
             min(2600, self.context_chars * 15 // 100),
@@ -112,6 +113,13 @@ class PromptBuilder:
             f"当前角色：{persona.name}。",
             fit(core, budgets[0], title="不可变核心人格", trace=trace, fair=True),
             fit(voice, budgets[1], title="核心表达风格", trace=trace, fair=True),
+            fit(
+                principles,
+                min(2200, self.context_chars // 9),
+                title="固定价值与边界",
+                trace=trace,
+                fair=True,
+            ),
         ]
         return "\n".join(item for item in fixed if item)
 
@@ -140,6 +148,7 @@ class PromptBuilder:
         state: dict | None = None,
         *,
         instruction: str = "",
+        json_history: bool = False,
     ) -> Prompt:
         trace = []
         fixed = self._fixed(persona, trace)
@@ -168,6 +177,8 @@ class PromptBuilder:
         remaining = self._reference(prompt, memory, state, query, remaining, trace)
         recent = []
         for _, question, answer in reversed(history):
+            if json_history:
+                answer = json.dumps({"reply": answer, "interaction": None}, ensure_ascii=False)
             size = len(question) + len(answer) + 2 * ROLE_OVERHEAD
             if size > remaining:
                 break
@@ -182,16 +193,20 @@ class PromptBuilder:
         trace.append(Trace("当前用户消息", "session", len(text)))
         return Prompt(prompt, trace)
 
-    def _details(self, persona: Persona, text: str, query: set[str], history):
-        sources = (
+    @staticmethod
+    def _principles(persona: Persona, *, core: bool) -> list[Entry]:
+        located = (
             {field.field_id: field.ref for field in persona.source.fields} if persona.source else {}
         )
-        principles = [
-            Entry(sources.get(f"{section}.{key}", f"{section}.{key}"), f"{fact.label}：{fact.text}")
-            for section in ("values", "boundaries")
+        return [
+            Entry(located.get(f"{section}.{key}", f"{section}.{key}"), f"{fact.label}：{fact.text}")
+            for section in ("boundaries", "values")
             for key, fact in persona.profile.get(section, {}).items()
-            if fact.text
+            if fact.text and (fact.priority == "core") == core
         ]
+
+    def _details(self, persona: Persona, text: str, query: set[str], history):
+        principles = self._principles(persona, core=False)
         index = self.indices.get(persona.id)
         if index is None or index[0] is not persona:
             if len(self.indices) >= 32:
@@ -203,8 +218,9 @@ class PromptBuilder:
             for piece in index[1].search(text, history)
         ]
         lower = text.casefold()
+        locations = persona.source.rule_refs if persona.source else {}
         scenes = [
-            Entry(f"scenes.{idx}", f"当前适用场景：{rule.behavior}")
+            Entry(locations.get(f"scenes.{idx}", f"scenes.{idx}"), f"当前适用场景：{rule.behavior}")
             for idx, rule in enumerate(persona.scenes)
             if any(word.casefold() in lower for word in rule.keywords)
         ]
@@ -212,6 +228,15 @@ class PromptBuilder:
             Entry("relationship.boundaries", rule) for rule in persona.relationship.boundaries
         ]
         samples = []
+        example_locations = (
+            [
+                f"{spec.sheet}!{next(iter(spec.cells.values()))}"
+                for spec in persona.source.examples
+                if "reply" in spec.cells or "avoid" in spec.cells
+            ]
+            if persona.source
+            else []
+        )
         for idx, example in enumerate(persona.examples):
             overlap = len(query & terms(f"{example.scene} {example.user}"))
             if not overlap:
@@ -219,7 +244,8 @@ class PromptBuilder:
             reply = f"用户：{example.user} 角色：{example.reply}"
             if example.avoid:
                 reply += f" 应避免：{example.avoid}"
-            samples.append((overlap, Entry(f"examples.{idx}", reply)))
+            source = example_locations[idx] if idx < len(example_locations) else f"examples.{idx}"
+            samples.append((overlap, Entry(source, reply)))
         return (
             scenes + social + principles,
             knowledge,

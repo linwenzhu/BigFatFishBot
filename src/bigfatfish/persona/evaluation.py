@@ -7,7 +7,8 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from pydantic import Field, ValidationError, model_validator
 
-from ..bot import Bot
+from ..bot import LIMIT_ERROR, Bot
+from ..budget import BudgetExceeded, ModelBudget
 from ..model import ChatModel, ModelUnavailable
 from ..settings import Settings
 from ..store import Store
@@ -129,7 +130,10 @@ def workbook_suite(path: Path) -> Suite:
 def check(case: Case, replies: list[str], state: dict | None = None) -> list[dict]:
     if not replies:
         return []
-    if any(not reply or reply.startswith("模型暂时无法回复") for reply in replies):
+    if any(
+        not reply or reply == LIMIT_ERROR or reply.startswith("模型暂时无法回复")
+        for reply in replies
+    ):
         return [{"assertion": "获得有效模型回复", "pass": False}]
     last = replies[-1]
     checks = [{"assertion": f"包含 {word}", "pass": word in last} for word in case.require] + [
@@ -150,7 +154,7 @@ def check(case: Case, replies: list[str], state: dict | None = None) -> list[dic
     return checks
 
 
-async def judge_case(model: ChatModel, case: Case, replies: list[str]) -> dict:
+async def judge_case(budget: ModelBudget, case: Case, replies: list[str]) -> dict:
     request = [
         {
             "role": "system",
@@ -167,8 +171,10 @@ async def judge_case(model: ChatModel, case: Case, replies: list[str]) -> dict:
         },
     ]
     try:
-        result = await model.complete(request, max_tokens=420, json_mode=True)
+        result = await budget.complete("evaluation-judge", request, max_tokens=420, json_mode=True)
         return Opinion.model_validate_json(result.text).model_dump()
+    except BudgetExceeded:
+        return {"status": "评审达到模型用量上限"}
     except (ModelUnavailable, ValidationError):
         return {"status": "评审未返回有效结构"}
 
@@ -245,7 +251,10 @@ async def evaluate(
                         await bot.compact(actor, persona=persona)
                     current = await store.persona_state(actor, persona.id)
                     state = json.loads(current[1]) if current else None
-            opinion = await judge_case(judge, case, replies) if judge and replies else None
+            opinion = None
+            if judge and replies:
+                async with Store.open(root / "test.sqlite3") as store:
+                    opinion = await judge_case(ModelBudget(store, judge, settings), case, replies)
             results.append(_row(case, replies, state, mode, opinion))
     return {
         "persona": persona.id,

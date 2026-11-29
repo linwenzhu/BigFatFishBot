@@ -7,10 +7,11 @@ from collections import deque
 
 from pydantic import BaseModel, Field, ValidationError
 
+from .budget import BudgetExceeded, ModelBudget
 from .messages import Message
 from .model import ChatModel, ModelUnavailable
 from .persona.config import Persona
-from .persona.dialogue import configured_events, interpret, state_instruction
+from .persona.dialogue import configured_events, generate, state_instruction
 from .persona.manager import PersonaManager
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
@@ -20,6 +21,8 @@ from .settings import Settings
 from .store import Store
 
 log = logging.getLogger(__name__)
+MODEL_ERROR = "模型暂时无法回复，请稍后重试。"
+LIMIT_ERROR = "今日模型用量已达上限，请明日再试。"
 
 PRIVACY = (
     "我是大肥鱼机器人，回复由 AI 生成。聊天开启后，你的文字和相关历史会发送给 "
@@ -47,6 +50,7 @@ class Bot:
         self.settings = settings
         self.store = store
         self.model = model
+        self.budget = ModelBudget(store, model, settings)
         self.prompt_builder = PromptBuilder(settings.context_chars)
         self.personas = PersonaManager(
             PersonaRegistry(
@@ -116,7 +120,7 @@ class Bot:
                 reply = f"消息超过 {limit} 字符，请缩短后重发。"
             else:
                 reply = await self.chat(user, text, persona=persona)
-                handled_chat = bool(reply)
+                handled_chat = reply not in {"", MODEL_ERROR, LIMIT_ERROR}
                 if (await self.store.user(user))[0] == "blocked":
                     return
         style = persona.reply_style if persona and handled_chat else None
@@ -231,50 +235,62 @@ class Bot:
         prompt_data = state.prompt_data(persona, now)
         instruction = state_instruction(persona)
         style_note = style_instruction(style, text, history)
-        additional = "\n".join(part for part in (instruction, style_note) if part)
-        prompt = self.prompt_builder.assemble(
-            persona,
-            text,
-            history[-keep:],
-            (summary, preferences),
-            prompt_data,
-            instruction=additional,
-        ).messages
+
+        def make_prompt(structured: bool):
+            additional = "\n".join(
+                part for part in (instruction if structured else "", style_note) if part
+            )
+            return self.prompt_builder.assemble(
+                persona,
+                text,
+                history[-keep:],
+                (summary, preferences),
+                prompt_data,
+                instruction=additional,
+                json_history=structured,
+            ).messages
+
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
-        if instruction:
-            model_options["json_mode"] = True
         max_tokens = min(
             persona.model.max_tokens or self.settings.max_output_tokens,
             self.settings.max_output_tokens,
         )
         try:
             async with self.model_slots:
-                if (await self.store.user(user))[0] == "blocked":
+                access, consent = await self.store.user(user)
+                if (
+                    access == "blocked"
+                    or not consent
+                    or (access != "allowed" and user not in self.settings.admin_ids)
+                ):
                     return ""
-                result = await self.model.complete(prompt, max_tokens=max_tokens, **model_options)
+                result, hint = await generate(
+                    self.budget,
+                    user,
+                    text,
+                    configured_events(persona),
+                    make_prompt,
+                    max_tokens=max_tokens,
+                    model_options=model_options,
+                )
+        except BudgetExceeded:
+            return LIMIT_ERROR
         except ModelUnavailable:
             log.warning("model_unavailable")
-            return "模型暂时无法回复，请稍后重试。"
+            return MODEL_ERROR
         reply = result.text
-        if instruction:
-            reply, hint = interpret(result.text, text, configured_events(persona))
-            if not reply:
-                log.warning("persona_reply_protocol_invalid")
-                return "模型暂时无法回复，请稍后重试。"
-            if hint and state.emotion:
-                state = state.model_copy(
-                    update={
-                        "emotion": EmotionEngine(persona.emotion).suggest(state.emotion, hint, now)
-                    }
-                )
-            if hint and state.relationship:
-                state = state.model_copy(
-                    update={
-                        "relationship": RelationshipEngine(persona.relationship).suggest(
-                            state.relationship, hint, text, now
-                        )
-                    }
-                )
+        if hint and state.emotion:
+            state = state.model_copy(
+                update={"emotion": EmotionEngine(persona.emotion).suggest(state.emotion, hint, now)}
+            )
+        if hint and state.relationship:
+            state = state.model_copy(
+                update={
+                    "relationship": RelationshipEngine(persona.relationship).suggest(
+                        state.relationship, hint, text, now
+                    )
+                }
+            )
         if style.model_fields_set:
             reply = shape_reply(reply, style, text, history)
         accepted = await self.store.record_chat(
@@ -284,7 +300,7 @@ class Bot:
             text,
             reply,
             (self.model.name, result.prompt_tokens, result.completion_tokens),
-            state_json=state.model_dump_json() if prompt_data else None,
+            state_json=state.model_dump_json() if prompt_data or saved_state else None,
         )
         return reply if accepted else ""
 
@@ -321,7 +337,8 @@ class Bot:
                 state, consent = await self.store.user(user)
                 if state == "blocked" or not consent:
                     return
-                result = await self.model.complete(
+                result = await self.budget.complete(
+                    user,
                     [
                         {
                             "role": "system",
@@ -350,5 +367,7 @@ class Bot:
                 persona_id=persona.id,
                 persona_version=persona.version,
             )
+        except BudgetExceeded:
+            return
         except (ModelUnavailable, ValidationError) as error:
             log.warning("memory_compression_failed", extra={"error_type": type(error).__name__})

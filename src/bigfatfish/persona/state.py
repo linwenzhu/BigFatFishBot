@@ -102,6 +102,7 @@ class EmotionEngine:
 
 
 class EventProgress(Config):
+    rule_fingerprint: str = ""
     count: int = Field(0, ge=0, le=100)
     last: int = Field(0, ge=0)
     fingerprints: list[str] = Field(default_factory=list, max_length=10)
@@ -137,6 +138,8 @@ class RelationshipEngine:
             rule.id: state.progress[rule.id]
             for rule in self.rules.events
             if rule.id in state.progress
+            and state.progress[rule.id].rule_fingerprint
+            == hashlib.sha256(rule.model_dump_json().encode()).hexdigest()[:16]
         }
         state = state.model_copy(
             update={
@@ -193,6 +196,7 @@ class RelationshipEngine:
         count = min(100, previous.count + 1)
         progress = state.progress | {
             rule.id: EventProgress(
+                rule_fingerprint=hashlib.sha256(rule.model_dump_json().encode()).hexdigest()[:16],
                 count=count,
                 last=now,
                 fingerprints=[*previous.fingerprints[-9:], stamp],

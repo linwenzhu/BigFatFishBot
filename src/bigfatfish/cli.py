@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 import sys
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -203,16 +204,32 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
 
 
 async def persona_debug(args) -> None:
+    from .persona.dialogue import state_instruction
     from .persona.prompt import PromptBuilder
     from .persona.registry import MAX_CONFIG_BYTES, load_persona
+    from .persona.state import PersonaState
+    from .persona.style import style_instruction
 
     with args.config.open("rb") as source:
         persona = load_persona(source.read(MAX_CONFIG_BYTES + 1), "调试配置")
-    prompt = PromptBuilder(args.context_chars).assemble(persona, args.sample, [], ("", ""))
+    now = int(time.time())
+    instruction = state_instruction(persona)
+    style = style_instruction(persona.reply_style, args.sample, [])
+    state = PersonaState().advance(persona, args.sample, now).prompt_data(persona, now)
+    prompt = PromptBuilder(args.context_chars).assemble(
+        persona,
+        args.sample,
+        [],
+        ("", ""),
+        state,
+        instruction="\n".join(part for part in (instruction, style) if part),
+    )
     report = prompt.report()
     if args.live:
         async with httpx.AsyncClient(follow_redirects=False) as http:
-            result = await build_model(Settings(), http).complete(prompt.messages, max_tokens=128)
+            result = await build_model(Settings(), http).complete(
+                prompt.messages, max_tokens=260, json_mode=bool(instruction)
+            )
         report["provider_input_tokens"] = result.prompt_tokens
         report["provider_output_tokens"] = result.completion_tokens
     print(json.dumps(report, ensure_ascii=False, indent=2))

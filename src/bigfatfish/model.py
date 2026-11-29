@@ -18,6 +18,10 @@ class ModelUnavailable(Exception):
     pass
 
 
+class EmptyCompletion(ModelUnavailable):
+    pass
+
+
 class ChatModel(Protocol):
     name: str
 
@@ -69,7 +73,7 @@ class DeepSeek:
             raise ModelUnavailable(type(error).__name__) from None
         text = (result.choices[0].message.content or "").strip() if result.choices else ""
         if not text:
-            raise ModelUnavailable("empty_completion")
+            raise EmptyCompletion("empty_completion")
         usage = result.usage
         return Completion(
             text, usage.prompt_tokens if usage else 0, usage.completion_tokens if usage else 0

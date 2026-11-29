@@ -230,7 +230,51 @@ class Store:
                 return
             for table in ("turns", "memory", "usage", "persona_selection", "persona_state"):
                 await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user,))
+            await self.db.execute("DELETE FROM model_daily WHERE scope=?", (f"user:{user}",))
             await self.db.execute("UPDATE users SET consent=0, notice=0 WHERE id=?", (user,))
+
+    async def reserve_model(
+        self,
+        day: str,
+        user: str,
+        tokens: int,
+        cost: int,
+        global_limits: tuple[int, int, int],
+        user_limits: tuple[int, int],
+        discard_before: str,
+    ) -> bool:
+        async with self.transaction():
+            for scope, limits in (
+                ("global", global_limits),
+                (f"user:{user}", (*user_limits, 0)),
+            ):
+                async with self.db.execute(
+                    "SELECT requests, tokens, cost FROM model_daily WHERE day=? AND scope=?",
+                    (day, scope),
+                ) as rows:
+                    existing = await rows.fetchone()
+                if any(
+                    limit and previous + increment > limit
+                    for limit, previous, increment in zip(
+                        limits, existing or (0, 0, 0), (1, tokens, cost), strict=True
+                    )
+                ):
+                    return False
+            await self.db.executemany(
+                "INSERT INTO model_daily VALUES (?, ?, 1, ?, ?) "
+                "ON CONFLICT(day, scope) DO UPDATE SET requests=requests+1, "
+                "tokens=tokens+excluded.tokens, cost=cost+excluded.cost",
+                [(day, scope, tokens, cost) for scope in ("global", f"user:{user}")],
+            )
+            await self.db.execute("DELETE FROM model_daily WHERE day < ?", (discard_before,))
+            return True
+
+    async def settle_model(self, day: str, user: str, token_delta: int, cost_delta: int) -> None:
+        await self._write(
+            "UPDATE model_daily SET tokens=max(0,tokens+?), cost=max(0,cost+?) "
+            "WHERE day=? AND scope IN ('global',?)",
+            (token_delta, cost_delta, day, f"user:{user}"),
+        )
 
     async def add_usage(self, user: str, model: str, prompt: int, output: int) -> None:
         await self._write(
