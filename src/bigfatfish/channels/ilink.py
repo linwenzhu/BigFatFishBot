@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 from openilink import APIError, Client, extract_text, print_qrcode
 from openilink.client import DEFAULT_BASE_URL
+from openilink.errors import HTTPError as SDKHTTPError
 from openilink.helpers import random_wechat_uin
 from openilink.http import Response
 from openilink.types import MessageType, WeixinMessage
@@ -246,10 +247,10 @@ async def poll(
                     raise APIError(response.ret, response.errcode)
             except APIError as error:
                 if error.is_session_expired():
-                    log.error("ilink_session_expired")
+                    log.error("ilink_session_expired", extra={"account_alias": checkpoint.name})
                     return
                 failures += 1
-            except (OSError, httpx.HTTPError, ValueError, TypeError):
+            except (OSError, httpx.HTTPError, SDKHTTPError, ValueError, TypeError):
                 failures += 1
             else:
                 failures = 0
@@ -266,7 +267,10 @@ async def poll(
                 if not response.msgs:
                     await pause(stop, 0.25)
             if failures:
-                log.warning("ilink_poll_retry", extra={"attempt": failures})
+                log.warning(
+                    "ilink_poll_retry",
+                    extra={"attempt": failures, "account_alias": checkpoint.name},
+                )
                 await pause(stop, min(30, 2 ** min(failures, 5)))
     finally:
         await flush(wait=True)

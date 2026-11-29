@@ -256,3 +256,29 @@ async def test_wecom_encrypted_callback_and_shared_customer_entry(tmp_path):
     assert {item["touser"] for item in outbound} == {"friend-a", "friend-b"}
     assert len({item["msgid"] for item in outbound}) == 2
     assert read_state(inbox.path) == {"cursor": "k-next", "token": ""}
+
+
+async def test_ilink_retries_http_errors_then_fences_expired_session(tmp_path, monkeypatch):
+    results = iter(
+        [
+            httpx.Response(503, text="simulated transient failure"),
+            httpx.Response(200, json={"ret": 0, "get_updates_buf": "after-retry"}),
+            httpx.Response(200, json={"ret": -14}),
+        ]
+    )
+    delays = []
+
+    async def pause(stop, seconds):
+        delays.append(seconds)
+
+    async def handle(batch):
+        pytest.fail("control responses never become chat messages")
+
+    monkeypatch.setattr(ilink, "pause", pause)
+    checkpoint = tmp_path / "cursor"
+    with httpx.Client(transport=httpx.MockTransport(lambda _: next(results))) as http:
+        sdk = Client(token="fixture", http_doer=ilink.Transport(http))
+        dispatcher = Dispatcher(handle, 4, 0)
+        await ilink.poll("bot", sdk, checkpoint, dispatcher, asyncio.Event())
+    assert delays == [2, 0.25]
+    assert read_private(checkpoint) == "after-retry"

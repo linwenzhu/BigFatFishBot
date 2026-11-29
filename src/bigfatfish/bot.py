@@ -204,8 +204,8 @@ class Bot:
                 result = await self.model.complete(
                     prompt, max_tokens=self.settings.max_output_tokens
                 )
-        except ModelUnavailable as error:
-            log.warning("model_unavailable", extra={"error_type": str(error)})
+        except ModelUnavailable:
+            log.warning("model_unavailable")
             return "模型暂时无法回复，请稍后重试。"
         await self.store.add_usage(
             user, self.model.name, result.prompt_tokens, result.completion_tokens

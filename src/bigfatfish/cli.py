@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,7 +36,7 @@ class JSONLog(logging.Formatter):
             "logger": record.name,
             "event": record.msg,
         }
-        for key in ("channel", "error_type", "attempt", "platform_code"):
+        for key in ("channel", "error_type", "attempt", "platform_code", "account_alias"):
             if key in record.__dict__:
                 data[key] = record.__dict__[key]
         return json.dumps(data, ensure_ascii=False)
@@ -70,8 +70,6 @@ def backup(source: Path, destination: Path) -> None:
     os.close(fd)
     tmp = Path(name)
     try:
-        from contextlib import closing
-
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as origin:
             with closing(sqlite3.connect(tmp)) as copy:
                 origin.backup(copy)
