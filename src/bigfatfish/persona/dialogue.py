@@ -29,7 +29,9 @@ class Interaction(Config):
 
 
 def configured_events(persona: Persona) -> set[str]:
-    return {rule.event for rule in persona.emotion.triggers if rule.event}
+    return {rule.event for rule in persona.emotion.triggers if rule.event} | {
+        rule.event for rule in persona.relationship.events
+    }
 
 
 def state_instruction(persona: Persona) -> str:

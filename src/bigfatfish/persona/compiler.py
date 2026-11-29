@@ -12,6 +12,7 @@ from .config import (
     Name,
     Persona,
     PersonaSource,
+    RelationshipEventRule,
     RelationshipRule,
     SceneRule,
     SourceField,
@@ -49,7 +50,15 @@ class Proposal(Config):
     id: str
     source_ref: str
     evidence: str
-    rule: SceneRule | EmotionRule | RelationshipRule | Timing | MoodSet | Stages
+    rule: (
+        SceneRule
+        | EmotionRule
+        | RelationshipRule
+        | RelationshipEventRule
+        | Timing
+        | MoodSet
+        | Stages
+    )
 
     @model_validator(mode="after")
     def evidence_required(self):
@@ -151,16 +160,21 @@ def _rules(field: SourceField) -> list[Proposal]:
             if transition:
                 old, new = transition.groups()
                 key = hashlib.sha256(f"{field.field_id}/{text}".encode()).hexdigest()[:12]
-                proposals.append(
-                    _proposal(
-                        field,
-                        "relation",
-                        text,
-                        RelationshipRule(
-                            id=f"r-{key}", phrases=[premise], from_stage=old, to_stage=new
-                        ),
-                    )
+                event = (
+                    event_for_cue(premise)
+                    if not any(char in cue["cue"] for char in '“「"')
+                    else None
                 )
+                if event:
+                    item = RelationshipEventRule(
+                        id=f"r-{key}", event=event, from_stage=old, to_stage=new
+                    )
+                else:
+                    item = RelationshipRule(
+                        id=f"r-{key}", phrases=[premise], from_stage=old, to_stage=new
+                    )
+                proposals.append(_proposal(field, "relation", text, item))
+
     return proposals
 
 
@@ -241,6 +255,7 @@ def approve(draft: Draft, accepted: set[str]) -> Persona:
     role = draft.persona
     data = role.model_dump()
     turns = []
+    events = []
     timings = {}
     stages = []
     for item in draft.proposals:
@@ -253,6 +268,8 @@ def approve(draft: Draft, accepted: set[str]) -> Persona:
             if rule.emotion not in data["emotion"]["types"]:
                 data["emotion"]["types"].append(rule.emotion)
             data["emotion"]["triggers"].append(rule.model_dump())
+        elif isinstance(rule, RelationshipEventRule):
+            events.append(rule)
         elif isinstance(rule, RelationshipRule):
             turns.append(rule)
         elif isinstance(rule, Stages):
@@ -269,7 +286,7 @@ def approve(draft: Draft, accepted: set[str]) -> Persona:
                     raise ValueError("已选情绪时长建议互相冲突")
                 timings[key] = val
     data["emotion"].update(timings)
-    if turns and not stages:
+    if (turns or events) and not stages:
         raise ValueError("关系转换需同时审核作者填写的阶段及顺序")
     if stages:
         data["relationship"].update(

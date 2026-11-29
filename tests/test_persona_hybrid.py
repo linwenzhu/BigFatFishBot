@@ -95,3 +95,51 @@ async def test_bot_generates_reply_and_suggestion_in_one_request(tmp_path):
         _, raw = await store.persona_state(user, "hybrid")
         assert PersonaState.model_validate_json(raw).emotion.trigger == "good_news"
         assert await store.usage(user) == (1, 18, 12)
+
+
+def test_relationship_meaningful_events_distinct_and_revision():
+    from bigfatfish.persona.config import RelationshipRules
+    from bigfatfish.persona.dialogue import Interaction
+    from bigfatfish.persona.state import RelationshipEngine
+
+    rules = RelationshipRules.model_validate(
+        {
+            "initial": "初识",
+            "stages": ["初识", "协作"],
+            "events": [
+                {
+                    "id": "team",
+                    "event": "agreement",
+                    "from_stage": "初识",
+                    "to_stage": "协作",
+                    "trust_delta": 5,
+                    "comfort_delta": 3,
+                    "address": "队友",
+                    "cooldown_seconds": 30,
+                },
+                {
+                    "id": "distance",
+                    "event": "boundary",
+                    "from_stage": "协作",
+                    "to_stage": "初识",
+                    "comfort_delta": -4,
+                    "cooldown_seconds": 30,
+                },
+            ],
+        }
+    )
+    engine = RelationshipEngine(rules)
+    state = engine.advance(
+        None,
+        "聊天一百次",
+    )
+    agreed = Interaction(event="agreement", evidence="明确同意合作", confidence=0.9)
+    one = engine.suggest(state, agreed, "现在明确同意合作", 100)
+    assert one.stage == "初识" and one.trust == 5
+    assert engine.suggest(one, agreed, "现在明确同意合作", 200) == one
+    assert engine.suggest(one, agreed, "这次明确同意合作", 101) == one
+    assert engine.suggest(one, agreed, "假设我明确同意合作", 201) == one
+    two = engine.suggest(one, agreed, "这次明确同意合作", 200)
+    assert two.stage == "协作" and two.comfort == 6 and two.address == "队友"
+    revised = RelationshipEngine(RelationshipRules()).advance(two, "普通问候")
+    assert revised.stage == "初识" and revised.address is None and not revised.progress

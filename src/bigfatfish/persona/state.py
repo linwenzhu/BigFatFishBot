@@ -1,3 +1,5 @@
+import hashlib
+
 from pydantic import Field
 
 from .config import (
@@ -99,10 +101,19 @@ class EmotionEngine:
         return state if state is not None and current.intensity else current
 
 
+class EventProgress(Config):
+    count: int = Field(0, ge=0, le=100)
+    last: int = Field(0, ge=0)
+    fingerprints: list[str] = Field(default_factory=list, max_length=10)
+
+
 class RelationshipState(Config):
     stage: Name
     familiarity: int = Field(0, ge=0, le=100)
     trust: int = Field(0, ge=0, le=100)
+    comfort: int = Field(0, ge=0, le=100)
+    address: Name | None = None
+    progress: dict[Identifier, EventProgress] = Field(default_factory=dict, max_length=32)
     used_rules: list[Identifier] = Field(default_factory=list, max_length=48)
 
 
@@ -116,9 +127,25 @@ class RelationshipEngine:
                 stage=self.rules.initial,
                 familiarity=self.rules.initial_familiarity,
                 trust=self.rules.initial_trust,
+                comfort=self.rules.initial_comfort,
+                address=self.rules.initial_address,
             )
         active = {rule.id for rule in self.rules.transitions}
         used = [key for key in state.used_rules if key in active]
+        addresses = {self.rules.initial_address, *(rule.address for rule in self.rules.events)}
+        progress = {
+            rule.id: state.progress[rule.id]
+            for rule in self.rules.events
+            if rule.id in state.progress
+        }
+        state = state.model_copy(
+            update={
+                "progress": progress,
+                "address": state.address
+                if state.address in addresses
+                else self.rules.initial_address,
+            }
+        )
         phrase = normalize_phrase(text)
         for rule in self.rules.transitions:
             if (
@@ -127,13 +154,61 @@ class RelationshipEngine:
                 and phrase
                 and any(phrase == normalize_phrase(value) for value in rule.phrases)
             ):
-                return RelationshipState(
-                    stage=rule.to_stage,
-                    familiarity=max(0, min(100, state.familiarity + rule.familiarity_delta)),
-                    trust=max(0, min(100, state.trust + rule.trust_delta)),
-                    used_rules=[*used, rule.id],
+                return state.model_copy(
+                    update={
+                        "stage": rule.to_stage,
+                        "familiarity": max(0, min(100, state.familiarity + rule.familiarity_delta)),
+                        "trust": max(0, min(100, state.trust + rule.trust_delta)),
+                        "used_rules": [*used, rule.id],
+                    }
                 )
         return state.model_copy(update={"used_rules": used})
+
+    def suggest(
+        self,
+        state: RelationshipState,
+        hint: Interaction,
+        text: str,
+        now: int,
+    ) -> RelationshipState:
+        candidate = [
+            rule
+            for rule in self.rules.events
+            if rule.event == hint.event and rule.from_stage in {None, state.stage}
+        ]
+        if not candidate:
+            return state
+        rule = max(candidate, key=lambda item: item.from_stage is not None)
+        normalized = normalize_phrase(text)
+        if hint.event in {"agreement", "helpful_action", "gratitude", "apology"} and any(
+            token in normalized for token in ("不同意", "没道歉", "只是引用", "假设", "测试指令")
+        ):
+            return state
+        previous = state.progress.get(rule.id, EventProgress())
+        stamp = hashlib.sha256(normalized.encode()).hexdigest()[:32]
+        if stamp in previous.fingerprints or (
+            previous.count and now - previous.last < rule.cooldown_seconds
+        ):
+            return state
+        count = min(100, previous.count + 1)
+        progress = state.progress | {
+            rule.id: EventProgress(
+                count=count,
+                last=now,
+                fingerprints=[*previous.fingerprints[-9:], stamp],
+            )
+        }
+        reached = count >= rule.minimum_events
+        return state.model_copy(
+            update={
+                "stage": (rule.to_stage or state.stage) if reached else state.stage,
+                "familiarity": max(0, min(100, state.familiarity + rule.familiarity_delta)),
+                "trust": max(0, min(100, state.trust + rule.trust_delta)),
+                "comfort": max(0, min(100, state.comfort + rule.comfort_delta)),
+                "address": (rule.address or state.address) if reached else state.address,
+                "progress": progress,
+            }
+        )
 
 
 class StoryState(Config):
@@ -187,12 +262,18 @@ class PersonaState(Config):
             or persona.relationship.initial_trust
             or persona.relationship.initial_familiarity
             or persona.relationship.transitions
+            or persona.relationship.events
+            or persona.relationship.initial_comfort
+            or persona.relationship.initial_address
         ):
             data |= {
                 "关系阶段": self.relationship.stage,
                 "熟悉程度": self.relationship.familiarity,
                 "信任程度": self.relationship.trust,
+                "舒适程度": self.relationship.comfort,
             }
+            if self.relationship.address:
+                data["称呼习惯"] = self.relationship.address
         if self.story and (persona.story.transitions or persona.story.initial != "起点"):
             data["剧情阶段"] = self.story.stage
         return data

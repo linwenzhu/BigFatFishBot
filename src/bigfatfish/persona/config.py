@@ -119,27 +119,68 @@ class RelationshipRule(Config):
     trust_delta: int = Field(0, ge=-10, le=10)
 
 
+class RelationshipEventRule(Config):
+    id: Identifier
+    event: InteractionEvent
+    from_stage: Name | None = None
+    to_stage: Name | None = None
+    minimum_events: int = Field(2, ge=2, le=10)
+    cooldown_seconds: int = Field(90, ge=30, le=86400)
+    familiarity_delta: int = Field(0, ge=-10, le=10)
+    trust_delta: int = Field(0, ge=-10, le=10)
+    comfort_delta: int = Field(0, ge=-10, le=10)
+    address: Name | None = None
+
+    @model_validator(mode="after")
+    def prevents_pressure(self):
+        if self.to_stage and not self.from_stage:
+            raise ValueError("事件关系转换须明确来源阶段")
+        if (
+            self.event in {"boundary", "conflict"}
+            and max(self.familiarity_delta, self.trust_delta, self.comfort_delta) > 0
+        ):
+            raise ValueError("边界或分歧事件不得提升关系指标")
+        return self
+
+
 class RelationshipRules(Config):
     initial: Name = "初识"
     stages: list[Name] = Field(default_factory=lambda: ["初识"], min_length=1, max_length=24)
     initial_familiarity: int = Field(0, ge=0, le=100)
     initial_trust: int = Field(0, ge=0, le=100)
+    initial_comfort: int = Field(0, ge=0, le=100)
+    initial_address: Name | None = None
     habits: list[Text] = Field(default_factory=list, max_length=12)
     boundaries: list[Text] = Field(default_factory=list, max_length=12)
     transitions: list[RelationshipRule] = Field(default_factory=list, max_length=48)
+    events: list[RelationshipEventRule] = Field(default_factory=list, max_length=32)
 
     @model_validator(mode="after")
     def validate_transitions(self):
         if len(set(self.stages)) != len(self.stages) or self.initial not in self.stages:
             raise ValueError("关系阶段须唯一且包含初始阶段")
-        rules = {rule.id for rule in self.transitions}
-        if len(rules) != len(self.transitions):
+        rules = {rule.id for rule in [*self.transitions, *self.events]}
+        if len(rules) != len(self.transitions) + len(self.events):
             raise ValueError("关系规则 ID 重复")
         for rule in self.transitions:
             if not {rule.from_stage, rule.to_stage} <= set(self.stages):
                 raise ValueError("关系规则引用了未声明阶段")
             if abs(self.stages.index(rule.from_stage) - self.stages.index(rule.to_stage)) > 1:
                 raise ValueError("关系规则每次最多变化一个阶段")
+        seen = set()
+        for rule in self.events:
+            condition = (rule.event, rule.from_stage)
+            if condition in seen:
+                raise ValueError("关系事件及来源阶段的组合重复")
+            seen.add(condition)
+            if not {rule.from_stage, rule.to_stage} - {None} <= set(self.stages):
+                raise ValueError("关系事件引用了未声明阶段")
+            if rule.from_stage and rule.to_stage:
+                difference = self.stages.index(rule.to_stage) - self.stages.index(rule.from_stage)
+                if abs(difference) > 1 or (
+                    difference > 0 and rule.event in {"boundary", "conflict"}
+                ):
+                    raise ValueError("关系事件只能推进一个阶段，边界或分歧不可推进")
         return self
 
 

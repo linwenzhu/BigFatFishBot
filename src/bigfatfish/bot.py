@@ -14,7 +14,7 @@ from .persona.dialogue import configured_events, interpret, state_instruction
 from .persona.manager import PersonaManager
 from .persona.prompt import PromptBuilder
 from .persona.registry import PersonaRegistry
-from .persona.state import EmotionEngine, PersonaState
+from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
 from .settings import Settings
 from .store import Store
 
@@ -248,6 +248,14 @@ class Bot:
                 state = state.model_copy(
                     update={
                         "emotion": EmotionEngine(persona.emotion).suggest(state.emotion, hint, now)
+                    }
+                )
+            if hint and state.relationship:
+                state = state.model_copy(
+                    update={
+                        "relationship": RelationshipEngine(persona.relationship).suggest(
+                            state.relationship, hint, text, now
+                        )
                     }
                 )
         accepted = await self.store.record_chat(
