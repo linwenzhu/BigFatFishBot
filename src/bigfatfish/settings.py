@@ -1,0 +1,45 @@
+from pathlib import Path
+
+from pydantic import Field, HttpUrl, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    data_dir: Path = Path("data")
+    admin_ids: frozenset[str] = frozenset()
+    deepseek_api_key: SecretStr | None = None
+    deepseek_base_url: HttpUrl = HttpUrl("https://api.deepseek.com")
+    deepseek_model: str = "deepseek-flash"
+    deepseek_timeout: float = Field(35, gt=0, le=120)
+    max_output_tokens: int = Field(1600, ge=32, le=8000)
+    persona: str = "你是大肥鱼机器人，一个友善、务实的 AI 助手。默认使用用户的语言回答。"
+    model_concurrency: int = Field(4, ge=1, le=64)
+    user_per_minute: int = Field(8, ge=1, le=120)
+    queue_size: int = Field(128, ge=4, le=1024)
+    merge_seconds: float = Field(0.65, ge=0, le=3)
+    max_input_chars: int = Field(6000, ge=128, le=30000)
+    history_turns: int = Field(8, ge=2, le=32)
+    context_chars: int = Field(18000, ge=1000, le=100000)
+    compress_after_turns: int = Field(12, ge=2, le=64)
+    wecom_corp_id: str = ""
+    wecom_secret: SecretStr | None = None
+    wecom_callback_token: SecretStr | None = None
+    wecom_encoding_aes_key: SecretStr | None = None
+    wecom_account_ids: frozenset[str] = frozenset()
+    wecom_listen_host: str = "127.0.0.1"
+    wecom_listen_port: int = Field(8080, ge=1, le=65535)
+
+    @field_validator("deepseek_base_url")
+    @classmethod
+    def require_https(cls, value: HttpUrl) -> HttpUrl:
+        if (
+            value.scheme != "https"
+            or value.username
+            or value.password
+            or value.query
+            or value.fragment
+        ):
+            raise ValueError("DeepSeek API 地址必须使用 HTTPS，且不含登录信息、查询参数或片段")
+        return value
