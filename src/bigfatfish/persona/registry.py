@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from .config import DEFAULT_ID, Persona, validation_messages
 
-MAX_CONFIG_BYTES = 256 * 1024
+MAX_CONFIG_BYTES = 2 * 1024 * 1024
 
 
 class RegistryError(ValueError):
@@ -14,7 +14,7 @@ class RegistryError(ValueError):
 
 def load_persona(raw: bytes, label: str) -> Persona:
     if len(raw) > MAX_CONFIG_BYTES:
-        raise RegistryError(f"{label} 配置文件超过 256 KiB")
+        raise RegistryError(f"{label} 配置文件超过 2 MiB")
     try:
         return Persona.model_validate_json(raw)
     except ValidationError as error:

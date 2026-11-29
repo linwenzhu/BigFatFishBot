@@ -244,6 +244,15 @@ def main() -> int:
     imported.add_argument("--output", type=Path)
     imported.add_argument("--report", type=Path)
     imported.add_argument("--previous", type=Path)
+    compiled = commands.add_parser("persona-compile", help="生成待审的人格草稿")
+    compiled.add_argument("workbook", type=Path)
+    compiled.add_argument("--draft", required=True, type=Path)
+    compiled.add_argument("--previous", type=Path)
+    reviewed = commands.add_parser("persona-review", help="审核后导出可加载的角色配置")
+    reviewed.add_argument("draft", type=Path)
+    reviewed.add_argument("--output", required=True, type=Path)
+    reviewed.add_argument("--approve", action="store_true")
+    reviewed.add_argument("--accept", action="append", default=[])
     args = parser.parse_args()
     phase = args.command
 
@@ -252,6 +261,12 @@ def main() -> int:
             print("数据库初始化成功。")
 
     try:
+        if phase in {"persona-compile", "persona-review"}:
+            from .persona.compiler import compile_command, review_command
+
+            if phase == "persona-compile":
+                return compile_command(args.workbook, args.draft, args.previous)
+            return review_command(args.draft, args.output, args.accept, args.approve)
         if phase == "persona-import":
             from .persona.workbook import import_command
 

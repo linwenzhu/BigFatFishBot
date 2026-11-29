@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 DEFAULT_ID = "default"
 RESERVED_IDS = {"info", "help"}
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")]
-Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=32767)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Keywords = Annotated[list[Name], Field(min_length=1, max_length=16)]
 Section = Literal[
@@ -139,6 +139,44 @@ class ModelParameters(Config):
     max_tokens: int | None = Field(None, ge=32, le=8000)
 
 
+class SourceField(Config):
+    section: Section | Literal["engineering"]
+    key: str
+    label: Name
+    sheet: str
+    cell: str
+    value: Annotated[str, StringConstraints(max_length=32767)]
+    priority: Literal["core", "optional"] = "optional"
+
+    @property
+    def ref(self) -> str:
+        return f"{self.sheet}!{self.cell}"
+
+    @property
+    def field_id(self) -> str:
+        return f"{self.section}.{self.key}"
+
+
+class SourceExample(Config):
+    sheet: str
+    cells: dict[str, str]
+    values: dict[str, str]
+
+
+class PersonaSource(Config):
+    fields: list[SourceField] = Field(max_length=1500)
+    examples: list[SourceExample] = Field(default_factory=list, max_length=60)
+    core_refs: list[str] = Field(default_factory=list, max_length=36)
+    voice_refs: list[str] = Field(default_factory=list, max_length=36)
+
+    @model_validator(mode="after")
+    def validate_refs(self):
+        refs = {field.field_id for field in self.fields}
+        if len(refs) != len(self.fields) or not set(self.core_refs + self.voice_refs) <= refs:
+            raise ValueError("原始字段重复或核心字段溯源缺失")
+        return self
+
+
 class Persona(Config):
     schema_version: Literal[1] = 1
     id: Identifier
@@ -147,11 +185,12 @@ class Persona(Config):
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)] = ""
     enabled: bool = True
     test_only: bool = False
-    core: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
-    voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    core: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3600)] = ""
+    voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1800)] = ""
     profile: dict[Section, Annotated[dict[str, Fact], Field(max_length=64)]] = Field(
         default_factory=dict
     )
+    source: PersonaSource | None = None
     engineering_notes: dict[str, Text] = Field(default_factory=dict, max_length=48)
     scenes: list[SceneRule] = Field(default_factory=list, max_length=60)
     examples: list[Example] = Field(default_factory=list, max_length=60)

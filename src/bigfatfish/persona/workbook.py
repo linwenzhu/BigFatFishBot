@@ -10,7 +10,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import ValidationError
 
 from ..files import atomic_write
-from .config import DEFAULT_ID, Persona, validation_messages
+from .config import DEFAULT_ID, Persona, SourceExample, SourceField, validation_messages
 from .registry import MAX_CONFIG_BYTES, RegistryError, load_persona
 
 SECTION_NAMES = {
@@ -43,6 +43,10 @@ class ImportReport:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     persona: Persona | None = None
+    source_fields: list[SourceField] = field(default_factory=list)
+    source_examples: list[SourceExample] = field(default_factory=list)
+    profile: dict[str, dict] = field(default_factory=dict)
+    dialogue: list[dict] = field(default_factory=list)
 
     def public(self) -> str:
         return (
@@ -107,10 +111,24 @@ def _fields(sheet, report: ImportReport) -> dict[str, dict]:
             seen.add(key)
             if value:
                 priority = _value(row[columns["优先级"]])
+                field_cell = row[columns[AUTHOR_HEADER]]
+                label = _value(row[columns["设定项目"]]) or key
+                level = "core" if priority in {"核心", "必填", "高"} else "optional"
+                report.source_fields.append(
+                    SourceField(
+                        section=SECTION_NAMES[sheet.title],
+                        key=key,
+                        label=label,
+                        sheet=sheet.title,
+                        cell=field_cell.coordinate,
+                        value=field_cell.value if isinstance(field_cell.value, str) else value,
+                        priority=level,
+                    )
+                )
                 facts[key] = {
-                    "label": _value(row[columns["设定项目"]]) or key,
+                    "label": label,
                     "text": value,
-                    "priority": "core" if priority in {"核心", "必填", "高"} else "optional",
+                    "priority": level,
                 }
         except ValueError as error:
             report.errors.append(f"{sheet.title} 第 {number} 行 · {error}")
@@ -135,16 +153,38 @@ def _examples(sheet, report: ImportReport) -> list[dict]:
             raise ValueError("超过模板支持的最大行号 900")
         try:
             key, scene, user, reply, avoid, note = (_value(row[positions[name]]) for name in names)
-            if not (reply or avoid):
-                if note:
-                    report.warnings.append(f"{sheet.title} 第 {number} 行只有备注，已略过")
-                continue
-            if not key or key in seen:
-                raise ValueError("已填写样例的 ID 缺失或重复")
-            seen.add(key)
-            examples.append(
-                {"scene": scene, "user": user, "reply": reply, "avoid": avoid, "note": note}
-            )
+            if reply or avoid or note:
+                output = {
+                    "scene": scene,
+                    "user": user,
+                    "reply": reply,
+                    "avoid": avoid,
+                    "note": note,
+                }
+                author_columns = {
+                    "reply": "角色回复（填写）",
+                    "avoid": "不希望的回复（填写）",
+                    "note": "补充说明（填写）",
+                }
+                cells = {
+                    key: row[positions[label]]
+                    for key, label in author_columns.items()
+                    if output[key]
+                }
+                report.source_examples.append(
+                    SourceExample(
+                        sheet=sheet.title,
+                        cells={key: cell.coordinate for key, cell in cells.items()},
+                        values={key: str(cell.value) for key, cell in cells.items()},
+                    )
+                )
+                if not (reply or avoid):
+                    report.warnings.append(f"{sheet.title} 第 {number} 行只有备注，未作为对话样例")
+                    continue
+                if not key or key in seen:
+                    raise ValueError("已填写样例的 ID 缺失或重复")
+                seen.add(key)
+                examples.append(output)
         except ValueError as error:
             report.errors.append(f"{sheet.title} 第 {number} 行 · {error}")
     return examples
@@ -222,7 +262,9 @@ def _runtime(profile: dict, report: ImportReport) -> dict:
     return result
 
 
-def _candidate(profile: dict, examples: list[dict], report: ImportReport) -> Persona | None:
+def _candidate(
+    profile: dict, examples: list[dict], report: ImportReport, *, legacy_rules: bool = True
+) -> Persona | None:
     def get(section: str, key: str) -> str:
         return _text(profile, section, key)
 
@@ -246,7 +288,11 @@ def _candidate(profile: dict, examples: list[dict], report: ImportReport) -> Per
     if get("engineering", "default").lower() in {"true", "是", "1"}:
         report.errors.append("导入角色不能覆盖系统默认助手")
     engine_model = get("engineering", "model_config")
-    options = _structured(engine_model, dict, "engineering.model_config", report)
+    options = (
+        _structured(engine_model, dict, "engineering.model_config", report)
+        if legacy_rules
+        else None
+    )
     if engine_model and options is None:
         report.warnings.append("模型参数仅支持结构化 JSON，普通文字作为工程说明保留")
     metadata = {
@@ -256,7 +302,7 @@ def _candidate(profile: dict, examples: list[dict], report: ImportReport) -> Per
         and (key != "model_config" or options is None)
     }
     profile_data = {key: value for key, value in profile.items() if key != "engineering" and value}
-    data = _runtime(profile_data, report)
+    data = _runtime(profile_data, report) if legacy_rules else {}
     if report.errors:
         return None
     core = " · ".join(
@@ -277,8 +323,8 @@ def _candidate(profile: dict, examples: list[dict], report: ImportReport) -> Per
                 "description": get("engineering", "description")
                 or get("identity", "tagline")[:280],
                 "enabled": enabled not in {"false", "否", "0"},
-                "core": core[:400],
-                "voice": get("language", "voice_summary")[:200],
+                "core": core[:400] if legacy_rules else "",
+                "voice": get("language", "voice_summary")[:200] if legacy_rules else "",
                 "profile": profile_data,
                 "engineering_notes": metadata,
                 "examples": examples,
@@ -291,7 +337,9 @@ def _candidate(profile: dict, examples: list[dict], report: ImportReport) -> Per
         return None
 
 
-def import_workbook(path: Path, *, previous: Path | None = None) -> ImportReport:
+def import_workbook(
+    path: Path, *, previous: Path | None = None, legacy_rules: bool = True
+) -> ImportReport:
     report = ImportReport()
     profile = {}
     examples = []
@@ -319,12 +367,13 @@ def import_workbook(path: Path, *, previous: Path | None = None) -> ImportReport
         report.errors.append(f"无法读取工作簿（{type(error).__name__}）")
     except ValueError as error:
         report.errors.append(str(error))
+    report.profile, report.dialogue = profile, examples
     report.fields = sum(len(section) for section in profile.values())
     report.examples = len(examples)
     if not report.sheets:
         report.errors.append("没有找到受支持的角色设定工作表")
     if not report.errors:
-        report.persona = _candidate(profile, examples, report)
+        report.persona = _candidate(profile, examples, report, legacy_rules=legacy_rules)
     if report.persona and previous:
         try:
             with previous.open("rb") as stream:
@@ -358,7 +407,7 @@ def import_command(
         data |= {"schema_version": 1, "version": report.persona.version}
         content = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
         if len(content.encode()) > MAX_CONFIG_BYTES:
-            report.errors.append("转换后的角色配置超过 256 KiB")
+            report.errors.append("转换后的角色配置超过 2 MiB")
         else:
             export_new(output, content)
     public = report.public()
