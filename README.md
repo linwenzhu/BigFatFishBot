@@ -128,6 +128,12 @@ uv run bigfatfish persona-eval ./已审角色.json ./测试工作簿.xlsx --outp
 
 第四阶段验收采用临时数据库与合成角色。正式角色导入及面向真人的体验验收另行安排。见 [测试报告](TEST_REPORT.md)。
 
+### 第五阶段 VERA 与自然剧情证据
+
+正式沈见微在本机私有配置下完成隔离加载。日常对话可以提供用户角色自述和待核线索，作者授权入口仍用于可信的证据及关键揭晓。长消息归档按预算分段，游标持久化，常规未处理内容留待后续归档。
+
+角色原文、作者剧情和实际评估回复通过私有目录交付。试运行命令及提交说明见 [角色导入](docs/vera-character-import.md)、[知识分类](docs/vera-knowledge-visibility.md) 和 [验收](docs/vera-acceptance-report.md)。
+
 ## Linux 部署
 
 在支持 systemd 的 Linux 服务器上安装可供系统用户运行的 Python 3.12 与 uv。克隆本仓库到部署目录，再执行：
