@@ -208,3 +208,59 @@ async def test_reload_and_rollback_preserve_user_scopes_and_finite_view(tmp_path
         assert "重新加载" in await bot.personas.admin_command(f"rollback {vera.id} 4")
         assert bot.personas.registry.get(vera.id).version == 4
         assert before == {table: await db._rows(f"SELECT * FROM {table}") for table in tables}
+
+
+SOCIAL_SCENES = (
+    "年轻队友主动撒娇",
+    "寻求情绪确认",
+    "用户说反话",
+    "队友主动开玩笑",
+    "队友感到委屈",
+    "寻求夸奖",
+    "用户指出角色说话伤人",
+    "角色主动修复措辞",
+    "角色委婉拒绝",
+    "温和指出问题",
+    "安慰表演失败的队友",
+    "用户明确拒绝继续话题",
+    "询问私人关系",
+    "分享日常小事",
+)
+
+
+@pytest.mark.parametrize("scene", SOCIAL_SCENES)
+def test_social_scenario_reaches_the_runtime_prompt(vera, scene):
+    example = next(item for item in vera.examples if item.scene == scene)
+    prompt = PromptBuilder(18000).assemble(vera, example.user, [], ("", ""))
+    system = prompt.messages[0]["content"]
+    assert example.reply in system
+    assert "有明确拒绝就停" in system
+    assert "不拿本意或性格挡回去" in system
+    assert "浪漫感情和更深的信任仍慢慢建立" in system
+
+
+def test_superseded_emotion_and_social_sources_cannot_override_the_revision(vera):
+    superseded = {
+        "social.boundaries",
+        "language.sarcasm",
+        "language.variation",
+        "emotion.empathy",
+        "emotion.recovery",
+        "emotion.embarrassed",
+        "scenes.criticism",
+        "scenes.bad_news",
+        "scenes.joke",
+        "scenes.distance",
+        "scenes.disagree",
+    }
+    assert superseded <= {entry.field_id for entry in vera.source.fields}
+    assert not superseded.intersection(
+        vera.source.core_refs + vera.source.voice_refs + vera.source.lorebook_refs
+    )
+    assert not superseded.intersection(entry.field_id for entry in lorebook(vera))
+    fixed = PromptBuilder(18000).core(vera)
+    assert "拿不准就轻轻确认一次" in fixed
+    assert "把自己的理解留作可能" in fixed
+    assert "不为了缓和气氛随口同意" in fixed
+    assert "公开采访和营业保持职业分寸" in fixed
+    assert "不拿本意或性格挡回去" in fixed
