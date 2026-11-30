@@ -134,6 +134,12 @@ uv run bigfatfish persona-eval ./已审角色.json ./测试工作簿.xlsx --outp
 
 角色原文、作者剧情和实际评估回复通过私有目录交付。试运行命令及提交说明见 [角色导入](docs/vera-character-import.md)、[知识分类](docs/vera-knowledge-visibility.md) 和 [验收](docs/vera-acceptance-report.md)。
 
+### 第六阶段 VERA 真人试运行
+
+正式角色 V2 已在独立工作树准备。剧情支持保留用户坦白和多轮线索，在作者授权范围内当轮更新视角。运行日志记录版本、上下文分层用量、模型延时及归档积压。
+
+[微信试运行操作指南](docs/vera-live-trial.md) · [已知问题](docs/vera-known-issues.md) · [发布版角色 JSON](characters/vera/shen_jianwei.json) · [发布版 Excel](characters/vera/VERA-runtime-approved.xlsx)
+
 ## Linux 部署
 
 在支持 systemd 的 Linux 服务器上安装可供系统用户运行的 Python 3.12 与 uv。克隆本仓库到部署目录，再执行：
