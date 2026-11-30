@@ -21,6 +21,7 @@ class Completion:
     completion_tokens: int = 0
     tool_calls: tuple[ToolCall, ...] = ()
     provider_web_steps: tuple[dict, ...] = ()
+    cached_input_tokens: int | None = None
 
 
 class ModelUnavailable(Exception):
@@ -111,10 +112,16 @@ class DeepSeek:
                 usage.prompt_tokens if usage else 0,
                 usage.completion_tokens if usage else 0,
             )
+        cache = None
+        if usage:
+            cache = (usage.model_extra or {}).get("prompt_cache_hit_tokens")
+            if cache is None and usage.prompt_tokens_details:
+                cache = usage.prompt_tokens_details.cached_tokens
         return Completion(
             text,
             usage.prompt_tokens if usage else 0,
             usage.completion_tokens if usage else 0,
             calls,
             steps,
+            cache if type(cache) is int and 0 <= cache <= usage.prompt_tokens else None,
         )

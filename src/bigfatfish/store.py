@@ -155,7 +155,8 @@ class Store:
                 )
                 await self.db.execute("DELETE FROM tool_source_sets WHERE expires<=?", (now,))
                 cutoff = (tool_day() - timedelta(days=14)).isoformat()
-                for table in ("tool_daily", "web_daily"):
+                await self.db.execute("DELETE FROM search_sessions WHERE expires<=?", (now,))
+                for table in ("tool_daily", "web_daily", "network_daily"):
                     await self.db.execute(f"DELETE FROM {table} WHERE day<?", (cutoff,))
                 for user, persona in expired:
                     await self.prune_events(user, persona)
@@ -262,6 +263,92 @@ class Store:
             (user, persona, int(time.time())),
         )
         return (rows[0][0], json.loads(rows[0][1])) if rows else ("", [])
+
+    async def search_session(self, user, persona):
+        rows = await self._rows(
+            "SELECT entity,query,sources FROM search_sessions WHERE user_id=? AND persona_id=? AND expires>?",
+            (user, persona, int(time.time())),
+        )
+        return (rows[0][0], rows[0][1], tuple(json.loads(rows[0][2]))) if rows else None
+
+    async def save_search_session(self, user, persona, revision, entity, query, sources, ttl):
+        now = int(time.time())
+        async with self.transaction():
+            if not await self.check_generation(user, revision):
+                return
+            await self.db.execute(
+                "INSERT INTO search_sessions SELECT id,?,?,?,?,?,? FROM users "
+                "WHERE id=? AND consent=1 AND state<>'blocked' ON CONFLICT(user_id,persona_id) "
+                "DO UPDATE SET entity=excluded.entity,query=excluded.query,sources=excluded.sources,"
+                "updated=excluded.updated,expires=excluded.expires",
+                (persona, entity, query, json.dumps(sources), now, now + ttl, user),
+            )
+
+    async def reserve_network(self, user, revision, provider, operation, price, cap, request_cap):
+        day = tool_day().isoformat()
+        async with self.transaction():
+            if not await self.check_generation(user, revision):
+                return None
+            async with self.db.execute(
+                "SELECT coalesce(sum(attempts),0),coalesce(sum(cost),0) FROM network_daily "
+                "WHERE day=? AND scope='global'",
+                (day,),
+            ) as rows:
+                attempts, cost = await rows.fetchone()
+            if attempts >= request_cap or (price and cost + price > cap):
+                return None
+            await self.db.executemany(
+                "INSERT INTO network_daily VALUES (?,?,?,?,1,0,0,1,?,0,0,0) "
+                "ON CONFLICT(day,scope,provider,operation) DO UPDATE SET "
+                "attempts=attempts+1,unknown=unknown+1,cost=cost+excluded.cost",
+                [(day, scope, provider, operation, price) for scope in ("global", f"user:{user}")],
+            )
+        return day
+
+    async def settle_network(
+        self, day, user, provider, operation, status, success, price, elapsed, usage=(0, 0)
+    ):
+        uncertain = status == "unknown"
+        async with self.transaction():
+            await self.db.executemany(
+                "UPDATE network_daily SET succeeded=succeeded+?,failed=failed+?,unknown=unknown-?,"
+                "cost=cost-?,elapsed_ms=elapsed_ms+?,input_tokens=input_tokens+?,output_tokens=output_tokens+? "
+                "WHERE day=? AND scope=? AND provider=? AND operation=?",
+                [
+                    (
+                        int(success),
+                        int(not success and not uncertain),
+                        int(not uncertain),
+                        price if status == "free" else 0,
+                        elapsed,
+                        *usage,
+                        day,
+                        scope,
+                        provider,
+                        operation,
+                    )
+                    for scope in ("global", f"user:{user}")
+                ],
+            )
+
+    async def network_report(self):
+        rows = await self._rows(
+            "SELECT provider,operation,attempts,succeeded,failed,unknown,cost,elapsed_ms,input_tokens,output_tokens "
+            "FROM network_daily WHERE day=? AND scope='global' ORDER BY provider,operation",
+            (tool_day().isoformat(),),
+        )
+        return "\n".join(
+            f"{name}/{operation} {calls} 次 · 成功 {ok} · 失败 {failed} · 未确认 {unknown} · "
+            f"预计 USD {cost / 1_000_000:.6f} · {elapsed} ms · Token {tokens_in}/{tokens_out}"
+            for name, operation, calls, ok, failed, unknown, cost, elapsed, tokens_in, tokens_out in rows
+        )
+
+    async def model_cost_today(self) -> int:
+        rows = await self._rows(
+            "SELECT cost FROM model_daily WHERE day=? AND scope='global'",
+            (tool_day().isoformat(),),
+        )
+        return rows[0][0] if rows else 0
 
     async def user(self, user: str) -> tuple[str, bool]:
         rows = await self._rows("SELECT state, consent FROM users WHERE id=?", (user,))
@@ -458,7 +545,7 @@ class Store:
         quality: tuple[str, str, str] | None = None,
         director_updates: list[tuple] | None = None,
         director_context: bool = False,
-        tool_sources: tuple[tuple[str, str, int, str | None, str], ...] = (),
+        tool_sources: tuple[tuple[str, str, int, str | None, str, int], ...] = (),
         external: bool = False,
     ) -> bool:
         async with self.transaction():
@@ -504,6 +591,13 @@ class Store:
                         user,
                     ),
                 )
+            if plot_observation:
+                await self.db.execute(
+                    "INSERT INTO plot_chat_evidence SELECT ?,?,? WHERE NOT EXISTS ("
+                    "SELECT 1 FROM plot_chat_evidence p JOIN conversation_events e ON e.id=p.event_id "
+                    "WHERE e.user_id=? AND e.persona_id=? AND p.clue_id=? AND p.revision=?)",
+                    (event, *plot_observation, user, persona_id, *plot_observation),
+                )
             if external:
                 return True
             if director_context:
@@ -538,13 +632,7 @@ class Store:
                     "WHERE turn_id=? AND user_id=? AND persona_id=?",
                     (event, identifier, user, persona_id),
                 )
-            if plot_observation:
-                await self.db.execute(
-                    "INSERT INTO plot_chat_evidence SELECT ?,?,? WHERE NOT EXISTS ("
-                    "SELECT 1 FROM plot_chat_evidence p JOIN conversation_events e ON e.id=p.event_id "
-                    "WHERE e.user_id=? AND e.persona_id=? AND p.clue_id=? AND p.revision=?)",
-                    (event, *plot_observation, user, persona_id, *plot_observation),
-                )
+
             if plot_belief:
                 await self.db.execute(
                     "INSERT INTO plot_beliefs VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id,persona_id,clue_id) "
@@ -636,6 +724,7 @@ class Store:
             for table in (
                 "quality_permission",
                 "tool_preferences",
+                "search_sessions",
                 "director_state",
                 "conversation_events",
                 "plot_evidence",
@@ -652,7 +741,7 @@ class Store:
             ):
                 await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user,))
             await self.db.execute("DELETE FROM model_daily WHERE scope=?", (f"user:{user}",))
-            for table in ("tool_daily", "web_daily"):
+            for table in ("tool_daily", "web_daily", "network_daily"):
                 await self.db.execute(f"DELETE FROM {table} WHERE scope=?", (f"user:{user}",))
             await self.db.execute("UPDATE users SET consent=0, notice=0 WHERE id=?", (user,))
 

@@ -16,7 +16,7 @@ from bigfatfish.persona.config import Persona, ToolPolicy
 from bigfatfish.settings import Settings
 from bigfatfish.store import Store
 
-SOURCE = "https://api.deepseek.com/guides/web_tools/"
+SOURCE = "https://api-docs.deepseek.com/guides/web_tools/"
 PAGE = "https://api.deepseek.com/guides/search/"
 NATIVE = (
     {
@@ -63,11 +63,12 @@ class Model:
             )
         if tools:
             return Completion("planning complete", 40, 3)
+        citation = (
+            " [S1] [S99]" if any('"引用": "S1"' in (m["content"] or "") for m in messages) else ""
+        )
         if options.get("json_mode"):
-            return Completion(
-                '{"reply":"证据指向 Web Tools。","intention":null,"story":null}', 81, 11
-            )
-        return Completion("答复 https://fabricated.example", 60, 12)
+            return Completion(json.dumps({"reply": "证据指向 Web Tools。" + citation}), 81, 11)
+        return Completion("答复 https://fabricated.example" + citation, 60, 12)
 
 
 async def approved(db, *users):
@@ -210,12 +211,18 @@ async def test_web_loop_never_forwards_private_history_or_fake_sources(tmp_path)
         await approved(db, "a", "b")
         await db.save_turn("a", "SYNTHETIC_PRIVATE_HISTORY", "earlier")
         model = Model()
-        bot = Bot(Settings(_env_file=None, agent_web_enabled=True), db, model)
-        reply = await bot.chat("a", "DeepSeek 最新联网功能，比较证据", explicit_search=True)
+        bot = Bot(
+            Settings(_env_file=None, agent_web_enabled=True, agent_disabled_tools={"read_url"}),
+            db,
+            model,
+        )
+        reply = await bot.chat("a", "DeepSeek 最新联网功能，比较并计算", explicit_search=True)
         assert SOURCE in reply and "fabricated" not in reply
         assert len(model.calls) == 4
-        raw = json.dumps(model.calls, ensure_ascii=False)
+        raw = json.dumps(model.calls[:-1], ensure_ascii=False)
         assert "SYNTHETIC_PRIVATE_HISTORY" not in raw
+        assert "SYNTHETIC_PRIVATE_HISTORY" in str(model.calls[-1][0])
+        assert "[S99]" not in reply
         assert "access_token" not in raw
         assert '"value": "51"' in model.calls[2][0][-2]["content"]
         assert '"error": "denied"' in model.calls[2][0][-1]["content"]
@@ -266,7 +273,7 @@ async def test_commands_preferences_permissions_and_local_scopes(tmp_path):
         count = len(model.calls)
         for query in (
             "我朋友的真实姓名",
-            "APHELION 秘密",
+            "作者秘密",
             "找 test@example.com",
             "查文件 /Users/private.txt",
         ):
@@ -318,7 +325,7 @@ async def test_v7_upgrade_creates_backup_and_preserves_old_history(tmp_path):
         conn.commit()
     for _ in range(2):
         async with Store.open(path) as db:
-            assert await db._rows("PRAGMA user_version") == [(8,)]
+            assert await db._rows("PRAGMA user_version") == [(9,)]
             assert await db._rows("PRAGMA integrity_check") == [("ok",)]
             assert await db._rows("PRAGMA foreign_key_check") == []
             assert (await db.history("a", 1))[0][1:] == ("previous question", "previous answer")

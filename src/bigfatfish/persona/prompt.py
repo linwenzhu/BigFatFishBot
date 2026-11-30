@@ -49,6 +49,7 @@ class Prompt:
     trace: list[Trace]
     memory_inputs: tuple[int, ...] = ()
     history_inputs: tuple[int, ...] = ()
+    tool_evidence: tuple[str, ...] = ()
 
     def module_estimates(self) -> dict[str, int]:
         # A per-module estimate. Provider totals are logged independently.
@@ -244,11 +245,13 @@ class PromptBuilder:
             {"role": "system", "content": "\n".join(static)}
         ]
         evidence_message = []
-        evidence_budget = min(4500, max(0, remaining - recent_reserve) // 2)
+        included_evidence = []
+        evidence_budget = min(7200, max(0, remaining - recent_reserve) // 2)
         for data in evidence:
             length = len(data) + ROLE_OVERHEAD
             if length <= evidence_budget:
                 evidence_message.append({"role": "user", "content": data})
+                included_evidence.append(data)
                 trace.append(Trace("工具证据", "application", len(data)))
                 remaining -= length
                 evidence_budget -= length
@@ -298,7 +301,13 @@ class PromptBuilder:
         prompt.extend(evidence_message)
         prompt.append({"role": "user", "content": text})
         trace.append(Trace("当前用户消息", "session", len(text)))
-        return Prompt(prompt, trace, tuple(memory_inputs), tuple(turn for turn, _, _ in recent))
+        return Prompt(
+            prompt,
+            trace,
+            tuple(memory_inputs),
+            tuple(turn for turn, _, _ in recent),
+            tuple(included_evidence),
+        )
 
     @staticmethod
     def _principles(persona: Persona, *, core: bool) -> list[Entry]:

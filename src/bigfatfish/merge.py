@@ -46,8 +46,10 @@ ORDER = (
     "tool_source_sets",
     "tool_daily",
     "web_daily",
+    "search_sessions",
+    "network_daily",
 )
-SCOPE_TABLES = ("model_daily", "tool_daily", "web_daily")
+SCOPE_TABLES = ("model_daily", "tool_daily", "web_daily", "network_daily")
 USER_TABLES = set(ORDER) - {"users", "seen", "persona_availability", *SCOPE_TABLES}
 CONFLICT = {
     "seen": "ON CONFLICT(fingerprint) DO UPDATE SET expires=max(expires,excluded.expires)",
@@ -62,6 +64,13 @@ CONFLICT = {
     "calls=calls+excluded.calls,failed=failed+excluded.failed,elapsed_ms=elapsed_ms+excluded.elapsed_ms,"
     "timeouts=timeouts+excluded.timeouts,denied=denied+excluded.denied,sources=sources+excluded.sources",
     "web_daily": "ON CONFLICT(day,scope) DO UPDATE SET used=used+excluded.used",
+    "search_sessions": "ON CONFLICT(user_id,persona_id) DO UPDATE SET "
+    "entity=excluded.entity,query=excluded.query,sources=excluded.sources,updated=excluded.updated,"
+    "expires=excluded.expires WHERE excluded.updated>search_sessions.updated",
+    "network_daily": "ON CONFLICT(day,scope,provider,operation) DO UPDATE SET "
+    "attempts=attempts+excluded.attempts,succeeded=succeeded+excluded.succeeded,failed=failed+excluded.failed,"
+    "unknown=unknown+excluded.unknown,cost=cost+excluded.cost,elapsed_ms=elapsed_ms+excluded.elapsed_ms,"
+    "input_tokens=input_tokens+excluded.input_tokens,output_tokens=output_tokens+excluded.output_tokens",
 }
 for _table in (
     "persona_grants",

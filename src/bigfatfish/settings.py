@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+REST_PRICE_MICROS = 750  # USD microdollars per successful Search or Fetch request.
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -22,6 +24,15 @@ class Settings(BaseSettings):
     experimental_director: bool = False
     agent_tools_enabled: bool = True
     agent_web_enabled: bool = False
+    agent_search_provider: Literal["deepseek_rest", "deepseek_native", "auto"] = "deepseek_native"
+    agent_search_fallback: Literal["none", "deepseek_native"] = "none"
+    agent_fetch_provider: Literal["local", "deepseek_rest", "auto"] = "local"
+    agent_rest_enabled: bool = False
+    agent_rest_daily_cost_micros: int = Field(0, ge=0, le=1_000_000)
+    agent_remote_fetch_hosts: frozenset[str] = frozenset()
+    agent_network_daily: int = Field(200, ge=1, le=1000)
+    agent_cache_capacity: int = Field(96, ge=0, le=500)
+    agent_session_seconds: int = Field(1800, ge=60, le=3600)
     agent_disabled_tools: frozenset[
         Literal[
             "calculator", "datetime", "memory_search", "persona_knowledge", "web_search", "read_url"
@@ -77,4 +88,8 @@ class Settings(BaseSettings):
             self.input_price_micros_per_million and self.output_price_micros_per_million
         ):
             raise ValueError("启用全局金额限额时必须配置输入和输出价格")
+        if self.agent_rest_enabled and (
+            not self.deepseek_api_key or self.agent_rest_daily_cost_micros < REST_PRICE_MICROS
+        ):
+            raise ValueError("启用 DeepSeek REST 需配置 API Key 及每日独立费用上限")
         return self

@@ -32,8 +32,10 @@ class Query(Args):
 
 
 class SearchArgs(Query):
-    count: int = Field(4, ge=1, le=5)
+    count: int = Field(5, ge=1, le=5)
     after: date | None = None
+    before: date | None = None
+    site: str | None = Field(None, max_length=75, pattern=r"^[a-z0-9.-]+$")
     language: Literal["zh", "en"] | None = None
 
 

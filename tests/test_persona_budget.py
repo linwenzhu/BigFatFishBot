@@ -91,7 +91,7 @@ async def test_phase_1_database_upgrades_with_legacy_snapshot(tmp_path):
         )
     async with Store.open(path) as store:
         assert await store.history("a", 1) == [(1, "迁移前", "旧对话")]
-        assert await store._rows("PRAGMA user_version") == [(8,)]
+        assert await store._rows("PRAGMA user_version") == [(9,)]
         assert await store._rows("SELECT * FROM model_daily") == []
     (backup,) = (tmp_path / "backups").glob("*.sqlite3")
     with closing(sqlite3.connect(backup)) as original:

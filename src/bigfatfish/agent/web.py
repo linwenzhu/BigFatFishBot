@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, unquote
 
 import httpx
 
+from ..persona.knowledge import tokenize
 from .tools import Result, Source
 
 URL_RE = re.compile(r'https?://[^\s<>"(){}\[\]，。？！；、）】]+', re.I)
@@ -101,6 +102,10 @@ class ExtractText(HTMLParser):
             self.main_depth += 1
         if tag == "title":
             self.in_title = True
+        if tag in {"p", "div", "h1", "h2", "h3", "li", "pre", "section"} and not self.ignore:
+            self.parts.append("\n")
+            if self.main_depth:
+                self.main.append("\n")
 
     def handle_endtag(self, tag):
         if tag in self.HIDDEN and self.ignore:
@@ -120,7 +125,29 @@ class ExtractText(HTMLParser):
                 self.main.append(data)
 
 
-async def read_page(raw: str, *, resolver=resolve, transport=None) -> Result:
+def overlap(query: str, text: str) -> int:
+    return len(set(tokenize(query)) & set(tokenize(text)))
+
+
+def select_passages(text: str, query: str, *, limit: int = 1900) -> str:
+    if not query:
+        return text[:limit]
+    paragraphs = [part.strip() for part in re.split(r"\n+|(?<=[。！？])", text) if part.strip()]
+    chunks = [
+        part[start : start + 650] for part in paragraphs for start in range(0, len(part), 550)
+    ]
+    ranked = sorted(enumerate(chunks), key=lambda pair: (-overlap(query, pair[1]), pair[0]))
+    selected = []
+    left = limit
+    for _, part in ranked[:4]:
+        if left <= 32:
+            break
+        selected.append(part[:left])
+        left -= len(selected[-1]) + 1
+    return "\n".join(selected)
+
+
+async def read_page(raw: str, *, query: str = "", resolver=resolve, transport=None) -> Result:
     try:
         url = public_url(raw)
         # No cookies, proxy or credential headers propagate even between redirects.
@@ -160,7 +187,7 @@ async def read_page(raw: str, *, resolver=resolve, transport=None) -> Result:
                     page = ExtractText()
                     if media == "text/html":
                         page.feed(text)
-                        text = " ".join(page.main or page.parts)
+                        text = " ".join(page.main or page.parts).strip()
                     if not text.strip():
                         return Result(error="no_content")
                     source = Source(
@@ -172,7 +199,9 @@ async def read_page(raw: str, *, resolver=resolve, transport=None) -> Result:
                         fetched_at=int(time.time()),
                     )
                     return Result(
-                        text[:1900], (source,), truncated=len(body) > 262144 or len(text) > 1900
+                        select_passages(text, query),
+                        (source,),
+                        truncated=len(body) > 262144 or len(text) > 1900,
                     )
                 finally:
                     await response.aclose()

@@ -191,3 +191,9 @@ uv run --locked pytest
 本地工具支持计算、现实日期和时区、当前人格记忆及可见世界书。使用 /tools 查看，/calc 计算，/time 查时间，/timezone 配置时区。联网默认关闭。服务端设置 AGENT_WEB_ENABLED=true 后，可用 /search 提交公开问题，或发送明确要阅读的公开链接。/web off 关闭自动搜索，显式搜索仍经过权限和隐私校验。/sources 查看本人格最近一次的检索来源，/sources save 编号 可保存选定参考。管理员可用 /tools admin 查开关、额度和失败统计。
 
 工具阶段引入的 SQLite v8 迁移会先备份，再保留原有账号、人设、聊天及剧情数据。操作方式见 [Agent 工具和升级回滚](docs/agent-tools-design.md)。真实 API 结果和真人微信待验收项见 [验证报告](docs/agent-tools-validation.md)。
+
+### 搜索供应商
+
+默认兼容 DeepSeek Native Search 与本地安全网页读取，全局联网关闭。获批准后可设置 AGENT_SEARCH_PROVIDER=deepseek_rest、AGENT_REST_ENABLED=true 和 AGENT_REST_DAILY_COST_MICROS，使用独立 Search API。程序将已授权的正常角色上下文用于正式回复。供应商只收到公开查询。
+
+/search 刷新 关键词 可以忽略缓存。搜索后可追问同一公开产品的价格或版本。/sources 展示模型实际引用且程序核验编号的来源。/tools admin 展示工具耗时、供应商请求和费用。 [技术调研](docs/research/R01-web-search.md) · [实施方案](docs/design/D01-web-search.md) · [实际验收](docs/web-search-validation.md)
