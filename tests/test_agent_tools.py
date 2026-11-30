@@ -319,7 +319,14 @@ async def test_v7_upgrade_creates_backup_and_preserves_old_history(tmp_path):
         await approved(db, "a")
         await db.save_turn("a", "previous question", "previous answer")
     with closing(sqlite3.connect(path)) as conn:
-        for table in ("tool_preferences", "tool_source_sets", "tool_daily", "web_daily"):
+        for table in (
+            "tool_preferences",
+            "tool_source_sets",
+            "tool_daily",
+            "web_daily",
+            "search_sessions",
+            "network_daily",
+        ):
             conn.execute(f"DROP TABLE {table}")
         conn.execute("PRAGMA user_version=7")
         conn.commit()
