@@ -185,3 +185,9 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked pytest
 ```
+
+## Agent 工具和来源
+
+本地工具支持计算、现实日期和时区、当前人格记忆及可见世界书。使用 /tools 查看，/calc 计算，/time 查时间，/timezone 配置时区。联网默认关闭。服务端设置 AGENT_WEB_ENABLED=true 后，可用 /search 提交公开问题，或发送明确要阅读的公开链接。/web off 关闭自动搜索，显式搜索仍经过权限和隐私校验。/sources 查看本人格最近一次的检索来源，/sources save 编号 可保存选定参考。管理员可用 /tools admin 查开关、额度和失败统计。
+
+工具阶段引入的 SQLite v8 迁移会先备份，再保留原有账号、人设、聊天及剧情数据。操作方式见 [Agent 工具和升级回滚](docs/agent-tools-design.md)。真实 API 结果和真人微信待验收项见 [验证报告](docs/agent-tools-validation.md)。
