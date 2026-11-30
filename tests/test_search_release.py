@@ -53,6 +53,7 @@ def bind_provider(bot, responder=None):
 async def test_published_vera_v4_keeps_canon_and_reload_preserves_scoped_state(tmp_path):
     candidate = json.loads(CATALOG.read_text())
     assert candidate["version"] == 4 and "APHELION" in candidate["tool_policy"]["fiction_topics"]
+    assert candidate["profile"]["identity"]["version"]["text"] == str(candidate["version"])
     assert {"id", "voice", "story_tracks", "knowledge"} <= candidate.keys()
 
     public, plot, _, vault_config = configure(tmp_path)
