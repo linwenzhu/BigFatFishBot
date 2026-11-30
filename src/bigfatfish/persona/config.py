@@ -273,6 +273,11 @@ class PersonaSource(Config):
         return self
 
 
+class CharacterKnowledge(Config):
+    visibility: Literal["public", "character"]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1400)]
+
+
 class Persona(Config):
     schema_version: Literal[1] = 1
     id: Identifier
@@ -280,6 +285,8 @@ class Persona(Config):
     name: Name
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)] = ""
     enabled: bool = True
+    finite_view: bool = False
+    knowledge: dict[Identifier, CharacterKnowledge] = Field(default_factory=dict, max_length=100)
     test_only: bool = False
     context_profile: Literal["layered", "card"] = "layered"
     state_mode: Literal["context", "narrative", "rules"] | None = None

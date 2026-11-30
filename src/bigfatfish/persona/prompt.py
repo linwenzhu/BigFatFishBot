@@ -47,6 +47,8 @@ class Trace:
 class Prompt:
     messages: list[ChatCompletionMessageParam]
     trace: list[Trace]
+    memory_inputs: tuple[int, ...] = ()
+    history_inputs: tuple[int, ...] = ()
 
     def report(self) -> dict:
         chars = sum(len(message["content"]) + ROLE_OVERHEAD for message in self.messages)
@@ -203,6 +205,7 @@ class PromptBuilder:
             {"role": "system", "content": "\n".join(static)}
         ]
         reference: list[ChatCompletionMessageParam] = []
+        memory_inputs = []
         remaining -= self._reference(
             reference,
             memory,
@@ -211,9 +214,10 @@ class PromptBuilder:
             max(0, remaining - recent_reserve),
             trace,
             layered or [],
+            memory_inputs,
         )
         recent = []
-        for _, question, answer in reversed(history):
+        for turn, question, answer in reversed(history):
             if json_history:
                 answer = json.dumps({"reply": answer, "interaction": None}, ensure_ascii=False)
             size = len(question) + len(answer) + 2 * ROLE_OVERHEAD
@@ -232,12 +236,12 @@ class PromptBuilder:
                     )
                     size = len(question) + len(answer) + 2 * ROLE_OVERHEAD
                     if size <= remaining:
-                        recent.append((question, answer))
+                        recent.append((turn, question, answer))
                         trace.append(Trace("近期聊天裁剪", "session", size, clipped=True))
                 break
-            recent.append((question, answer))
+            recent.append((turn, question, answer))
             remaining -= size
-        for question, answer in reversed(recent):
+        for _, question, answer in reversed(recent):
             prompt.extend(
                 [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
             )
@@ -245,7 +249,7 @@ class PromptBuilder:
         prompt.extend(reference)
         prompt.append({"role": "user", "content": text})
         trace.append(Trace("当前用户消息", "session", len(text)))
-        return Prompt(prompt, trace)
+        return Prompt(prompt, trace, tuple(memory_inputs), tuple(turn for turn, _, _ in recent))
 
     @staticmethod
     def _principles(persona: Persona, *, core: bool) -> list[Entry]:
@@ -307,12 +311,15 @@ class PromptBuilder:
         )
 
     @staticmethod
-    def _reference(prompt, memory, state, query, remaining, trace, layered) -> int:
+    def _reference(prompt, memory, state, query, remaining, trace, layered, memory_inputs) -> int:
         max_chars = min(3700, remaining // 2)
         chunks = []
         available = max_chars - len(DATA_PREFIX) - ROLE_OVERHEAD
         groups = {}
+        perspective = (state or {}).get("角色视角", {})
         for key, value in (state or {}).items():
+            if key == "角色视角":
+                continue
             section = (
                 "虚构角色情境"
                 if key == "虚构角色心理与关系"
@@ -326,7 +333,16 @@ class PromptBuilder:
         summary, preferences = memory
         parts = [part.strip() for part in re.split(r"[\n。；]+", summary) if part.strip()]
         parts.sort(key=lambda part: -len(query & terms(part)))
-        data = list(groups.items())
+        found = sorted(
+            perspective.get("角色已核实", []),
+            key=lambda entry: -len(query & terms(entry["主题"] + entry["事实"])),
+        )
+        data = [("角色已核实", fact, None) for fact in found[:4]]
+        data.extend(
+            ("经核实的剧情线索", {"编号": key, "线索": value}, None)
+            for key, value in list(perspective.get("角色获得的线索", {}).items())[:5]
+        )
+        data.extend((key, value, None) for key, value in groups.items())
         labels = {
             "fact": "已确认用户事实",
             "event": "历史事件原句",
@@ -334,22 +350,39 @@ class PromptBuilder:
             "work": "短期工作记忆",
             "legacy": "旧摘要，来源未知",
         }
+        labels.update(
+            {
+                "shared_topic": "共同谈过的话题",
+                "agreement": "聊天中的共同约定",
+                "fictional_event": "虚构剧情回顾",
+                "unresolved": "待解决的对话事项",
+                "habit": "对话习惯",
+                "belief": "角色推断，可能有误",
+            }
+        )
         for item in layered:
-            title = ("已固定 · " if item.pinned else "") + labels[item.kind]
+            label = labels.get(item.provenance, labels[item.kind])
+            title = ("已固定 · " if item.pinned else "") + label
             key = {"代号": "代号（用户的普通测试暗号）"}.get(item.key, item.key)
             value = f"{key}：{item.content}" if key else item.content
             if item.kind == "fact":
                 value = f"来自当前用户本人确认。{value}"
-            data.append((title, value[: max(0, available // 3)]))
+            data.append((title, value[: max(0, available // 3)], item.id))
+        data.extend(
+            ("角色猜测（可能有误）", value, None)
+            for value in perspective.get("角色猜测（可能有误）", [])[:3]
+        )
         if preferences:
-            data.append(("用户偏好", preferences[: max(0, available // 3)]))
-        data.extend(("相关用户记忆", part[: max(0, available // 3)]) for part in parts[:8])
-        for title, content in data:
+            data.append(("用户偏好", preferences[: max(0, available // 3)], None))
+        data.extend(("相关用户记忆", part[: max(0, available // 3)], None) for part in parts[:8])
+        for title, content, item_id in data:
             line = json.dumps({title: content}, ensure_ascii=False)
             if len(line) + 1 <= available:
                 chunks.append(line)
                 available -= len(line) + 1
                 trace.append(Trace(title, "session", len(line)))
+                if item_id is not None:
+                    memory_inputs.append(item_id)
         if chunks:
             text = DATA_PREFIX + "\n".join(chunks)
             prompt.append({"role": "user", "content": text})

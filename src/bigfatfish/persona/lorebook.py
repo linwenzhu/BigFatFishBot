@@ -14,12 +14,17 @@ class LoreField:
 
 
 def lorebook(persona: Persona) -> list[LoreField]:
+    visible = [
+        LoreField(f"knowledge.{key}", f"knowledge.{key}", label, item.text)
+        for key, item in persona.knowledge.items()
+        for label in ["公开知识" if item.visibility == "public" else "角色已知"]
+    ]
     if persona.source:
         source = persona.source
         eligible = set(source.lorebook_refs) or {
             field.field_id for field in source.fields if field.section != "engineering"
         }
-        return [
+        return visible + [
             LoreField(field.field_id, field.ref, field.label, field.value.strip())
             for field in source.fields
             if field.field_id in eligible
@@ -34,7 +39,7 @@ def lorebook(persona: Persona) -> list[LoreField]:
         static.append(LoreField("core", "core", "核心设定", persona.core))
     if persona.voice:
         static.append(LoreField("voice", "voice", "语言风格", persona.voice))
-    return static
+    return static + visible
 
 
 def coverage(persona: Persona) -> list[dict]:

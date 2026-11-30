@@ -9,6 +9,7 @@ from ..budget import ModelBudget
 from ..model import Completion, EmptyCompletion
 from .config import Config, InteractionEvent, Name, Persona, normalize_phrase
 from .narrative import Note, decode_note
+from .plot import Belief
 
 log = logging.getLogger(__name__)
 
@@ -88,9 +89,10 @@ async def generate(
     max_tokens: int,
     model_options: dict,
     narrative: bool = False,
-) -> tuple[Completion, Interaction | Note | None]:
+    plot: bool = False,
+) -> tuple[Completion, Interaction | Note | None, Belief | None]:
     measured_input = measured_output = 0
-    if events or narrative:
+    if events or narrative or plot:
         try:
             response = await budget.complete(
                 user, make_prompt(True), max_tokens=max_tokens, json_mode=True, **model_options
@@ -105,15 +107,29 @@ async def generate(
                 else interpret(response.text, user_text, events)
             )
             if reply:
-                return Completion(reply, response.prompt_tokens, response.completion_tokens), hint
+                belief = None
+                if plot:
+                    try:
+                        belief = Belief.model_validate(json.loads(response.text).get("plot_belief"))
+                    except ValidationError:
+                        pass
+                return (
+                    Completion(reply, response.prompt_tokens, response.completion_tokens),
+                    hint,
+                    belief,
+                )
             measured_input = response.prompt_tokens
             measured_output = response.completion_tokens
             log.info("persona_invalid_json_retry")
     response = await budget.complete(
         user, make_prompt(False), max_tokens=max_tokens, **model_options
     )
-    return Completion(
-        response.text,
-        response.prompt_tokens + measured_input,
-        response.completion_tokens + measured_output,
-    ), None
+    return (
+        Completion(
+            response.text,
+            response.prompt_tokens + measured_input,
+            response.completion_tokens + measured_output,
+        ),
+        None,
+        None,
+    )

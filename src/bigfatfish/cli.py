@@ -213,6 +213,8 @@ async def persona_debug(args) -> None:
 
     with args.config.open("rb") as source:
         persona = load_persona(source.read(MAX_CONFIG_BYTES + 1), "调试配置")
+    if persona.finite_view:
+        raise ValueError("有限视角配置须在验证过剧情库的隔离运行环境测试")
     now = int(time.time())
     rules = persona.selected_state_mode == "rules"
     instruction = state_instruction(persona) if rules else ""
@@ -251,6 +253,8 @@ async def persona_evaluate(args) -> None:
     from .persona.evaluation import evaluate, read_inputs, write_report
 
     persona, suite, recorded = read_inputs(args.config, args.suite, args.replies)
+    if persona.finite_view:
+        raise ValueError("有限视角配置须在验证过剧情库的隔离运行环境测试")
     settings = Settings() if args.live or args.judge else Settings(_env_file=None)
     async with httpx.AsyncClient(follow_redirects=False) as http:
         model = build_model(settings, http) if args.live or args.judge else None
@@ -307,6 +311,10 @@ def main() -> int:
     login.add_argument("--require-pin", action="store_true", help="请求微信在绑定时要求手机验证码")
     commands.add_parser("init-db")
     commands.add_parser("model-probe")
+    evidence = commands.add_parser("plot-evidence", help="本地记录经作者核实的剧情证据")
+    evidence.add_argument("user")
+    evidence.add_argument("persona")
+    evidence.add_argument("clue")
     saved = commands.add_parser("backup")
     saved.add_argument("destination", type=Path)
     imported = commands.add_parser("persona-import", help="只读导入原创角色工作簿")
@@ -378,6 +386,28 @@ def main() -> int:
             asyncio.run(model_probe(settings))
             return 0
         data = private_dir(settings.data_dir)
+        if phase == "plot-evidence":
+            from .persona.plot import Plot
+            from .persona.registry import PersonaRegistry
+
+            registry = PersonaRegistry(
+                settings.persona_dir, settings.persona, include_tests=settings.persona_test_mode
+            )
+            persona = registry.get(args.persona)
+            path = data / "bot.sqlite3"
+            if not persona or not path.is_file():
+                raise ValueError("请检查本地数据库及角色配置")
+
+            async def grant():
+                async with Store.open(path) as store:
+                    return await Plot(store, settings.plot_dir, settings.persona_dir).grant(
+                        args.user, persona, args.clue, admin=args.user in settings.admin_ids
+                    )
+
+            if not asyncio.run(grant()):
+                raise ValueError("证据未记录，请核实用户审批、存储同意及线索配置")
+            print("已记录该用户和人格的经核实线索。")
+            return 0
         if phase == "backup":
             backup(data / "bot.sqlite3", args.destination)
             print(f"备份已创建 {args.destination}")

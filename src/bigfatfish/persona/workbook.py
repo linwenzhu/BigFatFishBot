@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, time
 from pathlib import Path
@@ -337,6 +338,21 @@ def _candidate(
         return None
 
 
+def require_public_workbook(workbook) -> None:
+    for sheet in workbook:
+        title = unicodedata.normalize("NFKC", sheet.title).casefold()
+        if any(
+            marker in title for marker in ("作者专用", "作者私有", "隐藏剧情", "author", "secret")
+        ):
+            raise ValueError("工作簿包含作者专用资料。请先审核普通页和样例，另行制作公开版。")
+        if sheet.sheet_state != "visible":
+            raise ValueError("工作簿含非公开工作表，公开导入已停止。")
+        for row in sheet.iter_rows(min_row=1, max_row=8, max_col=12, values_only=True):
+            header = " ".join(str(cell) for cell in row if cell is not None)
+            if "开局知情范围" in header and "揭晓依据" in header:
+                raise ValueError("工作簿包含角色视角权限表，公开导入已停止。")
+
+
 def import_workbook(
     path: Path, *, previous: Path | None = None, legacy_rules: bool = True
 ) -> ImportReport:
@@ -353,6 +369,7 @@ def import_workbook(
         with path.open("rb") as source:
             workbook = load_workbook(source, read_only=True, keep_links=False)
             try:
+                require_public_workbook(workbook)
                 for sheet in workbook:
                     section = SECTION_NAMES.get(sheet.title)
                     if section:

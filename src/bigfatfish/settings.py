@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     max_output_tokens: int = Field(1600, ge=32, le=8000)
     persona: str = "你是大肥鱼机器人，一个友善、务实的 AI 助手。默认使用用户的语言回答。"
     persona_dir: Path | None = None
+    plot_dir: Path | None = None
     persona_test_mode: bool = False
     model_concurrency: int = Field(4, ge=1, le=64)
     user_daily_requests: int = Field(160, ge=0, le=100000)

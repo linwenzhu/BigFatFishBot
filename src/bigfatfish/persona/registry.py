@@ -74,7 +74,7 @@ class PersonaRegistry:
     def entries(self) -> tuple[Persona, ...]:
         return tuple(self._entries.values())
 
-    def reload(self) -> None:
+    def reload(self, validate=None) -> None:
         candidate = self.load()
         for persona_id, persona in candidate.items():
             previous = self._entries.get(persona_id)
@@ -84,4 +84,7 @@ class PersonaRegistry:
                 persona.version == previous.version and persona != previous
             ):
                 raise RegistryError(f"{persona_id} 的配置变化需要提高版本号")
+        if validate:
+            for persona in candidate.values():
+                validate(persona)
         self._entries = candidate

@@ -34,12 +34,12 @@ def atomic_write(path: Path, text: str) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def read_private(path: Path) -> str:
+def read_private(path: Path, *, limit: int = -1) -> str:
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as stream:
         mode = os.fstat(stream.fileno()).st_mode
         if not stat.S_ISREG(mode) or stat.S_IMODE(mode) & 0o077:
             raise ValueError(f"文件需要专属权限 0600：{path.name}")
-        return stream.read()
+        return stream.read(limit)
 
 
 def read_state(path: Path) -> dict:

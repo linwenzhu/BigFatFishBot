@@ -14,9 +14,10 @@ PERSONA_HELP = (
 
 
 class PersonaManager:
-    def __init__(self, registry: PersonaRegistry, store: Store) -> None:
+    def __init__(self, registry: PersonaRegistry, store: Store, validate=None) -> None:
         self.registry = registry
         self.store = store
+        self.validate = validate
         self.lock = asyncio.Lock()
 
     def available(self, persona: Persona, overrides: dict[str, bool]) -> bool:
@@ -78,8 +79,8 @@ class PersonaManager:
         async with self.lock:
             if fields == ["reload"]:
                 try:
-                    await asyncio.to_thread(self.registry.reload)
-                except (RegistryError, OSError) as error:
+                    await asyncio.to_thread(self.registry.reload, self.validate)
+                except (ValueError, OSError) as error:
                     details = (
                         str(error) if isinstance(error, RegistryError) else type(error).__name__
                     )

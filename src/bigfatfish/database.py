@@ -6,7 +6,7 @@ import aiosqlite
 
 from .files import backup_database
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -56,6 +56,16 @@ CREATE TABLE IF NOT EXISTS memory_items (
 )
 """
 
+TURNS_TABLE = """CREATE TABLE IF NOT EXISTS turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    persona_id TEXT NOT NULL DEFAULT 'default',
+    persona_version INTEGER NOT NULL DEFAULT 1,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    event_id TEXT NOT NULL UNIQUE REFERENCES conversation_events(id) ON DELETE CASCADE
+)"""
+
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
@@ -69,20 +79,72 @@ SCHEMA = (
         expires INTEGER NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires)",
-    """CREATE TABLE IF NOT EXISTS turns (
-        id INTEGER PRIMARY KEY,
+    """CREATE TABLE IF NOT EXISTS conversation_events (
+        id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        persona_id TEXT NOT NULL DEFAULT 'default',
-        persona_version INTEGER NOT NULL DEFAULT 1,
-        question TEXT NOT NULL,
-        answer TEXT NOT NULL
+        persona_id TEXT NOT NULL,
+        persona_version INTEGER NOT NULL,
+        created INTEGER NOT NULL,
+        turn_id INTEGER UNIQUE,
+        origin_hash TEXT NOT NULL DEFAULT ''
     )""",
+    "CREATE INDEX IF NOT EXISTS event_scope ON conversation_events(user_id,persona_id)",
+    TURNS_TABLE,
     "CREATE INDEX IF NOT EXISTS turn_user_persona ON turns(user_id, persona_id, id)",
     BUDGET_TABLE,
     MEMORY_TABLE,
     MEMORY_ITEMS_TABLE,
     "CREATE INDEX IF NOT EXISTS memory_scope ON memory_items(user_id,persona_id,pinned DESC,id DESC)",
+    "CREATE INDEX IF NOT EXISTS memory_scope_all ON memory_items(user_id,persona_id,id)",
+    "CREATE INDEX IF NOT EXISTS memory_expiry ON memory_items(expires) WHERE pinned=0 AND expires IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS memory_fact_key ON memory_items(user_id,persona_id,fact_key) WHERE kind='fact' AND fact_key<>''",
+    """CREATE TABLE IF NOT EXISTS memory_sources (
+        memory_id INTEGER NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL REFERENCES conversation_events(id) ON DELETE CASCADE,
+        PRIMARY KEY(memory_id,event_id)
+    ) WITHOUT ROWID""",
+    "CREATE INDEX IF NOT EXISTS memory_sources_event ON memory_sources(event_id)",
+    """CREATE TABLE IF NOT EXISTS turn_memory_inputs (
+        event_id TEXT NOT NULL REFERENCES conversation_events(id) ON DELETE CASCADE,
+        memory_id INTEGER NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,
+        PRIMARY KEY(event_id,memory_id)
+    ) WITHOUT ROWID""",
+    "CREATE INDEX IF NOT EXISTS turn_memory_input_item ON turn_memory_inputs(memory_id)",
+    """CREATE TABLE IF NOT EXISTS turn_history_inputs (
+        event_id TEXT NOT NULL REFERENCES conversation_events(id) ON DELETE CASCADE,
+        prior_id TEXT NOT NULL REFERENCES conversation_events(id) ON DELETE CASCADE,
+        PRIMARY KEY(event_id,prior_id)
+    ) WITHOUT ROWID""",
+    "CREATE INDEX IF NOT EXISTS turn_history_prior ON turn_history_inputs(prior_id)",
+    """CREATE TABLE IF NOT EXISTS data_generation (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS plot_evidence (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL,
+        clue_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        PRIMARY KEY(user_id,persona_id,clue_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS plot_discoveries (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL,
+        secret_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        PRIMARY KEY(user_id,persona_id,secret_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS plot_beliefs (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL,
+        clue_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        label TEXT NOT NULL,
+        content TEXT NOT NULL,
+        event_id TEXT NOT NULL REFERENCES conversation_events(id) ON DELETE CASCADE,
+        PRIMARY KEY(user_id,persona_id,clue_id)
+    ) WITHOUT ROWID""",
     """CREATE TABLE IF NOT EXISTS narrative_state (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         persona_id TEXT NOT NULL,
@@ -164,18 +226,39 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                 if version == 0:
                     for statement in UPGRADE:
                         await connection.execute(statement)
+            if "turns" in tables:
+                async with connection.execute("PRAGMA table_info(turns)") as rows:
+                    columns = {row[1] for row in await rows.fetchall()}
+                old_turns = "event_id" not in columns
+                if old_turns:
+                    await connection.execute("DROP INDEX IF EXISTS turn_user_persona")
+                    await connection.execute("ALTER TABLE turns RENAME TO turns_v3")
+            else:
+                old_turns = False
             for statement in SCHEMA:
                 await connection.execute(statement)
-            # Legacy summaries lack individual source turns. Keep migration provenance explicit.
-            for field in ("summary", "preferences"):
+            if old_turns:
+                await connection.execute("ALTER TABLE turns_v3 ADD COLUMN event_id TEXT")
+                await connection.execute("UPDATE turns_v3 SET event_id=lower(hex(randomblob(16)))")
                 await connection.execute(
-                    f"""INSERT OR IGNORE INTO memory_items
-                    (user_id,persona_id,persona_version,kind,content,digest,provenance,created)
-                    SELECT user_id,persona_id,persona_version,'legacy',{field},?,
-                           'legacy_summary',strftime('%s','now') FROM memory
-                    WHERE trim({field})<>''""",
-                    (f"legacy.{field}",),
+                    "INSERT INTO conversation_events SELECT event_id,user_id,persona_id,persona_version,0,id,'' FROM turns_v3"
                 )
+                await connection.execute(
+                    "INSERT INTO turns SELECT id,user_id,persona_id,persona_version,question,answer,event_id "
+                    "FROM turns_v3 ORDER BY id"
+                )
+                await connection.execute("DROP TABLE turns_v3")
+            if version < 3:
+                # Older summaries have no verifiable source turns.
+                for field in ("summary", "preferences"):
+                    await connection.execute(
+                        f"""INSERT OR IGNORE INTO memory_items
+                        (user_id,persona_id,persona_version,kind,content,digest,provenance,created)
+                        SELECT user_id,persona_id,persona_version,'legacy',{field},?,
+                               'legacy_summary',strftime('%s','now') FROM memory
+                        WHERE trim({field})<>''""",
+                        (f"legacy.{field}",),
+                    )
             async with connection.execute("PRAGMA foreign_key_check") as rows:
                 if await rows.fetchone():
                     raise ValueError("迁移后的数据库外键校验失败")

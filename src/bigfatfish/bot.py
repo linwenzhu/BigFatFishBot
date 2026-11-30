@@ -4,6 +4,9 @@ import logging
 import re
 import time
 from collections import deque
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -15,7 +18,8 @@ from .persona.dialogue import Interaction, configured_events, generate, state_in
 from .persona.manager import PersonaManager
 from .persona.memory import PAGE_SIZE, SOURCE_INSTRUCTION, Batch, MemoryBook, allowed_memory
 from .persona.narrative import NARRATIVE_INSTRUCTION, NARRATIVE_TTL, Note
-from .persona.prompt import PromptBuilder
+from .persona.plot import PLOT_JSON, PLOT_RULE, REDACTED, Plot
+from .persona.prompt import Prompt, PromptBuilder
 from .persona.registry import PersonaRegistry
 from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
 from .persona.style import bubbles, shape_reply, style_instruction
@@ -40,7 +44,7 @@ HELP = (
     "/consent 同意数据处理\n/reset 清空当前人格的近期对话\n"
     "/forget 删除所有人格的聊天、记忆、状态和用量并撤回同意\n"
     "/model 查看模型\n/usage 查看用量\n/personas 查看人格，/persona help 查看切换用法\n"
-    "/memories [页码] /remember [键=]内容 /memory pin|unpin|delete|correct\n"
+    "/memories [页码] /remember [键=]内容 /memory pin|unpin|delete|correct|source\n"
     "管理员可用 /users [页码]、/allow <编号>、/block <编号>、/usage all"
 )
 
@@ -53,12 +57,16 @@ class Bot:
         self.budget = ModelBudget(store, model, settings)
         self.memories = MemoryBook(store)
         self.prompt_builder = PromptBuilder(settings.context_chars)
+        self.plot = Plot(store, settings.plot_dir, settings.persona_dir)
         self.personas = PersonaManager(
             PersonaRegistry(
                 settings.persona_dir, settings.persona, include_tests=settings.persona_test_mode
             ),
             store,
+            self.plot.load,
         )
+        for persona in self.personas.registry.entries():
+            self.plot.load(persona)
         self.model_slots = asyncio.Semaphore(settings.model_concurrency)
         self.rates: dict[str, deque[float]] = {}
         self.next_rate_cleanup = 0.0
@@ -90,8 +98,6 @@ class Bot:
         admin = user in self.settings.admin_ids
         fields = message.text.strip().split(maxsplit=1)
         command, arg = (fields + ["", ""])[:2]
-        handled_chat = False
-        persona = None
         if len(messages) == 1 and command.startswith("/"):
             reply = await self.command(
                 user, command.lower(), arg.strip(), state, consent, admin, source=message.dedup_key
@@ -109,16 +115,25 @@ class Bot:
             if not text:
                 return
             persona, _ = await self.personas.resolve(user)
-            reply = await self.chat(user, text, persona=persona)
-            handled_chat = reply not in {"", MODEL_ERROR, LIMIT_ERROR} and not reply.startswith(
-                INPUT_ERROR
+
+            async def deliver(content: str) -> str:
+                return await self.deliver(message, content, persona.reply_style)
+
+            reply = await self.chat(
+                user, text, persona=persona, deliver=deliver, origin=message.dedup_key
             )
-            if (await self.store.user(user))[0] == "blocked":
-                return
-        style = persona.reply_style if persona and handled_chat else None
-        for index, chunk in enumerate(
-            bubbles(reply, style, message.chunk_bytes, message.max_parts)
-        ):
+            if reply in {MODEL_ERROR, LIMIT_ERROR} or reply.startswith(INPUT_ERROR):
+                await self.deliver(message, reply)
+            elif reply:
+                await self.compact(user, persona=persona)
+            return
+        if await self.deliver(message, reply) == reply and PRIVACY in reply:
+            await self.store.mark_notice(user)
+
+    async def deliver(self, message: Message, text: str, style=None) -> str:
+        chunks = bubbles(text, style, message.chunk_bytes, message.max_parts)
+        delivered = []
+        for index, chunk in enumerate(chunks):
             try:
                 await message.reply(chunk, index)
             except Exception as error:
@@ -126,12 +141,9 @@ class Bot:
                     "reply_failed",
                     extra={"channel": message.channel, "error_type": type(error).__name__},
                 )
-                break
-        else:
-            if PRIVACY in reply:
-                await self.store.mark_notice(user)
-        if handled_chat:
-            await self.compact(user, persona=persona)
+                return "\n".join(delivered)
+            delivered.append(chunk)
+        return text if chunks == [text] else "\n".join(delivered)
 
     async def command(
         self,
@@ -221,9 +233,11 @@ class Bot:
     async def memory_command(
         self, user: str, persona: Persona, command: str, arg: str, source: str
     ) -> str:
-        ref = f"command:{source}" if source else ""
+        vault = self.plot.load(persona)
+        if vault and vault.protects(arg):
+            return "当前角色无法核实该内容，未写入普通记忆。"
         if command == "/remember":
-            return await self.memories.remember(user, persona.id, persona.version, arg, ref)
+            return await self.memories.remember(user, persona.id, persona.version, arg, source)
         if command == "/memories":
             if arg and (not re.fullmatch(r"[1-9][0-9]{0,4}", arg)):
                 return "用法 /memories [页码，从 1 开始]"
@@ -237,17 +251,42 @@ class Bot:
                 "reflection": "推断",
                 "work": "短期",
                 "legacy": "旧摘要",
+                "shared_topic": "共同话题",
+                "agreement": "聊天约定",
+                "fictional_event": "虚构剧情",
+                "unresolved": "待解决事项",
+                "habit": "互动习惯",
+                "belief": "角色猜测",
             }
             lines = [
-                f"{item.id} · {names[item.kind]}{' · 固定' if item.pinned else ''} · {item.content}"
+                f"{item.id} · {names.get(item.provenance, names[item.kind])}{' · 固定' if item.pinned else ''} · {self.plot.safe(vault, item.content)}"
                 for item in items[:PAGE_SIZE]
             ]
             if len(items) > PAGE_SIZE:
                 lines.append(f"下一页 /memories {page + 1}")
             return "\n".join(lines) or "当前人格暂无记忆。"
+        confirmation = ""
+        if arg.startswith("confirm "):
+            fields = arg.split(maxsplit=2)
+            if len(fields) != 3 or not re.fullmatch(r"[a-f0-9]{16}", fields[1]):
+                return "请使用 /memory 返回的确认命令。"
+            _, confirmation, arg = fields
         parts = arg.split(maxsplit=2)
         if len(parts) >= 2 and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1]):
             action, item_id = parts[:2]
+            if action == "source" and len(parts) == 2 and not confirmation:
+                sources = await self.memories.sources(user, persona.id, int(item_id))
+                if not sources:
+                    return "当前人格没有这个有效记忆编号。"
+                _, version, _, _ = sources[0]
+                lines = [f"记忆 {item_id} · 角色版本 {version}"]
+                for _, _, event, created in sources:
+                    if event:
+                        date = datetime.fromtimestamp(created, ZoneInfo("Asia/Shanghai"))
+                        lines.append(f"来源 {event} · {date:%Y-%m-%d %H:%M:%S}")
+                    else:
+                        lines.append("旧版来源未验证。")
+                return "\n".join(lines)
             if (action == "correct" and len(parts) == 3) or (
                 action in {"pin", "unpin", "delete"} and len(parts) == 2
             ):
@@ -258,13 +297,30 @@ class Bot:
                     action,
                     int(item_id),
                     parts[2] if len(parts) == 3 else "",
-                    ref,
+                    source,
+                    confirm=confirmation,
                 )
         return "用法 /memory pin|unpin|delete <编号>，或 /memory correct <编号> 新内容"
 
-    async def chat(self, user: str, text: str, *, persona: Persona | None = None) -> str:
+    async def chat(
+        self,
+        user: str,
+        text: str,
+        *,
+        persona: Persona | None = None,
+        deliver: Callable[[str], Awaitable[str]] | None = None,
+        origin: str = "",
+    ) -> str:
         if persona is None:
             persona, _ = await self.personas.resolve(user)
+        revision = await self.store.generation(user)
+        vault = self.plot.load(persona)
+        revealed, clues, perspective = (
+            await self.plot.view(user, persona.id, vault) if vault else (frozenset(), [], {})
+        )
+        if len(text) > self.settings.max_input_chars:
+            return f"{INPUT_ERROR}当前最多接受 {self.settings.max_input_chars} 字符。"
+        text = self.plot.safe(vault, text, revealed)
         keep = self.settings.history_turns
         style = persona.reply_style
         history = await self.store.history(
@@ -272,8 +328,19 @@ class Bot:
             max(keep, style.catchphrase_interval if style.catchphrases else keep),
             persona_id=persona.id,
         )
+        if vault:
+            history = [
+                (turn, self.plot.safe(vault, q, revealed), self.plot.safe(vault, a, revealed))
+                for turn, q, a in history
+            ]
+
+        def visible_memory(item):
+            return not (vault and vault.protects(item.content + " " + item.key))
+
         layered = (
-            await self.memories.recall(user, persona.id, text, history)
+            await self.memories.recall(
+                user, persona.id, text, history, visible=visible_memory if vault else None
+            )
             if persona.context_profile == "layered"
             else []
         )
@@ -308,20 +375,37 @@ class Bot:
             narrative_attempt = completed >= self.settings.narrative_interval - 1
             if narrative_attempt:
                 instruction = NARRATIVE_INSTRUCTION
+        if vault:
+            # Keep private state outside the static lorebook and clear legacy free-form state.
+            prompt_data = {
+                key: value
+                for key, value in prompt_data.items()
+                if not vault.protects(json.dumps(value, ensure_ascii=False))
+            }
+            if perspective:
+                prompt_data["角色视角"] = perspective
         style_note = style_instruction(style, text, history)
+        fixed_instruction = PLOT_RULE if vault else ""
+        if clues:
+            instruction = "\n".join(part for part in (instruction, PLOT_JSON) if part)
 
-        combined = "\n".join(part for part in (instruction, style_note) if part)
+        combined = "\n".join(part for part in (fixed_instruction, instruction, style_note) if part)
         limit = min(
             self.settings.max_input_chars, self.prompt_builder.input_limit(persona, combined)
         )
         if len(text) > limit:
             return f"{INPUT_ERROR}当前人格最多接受 {limit} 字符。"
 
+        assembled: Prompt | None = None
+
         def make_prompt(structured: bool):
+            nonlocal assembled
             additional = "\n".join(
-                part for part in (instruction if structured else "", style_note) if part
+                part
+                for part in (fixed_instruction, instruction if structured else "", style_note)
+                if part
             )
-            return self.prompt_builder.assemble(
+            assembled = self.prompt_builder.assemble(
                 persona,
                 text,
                 history[-keep:],
@@ -330,7 +414,8 @@ class Bot:
                 instruction=additional,
                 json_history=structured,
                 layered=layered,
-            ).messages
+            )
+            return assembled.messages
 
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
         max_tokens = min(
@@ -346,7 +431,9 @@ class Bot:
                     or (access != "allowed" and user not in self.settings.admin_ids)
                 ):
                     return ""
-                result, hint = await generate(
+                if await self.store.generation(user) != revision:
+                    return ""
+                result, hint, belief = await generate(
                     self.budget,
                     user,
                     text,
@@ -355,6 +442,7 @@ class Bot:
                     max_tokens=max_tokens,
                     model_options=model_options,
                     narrative=narrative_attempt,
+                    plot=bool(clues),
                 )
         except BudgetExceeded:
             return LIMIT_ERROR
@@ -376,16 +464,33 @@ class Bot:
             )
         if style.model_fields_set:
             reply = shape_reply(reply, style, text, history)
+        reply = self.plot.safe(vault, reply, revealed)
+        if reply == REDACTED:
+            reply = "目前没有足够的线索确认这件事。"
+        if vault and isinstance(hint, Note) and vault.protects(hint.model_dump_json()):
+            hint = None
+        if deliver:
+            access, consent = await self.store.user(user)
+            if access == "blocked" or not consent or await self.store.generation(user) != revision:
+                return ""
+            reply = await deliver(reply)
+        stored_text = self.plot.safe(vault, text)
+        stored_reply = self.plot.safe(vault, reply)
         accepted = await self.store.record_chat(
             user,
             persona.id,
             persona.version,
-            text,
-            reply,
+            stored_text,
+            stored_reply,
             (self.model.name, result.prompt_tokens, result.completion_tokens),
             state_json=state.model_dump_json()
             if mode == "rules" and (prompt_data or saved_state)
             else None,
+            revision=revision,
+            origin=origin,
+            memory_inputs=assembled.memory_inputs if assembled else (),
+            history_inputs=assembled.history_inputs if assembled else (),
+            plot_belief=self.plot.belief(vault, clues, belief) if vault and belief else None,
             narrative_attempt=narrative_attempt,
             clear_numeric=mode != "rules",
             note=(hint.model_dump_json(), now + NARRATIVE_TTL) if isinstance(hint, Note) else None,
@@ -397,6 +502,8 @@ class Bot:
             persona, _ = await self.personas.resolve(user)
         if persona.context_profile == "card":
             return
+        revision = await self.store.generation(user)
+        vault = self.plot.load(persona)
         keep = self.settings.history_turns
         threshold = self.settings.compress_after_turns
         history = await self.store.history(user, 300, persona_id=persona.id)
@@ -412,22 +519,41 @@ class Bot:
             instruction += " 角色的优先关注点：" + rule.text[:200]
         remaining = max(0, self.settings.context_chars - len(instruction) - 40)
         observed = []
-        for turn, question, _ in segment:
-            if not allowed_memory(question):
+        reviewed = []
+        for turn, question, answer in segment:
+            if vault:
+                question = "" if vault.protects(question) or question == REDACTED else question
+                answer = "" if vault.protects(answer) or answer == REDACTED else answer
+            question = question if allowed_memory(question) else ""
+            answer = answer if allowed_memory(answer) else ""
+            if not question and not answer:
                 continue
-            entry = {"turn": turn, "quote": question}
+            entry = {"turn": turn, "user": question, "character": answer}
             cost = len(json.dumps(entry, ensure_ascii=False)) + 2
             if cost > remaining:
                 break
             observed.append(entry)
+            reviewed.append((turn, question, answer))
             remaining -= cost
         if not observed:
-            await self.memories.archive(user, persona.id, persona.version, segment, Batch())
+            await self.memories.archive(
+                user,
+                persona.id,
+                persona.version,
+                segment,
+                Batch(),
+                revision=revision,
+                reviewed=reviewed,
+            )
             return
         try:
             async with self.model_slots:
                 state, consent = await self.store.user(user)
-                if state == "blocked" or not consent:
+                if (
+                    state == "blocked"
+                    or not consent
+                    or await self.store.generation(user) != revision
+                ):
                     return
                 result = await self.budget.complete(
                     user,
@@ -439,6 +565,13 @@ class Bot:
                     json_mode=True,
                 )
             batch = Batch.model_validate_json(result.text)
+            if vault:
+                batch = Batch.model_validate(
+                    {
+                        key: [item for item in entries if not vault.protects(item["content"])]
+                        for key, entries in batch.model_dump().items()
+                    }
+                )
             await self.memories.archive(
                 user,
                 persona.id,
@@ -446,6 +579,8 @@ class Bot:
                 segment,
                 batch,
                 (self.model.name, result.prompt_tokens, result.completion_tokens),
+                revision=revision,
+                reviewed=reviewed,
             )
         except BudgetExceeded:
             # The day may roll over without another turn. Avoid repeatedly asking the provider,

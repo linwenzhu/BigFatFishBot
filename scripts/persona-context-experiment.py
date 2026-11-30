@@ -240,9 +240,23 @@ async def execute(name, model, options, rounds, slots, do_judge):
                             for item in await bot.memories.rows(actor, persona.id, limit=240)
                             if item.key == "代号"
                         )
-                        await bot.memories.change(
+                        correction = await bot.memories.change(
                             actor, persona.id, 1, "correct", item.id, NEW, "synthetic"
                         )
+                        if "/memory confirm " in correction:
+                            token = correction.split("/memory confirm ", 1)[1].split()[0]
+                            correction = await bot.memories.change(
+                                actor,
+                                persona.id,
+                                1,
+                                "correct",
+                                item.id,
+                                NEW,
+                                "synthetic",
+                                confirm=token,
+                            )
+                        if not correction.startswith("已更正"):
+                            raise RuntimeError("合成记忆更正未成功")
                     before = len(probe.calls)
                     started = time.perf_counter()
                     reply = await bot.chat(actor, prompt, persona=persona)

@@ -3,6 +3,7 @@ import hashlib
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import aiosqlite
 
@@ -55,12 +56,75 @@ class Store:
                 await self.db.rollback()
                 raise
 
+    async def generation(self, user: str) -> str:
+        rows = await self._rows("SELECT revision FROM data_generation WHERE user_id=?", (user,))
+        return rows[0][0] if rows else ""
+
+    async def check_generation(self, user: str, revision: str | None) -> bool:
+        if revision is None:
+            return True
+        async with self.db.execute(
+            "SELECT revision FROM data_generation WHERE user_id=?", (user,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return revision == (row[0] if row else "")
+
+    async def bump_generation(self, user: str) -> None:
+        await self.db.execute(
+            "INSERT INTO data_generation VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET revision=excluded.revision",
+            (user, uuid4().hex),
+        )
+
+    async def prune_events(self, user: str, persona: str) -> None:
+        await self.db.execute(
+            """WITH RECURSIVE scope(id,turn_id) AS (
+                   SELECT id,turn_id FROM conversation_events WHERE user_id=? AND persona_id=?
+               ), live(id) AS (
+                   SELECT event_id FROM turns JOIN scope ON scope.id=turns.event_id
+                   UNION SELECT event_id FROM memory_sources JOIN scope ON scope.id=memory_sources.event_id
+                   UNION SELECT event_id FROM plot_beliefs JOIN scope ON scope.id=plot_beliefs.event_id
+                   UNION SELECT scope.id FROM scope JOIN narrative_state ns ON ns.evidence_turn=scope.turn_id
+                   UNION SELECT h.prior_id FROM turn_history_inputs h JOIN live ON h.event_id=live.id
+               )
+               DELETE FROM conversation_events WHERE id IN (SELECT id FROM scope)
+               AND id NOT IN (SELECT id FROM live)""",
+            (user, persona),
+        )
+
+    async def source_event(self, user: str, persona: str, version: int, origin: str = "") -> str:
+        event = uuid4().hex
+        await self.db.execute(
+            "INSERT INTO conversation_events (id,user_id,persona_id,persona_version,created,origin_hash) VALUES (?,?,?,?,?,?)",
+            (
+                event,
+                user,
+                persona,
+                version,
+                int(time.time()),
+                fingerprint(origin) if origin else "",
+            ),
+        )
+        return event
+
     async def claim(self, keys: list[str]) -> list[bool]:
         now = int(time.time())
         claimed = []
         async with self.transaction():
             if now - self.last_pruned >= 3600:
                 await self.db.execute("DELETE FROM seen WHERE expires <= ?", (now,))
+                async with self.db.execute(
+                    "SELECT DISTINCT user_id,persona_id FROM memory_items WHERE pinned=0 AND expires<=?",
+                    (now,),
+                ) as cursor:
+                    expired = await cursor.fetchall()
+                await self.db.execute(
+                    "DELETE FROM memory_items WHERE pinned=0 AND expires<=?", (now,)
+                )
+                await self.db.execute(
+                    "DELETE FROM narrative_state WHERE expires>0 AND expires<=?", (now,)
+                )
+                for user, persona in expired:
+                    await self.prune_events(user, persona)
             for key in keys:
                 async with self.db.execute(
                     "INSERT OR IGNORE INTO seen VALUES (?, ?)", (key, now + 7 * 86400)
@@ -171,19 +235,29 @@ class Store:
             await self._insert_turn(user, question, answer, persona_id, persona_version)
 
     async def _insert_turn(
-        self, user: str, question: str, answer: str, persona_id: str, persona_version: int
-    ) -> int:
+        self,
+        user: str,
+        question: str,
+        answer: str,
+        persona_id: str,
+        persona_version: int,
+        origin: str = "",
+    ) -> tuple[int, str]:
+        event = await self.source_event(user, persona_id, persona_version, origin)
         async with self.db.execute(
-            "INSERT INTO turns (user_id, persona_id, persona_version, question, answer) VALUES (?, ?, ?, ?, ?)",
-            (user, persona_id, persona_version, question, answer),
+            "INSERT INTO turns (user_id,persona_id,persona_version,question,answer,event_id) VALUES (?,?,?,?,?,?)",
+            (user, persona_id, persona_version, question, answer, event),
         ) as result:
             turn_id = result.lastrowid
+        await self.db.execute(
+            "UPDATE conversation_events SET turn_id=? WHERE id=?", (turn_id, event)
+        )
         await self.db.execute(
             """DELETE FROM turns WHERE user_id=? AND persona_id=? AND id < (
                SELECT id FROM turns WHERE user_id=? AND persona_id=? ORDER BY id DESC LIMIT 1 OFFSET 299)""",
             (user, persona_id, user, persona_id),
         )
-        return turn_id
+        return turn_id, event
 
     async def record_chat(
         self,
@@ -198,6 +272,11 @@ class Store:
         narrative_attempt: bool = False,
         clear_numeric: bool = False,
         note: tuple[str, int] | None = None,
+        revision: str | None = None,
+        origin: str = "",
+        memory_inputs: tuple[int, ...] = (),
+        history_inputs: tuple[int, ...] = (),
+        plot_belief: tuple[str, str, str, str] | None = None,
     ) -> bool:
         async with self.transaction():
             async with self.db.execute(
@@ -206,8 +285,32 @@ class Store:
                 actor = await rows.fetchone()
             if not actor or actor[0] == "blocked" or not actor[1]:
                 return False
-            turn_id = await self._insert_turn(user, question, answer, persona_id, persona_version)
+            if not await self.check_generation(user, revision):
+                return False
             await self.db.execute(USAGE_UPDATE, (user, *usage))
+            if not answer:
+                return False
+            turn_id, event = await self._insert_turn(
+                user, question, answer, persona_id, persona_version, origin
+            )
+            for identifier in memory_inputs:
+                await self.db.execute(
+                    "INSERT OR IGNORE INTO turn_memory_inputs SELECT ?,id FROM memory_items "
+                    "WHERE id=? AND user_id=? AND persona_id=?",
+                    (event, identifier, user, persona_id),
+                )
+            for identifier in history_inputs:
+                await self.db.execute(
+                    "INSERT OR IGNORE INTO turn_history_inputs SELECT ?,id FROM conversation_events "
+                    "WHERE turn_id=? AND user_id=? AND persona_id=?",
+                    (event, identifier, user, persona_id),
+                )
+            if plot_belief:
+                await self.db.execute(
+                    "INSERT INTO plot_beliefs VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id,persona_id,clue_id) "
+                    "DO UPDATE SET revision=excluded.revision,label=excluded.label,content=excluded.content,event_id=excluded.event_id",
+                    (user, persona_id, *plot_belief, event),
+                )
             if state_json is not None:
                 await self.db.execute(
                     "INSERT INTO persona_state VALUES (?, ?, ?, ?) "
@@ -242,6 +345,7 @@ class Store:
                         turn_id if note else None,
                     ),
                 )
+            await self.prune_events(user, persona_id)
             return True
 
     async def compress(
@@ -269,6 +373,7 @@ class Store:
 
     async def reset(self, user: str, *, persona_id: str = DEFAULT_ID, forget: bool = False) -> None:
         async with self.transaction():
+            await self.bump_generation(user)
             if not forget:
                 await self.db.execute(
                     "DELETE FROM turns WHERE user_id=? AND persona_id=?", (user, persona_id)
@@ -277,12 +382,17 @@ class Store:
                     "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND kind='work'",
                     (user, persona_id),
                 )
-                for table in ("narrative_state", "archive_retry"):
+                for table in ("narrative_state", "archive_retry", "plot_beliefs"):
                     await self.db.execute(
                         f"DELETE FROM {table} WHERE user_id=? AND persona_id=?", (user, persona_id)
                     )
+                await self.prune_events(user, persona_id)
                 return
             for table in (
+                "conversation_events",
+                "plot_evidence",
+                "plot_discoveries",
+                "plot_beliefs",
                 "turns",
                 "memory",
                 "memory_items",
