@@ -8,6 +8,7 @@ from pydantic import Field, ValidationError
 from ..budget import ModelBudget
 from ..model import Completion, EmptyCompletion
 from .config import Config, InteractionEvent, Name, Persona, normalize_phrase
+from .director import IntentProposal, StoryProposal
 from .narrative import Note, decode_note
 from .plot import Belief
 
@@ -90,9 +91,16 @@ async def generate(
     model_options: dict,
     narrative: bool = False,
     plot: bool = False,
-) -> tuple[Completion, Interaction | Note | None, Belief | None]:
+    director: bool = False,
+) -> tuple[
+    Completion,
+    Interaction | Note | None,
+    Belief | None,
+    IntentProposal | None,
+    StoryProposal | None,
+]:
     measured_input = measured_output = 0
-    if events or narrative or plot:
+    if events or narrative or plot or director:
         try:
             response = await budget.complete(
                 user, make_prompt(True), max_tokens=max_tokens, json_mode=True, **model_options
@@ -117,6 +125,8 @@ async def generate(
                     Completion(reply, response.prompt_tokens, response.completion_tokens),
                     hint,
                     belief,
+                    _proposal(response.text, "intention", IntentProposal) if director else None,
+                    _proposal(response.text, "story", StoryProposal) if director else None,
                 )
             measured_input = response.prompt_tokens
             measured_output = response.completion_tokens
@@ -132,4 +142,13 @@ async def generate(
         ),
         None,
         None,
+        None,
+        None,
     )
+
+
+def _proposal(raw, key, schema):
+    try:
+        return schema.model_validate(json.loads(raw).get(key))
+    except ValidationError:
+        return None

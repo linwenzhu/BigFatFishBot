@@ -287,6 +287,8 @@ class Persona(Config):
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)] = ""
     enabled: bool = True
     finite_view: bool = False
+    visibility: Literal["public", "private"] = "public"
+    story_tracks: dict[Identifier, Name] = Field(default_factory=dict, max_length=10)
     knowledge: dict[Identifier, CharacterKnowledge] = Field(default_factory=dict, max_length=100)
     test_only: bool = False
     context_profile: Literal["layered", "card"] = "layered"

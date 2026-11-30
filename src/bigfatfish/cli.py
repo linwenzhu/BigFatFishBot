@@ -145,6 +145,15 @@ def build_model(settings: Settings, http: httpx.AsyncClient) -> DeepSeek:
     )
 
 
+async def maintain_quality(store: Store, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        await store.expire_quality()
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=3600)
+        except TimeoutError:
+            continue
+
+
 async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alias: str) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -194,6 +203,8 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
         try:
             async with asyncio.TaskGroup() as group:
                 tasks = []
+                if not verify:
+                    tasks.append(group.create_task(maintain_quality(store, stop)))
                 if channel in {"ilink", "both"}:
                     tasks.append(
                         group.create_task(
@@ -371,6 +382,13 @@ def main() -> int:
     mode.add_argument("--replies", type=Path)
     assessment.add_argument("--judge", action="store_true")
     assessment.add_argument("--limit", type=int, choices=range(1, 31), default=12, metavar="1–30")
+    quality_export = commands.add_parser("quality-export")
+    quality_export.add_argument("database", type=Path)
+    quality_export.add_argument("scope")
+    quality_export.add_argument("output", type=Path)
+    quality_analysis = commands.add_parser("quality-analyze")
+    quality_analysis.add_argument("source", type=Path)
+    quality_analysis.add_argument("output", type=Path)
     args = parser.parse_args()
     phase = args.command
 
@@ -379,6 +397,16 @@ def main() -> int:
             print("数据库初始化成功。")
 
     try:
+        if args.command == "quality-export":
+            from .quality import export
+
+            export(args.database, args.scope, args.output)
+            return 0
+        if args.command == "quality-analyze":
+            from .quality import analyze
+
+            analyze(args.source, args.output)
+            return 0
         if phase == "persona-eval":
             asyncio.run(persona_evaluate(args))
             return 0

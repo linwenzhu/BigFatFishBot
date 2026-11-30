@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import time
 import unicodedata
 from pathlib import Path
@@ -155,6 +156,29 @@ class Vault(Config):
                 if valid and key not in accepted:
                     accepted[key] = Match(key, quote, span)
         return list(accepted.values())
+
+    def retractions(self, text: str) -> set[str]:
+        # Only a negative statement containing the actual authored identity marker retracts it.
+        # An unrelated negation in a nearby clause cannot undo an affirmation.
+        keys = set()
+        for quote, span in clauses(text, allow_negative=True):
+            if not self_subject(text, Match("", quote, span)):
+                continue
+            value = normalized(quote)
+            for secret in self.secrets.values():
+                if secret.access != "declaration":
+                    continue
+                key = next(iter(secret.requires))
+                groups = self.clues[key].semantic
+                for marker in groups[0] if groups else ():
+                    if re.search(
+                        r"(?:不是|并非|并不是|不属于)(?:个|真的|真正的|女性)?"
+                        + re.escape(normalized(marker))
+                        + r"(?:$|啦$|了$)",
+                        value,
+                    ):
+                        keys.add(key)
+        return keys
 
     def disclosure_patterns(self, key: str) -> set[str]:
         if self.clues[key].source != "declaration":

@@ -16,6 +16,8 @@ from .model import ChatModel, ModelUnavailable
 from .persona.archive import plan_window
 from .persona.config import Persona
 from .persona.dialogue import Interaction, configured_events, generate, state_instruction
+from .persona.director import INSTRUCTION as DIRECTOR_INSTRUCTION
+from .persona.director import StoryDirector
 from .persona.evidence import EVIDENCE_INSTRUCTION, SELF, SELF_FAMILY, EvidenceResponse, Match
 from .persona.manager import PersonaManager
 from .persona.memory import PAGE_SIZE, SOURCE_INSTRUCTION, Batch, MemoryBook, parse_archive_batch
@@ -25,6 +27,7 @@ from .persona.prompt import Prompt, PromptBuilder
 from .persona.registry import PersonaRegistry
 from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
 from .persona.style import bubbles, shape_reply, style_instruction
+from .quality import Quality, config_revision
 from .settings import Settings
 from .store import Store
 
@@ -47,6 +50,7 @@ HELP = (
     "/forget 删除所有人格的聊天、记忆、状态和用量并撤回同意\n"
     "/model 查看模型\n/usage 查看用量\n/personas 查看人格，/persona help 查看切换用法\n"
     "/memories [页码] /remember [键=]内容 /memory pin|unpin|delete|correct|source\n"
+    "/quality 查看质量语料授权，/good /bad /feedback /rewrite 给最近回复反馈\n"
     "管理员可用 /users [页码]、/allow <编号>、/block <编号>、/usage all"
 )
 
@@ -58,6 +62,8 @@ class Bot:
         self.model = model
         self.budget = ModelBudget(store, model, settings)
         self.memories = MemoryBook(store)
+        self.quality = Quality(store)
+        self.director = StoryDirector(store)
         self.prompt_builder = PromptBuilder(settings.context_chars)
         self.plot = Plot(store, settings.plot_dir, settings.persona_dir)
         self.personas = PersonaManager(
@@ -170,6 +176,8 @@ class Bot:
         *,
         source: str = "",
     ) -> str:
+        if command == "/quality" and arg == "withdraw":
+            return await self.quality.command(user, "", command, arg, allowed=False)
         if command == "/forget":
             await self.store.reset(user, forget=True)
             self.rates.pop(user, None)
@@ -194,6 +202,18 @@ class Bot:
                 return "此命令需要管理员权限。"
         if command == "/persona-admin":
             return await self.personas.admin_command(arg)
+        if command == "/plot" and arg == "retract":
+            role, _ = await self.personas.resolve(user)
+            vault = self.plot.load(role)
+            if not vault or not consent:
+                return "当前人格没有可以撤回的自然剧情线索。"
+            await self.store.retract_plot(user, role.id, set(vault.clues))
+            return "已撤回本会话的自然剧情线索。作者独立核实的线索仍有效。"
+        if command in {"/quality", "/good", "/bad", "/feedback", "/rewrite"}:
+            role, _ = await self.personas.resolve(user)
+            return await self.quality.command(
+                user, role.id, command, arg, allowed=consent and (state == "allowed" or admin)
+            )
         if command in {"/memories", "/remember", "/memory"}:
             if state != "allowed" and not admin:
                 return "请等待管理员批准后管理记忆。"
@@ -202,7 +222,7 @@ class Bot:
             persona, _ = await self.personas.resolve(user)
             return await self.memory_command(user, persona, command, arg, source)
         if command == "/personas" and not arg:
-            return await self.personas.list()
+            return await self.personas.list(user)
         if command == "/persona":
             if arg not in {"", "info", "help"}:
                 if state != "allowed" and not admin:
@@ -376,6 +396,9 @@ class Bot:
         if persona is None:
             persona, _ = await self.personas.resolve(user)
         revision = await self.store.generation(user)
+        if not await self.personas.permitted(user, persona):
+            return ""
+        original_text = text
         vault = self.plot.load(persona)
         if len(text) > self.settings.max_input_chars:
             return f"{INPUT_ERROR}当前最多接受 {self.settings.max_input_chars} 字符。"
@@ -383,6 +406,16 @@ class Bot:
         revealed, clues, perspective = committed, [], {}
         observation = None
         if vault:
+            retracted = vault.retractions(text)
+            if re.fullmatch(
+                r"(?:我)?(?:刚才|方才)(?:我)?(?:说的|那句|那句话)?(?:其实)?"
+                r"(?:不是真的|是开玩笑的|是我乱说的|说错了)[。！! ]*",
+                text.strip(),
+            ):
+                retracted |= await self.store.latest_plot_claims(user, persona.id)
+            if retracted and await self.chat_allowed(user, revision):
+                await self.store.retract_plot(user, persona.id, retracted)
+                revision = await self.store.generation(user)
             committed, clues, perspective = await self.plot.view(user, persona.id, vault, text)
             observation = vault.observe(text)
             if not observation:
@@ -458,6 +491,14 @@ class Bot:
             }
             if perspective:
                 prompt_data["角色视角"] = perspective
+        director = bool(self.settings.experimental_director and persona.story_tracks)
+        protected = (lambda content: vault.protects(content)) if vault else (lambda _: False)
+        current = {"intention": {}, "story": {}}
+        if director:
+            current = await self.director.view(user, persona, protected)
+            prompt_data["角色意图与剧情"] = current
+            tracks = {k: v for k, v in persona.story_tracks.items() if not protected(v)}
+            instruction += "\n" + DIRECTOR_INSTRUCTION + json.dumps(tracks, ensure_ascii=False)
         style_note = style_instruction(style, text, history)
         fixed_instruction = PLOT_RULE if vault else ""
         if clues:
@@ -508,7 +549,7 @@ class Bot:
             async with self.model_slots:
                 if not await self.chat_allowed(user, revision):
                     return ""
-                result, hint, belief = await generate(
+                result, hint, belief, intent, story = await generate(
                     self.budget,
                     user,
                     text,
@@ -518,6 +559,7 @@ class Bot:
                     model_options=model_options,
                     narrative=narrative_attempt,
                     plot=bool(clues),
+                    director=director,
                 )
         except BudgetExceeded:
             return LIMIT_ERROR
@@ -546,7 +588,12 @@ class Bot:
             hint = None
         if deliver:
             access, consent = await self.store.user(user)
-            if access == "blocked" or not consent or await self.store.generation(user) != revision:
+            if (
+                access == "blocked"
+                or not consent
+                or await self.store.generation(user) != revision
+                or not await self.personas.permitted(user, persona)
+            ):
                 return ""
             reply = await deliver(reply)
         stored_text = self.plot.safe(vault, text)
@@ -563,6 +610,23 @@ class Bot:
             else None,
             revision=revision,
             origin=origin,
+            quality=(
+                original_text,
+                reply,
+                config_revision(
+                    persona,
+                    self.settings.context_chars,
+                    max_tokens,
+                    self.settings.history_turns,
+                    director,
+                ),
+            ),
+            director_context=director,
+            director_updates=self.director.apply(
+                persona, current, intent, story, text, reply, protected
+            )
+            if director and reply
+            else None,
             memory_inputs=assembled.memory_inputs if assembled else (),
             history_inputs=assembled.history_inputs if assembled else (),
             plot_belief=self.plot.belief(vault, clues, belief) if vault and belief else None,

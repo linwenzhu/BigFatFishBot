@@ -6,7 +6,7 @@ import aiosqlite
 
 from .files import backup_database
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -187,6 +187,47 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS persona_availability (
         persona_id TEXT PRIMARY KEY,
         enabled INTEGER NOT NULL CHECK (enabled IN (0,1))
+    )""",
+    """CREATE TABLE IF NOT EXISTS persona_grants (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL, PRIMARY KEY(user_id,persona_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS director_state (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL, category TEXT NOT NULL, slot TEXT NOT NULL,
+        status TEXT NOT NULL, content TEXT NOT NULL, version INTEGER NOT NULL,
+        updated INTEGER NOT NULL, expires INTEGER NOT NULL,
+        PRIMARY KEY(user_id,persona_id,category,slot)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS director_sources (
+        user_id TEXT NOT NULL, persona_id TEXT NOT NULL, category TEXT NOT NULL, slot TEXT NOT NULL,
+        event_id TEXT NOT NULL REFERENCES conversation_events(id) ON DELETE CASCADE,
+        PRIMARY KEY(user_id,persona_id,category,slot,event_id),
+        FOREIGN KEY(user_id,persona_id,category,slot) REFERENCES director_state ON DELETE CASCADE
+    ) WITHOUT ROWID""",
+    """CREATE TRIGGER IF NOT EXISTS director_source_removed BEFORE DELETE ON conversation_events
+        BEGIN
+            DELETE FROM director_state WHERE (user_id,persona_id,category,slot) IN (
+                SELECT user_id,persona_id,category,slot FROM director_sources WHERE event_id=OLD.id
+            );
+        END""",
+    """CREATE TABLE IF NOT EXISTS quality_permission (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        enabled_at INTEGER NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS quality_turns (
+        event_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES quality_permission(user_id) ON DELETE CASCADE,
+        persona_id TEXT NOT NULL, persona_version INTEGER NOT NULL, config_revision TEXT NOT NULL,
+        model TEXT NOT NULL, created INTEGER NOT NULL, question TEXT NOT NULL, reply TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS quality_user_recent ON quality_turns(user_id,persona_id,created)",
+    "CREATE INDEX IF NOT EXISTS quality_expiry ON quality_turns(created)",
+    """CREATE TABLE IF NOT EXISTS quality_feedback (
+        event_id TEXT NOT NULL REFERENCES quality_turns(event_id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind IN ('good','bad','feedback','rewrite')),
+        created INTEGER NOT NULL, note TEXT NOT NULL,
+        PRIMARY KEY(event_id,kind)
     )""",
     """CREATE TABLE IF NOT EXISTS persona_state (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

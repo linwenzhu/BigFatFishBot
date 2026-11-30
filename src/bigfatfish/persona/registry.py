@@ -74,11 +74,26 @@ class PersonaRegistry:
     def entries(self) -> tuple[Persona, ...]:
         return tuple(self._entries.values())
 
-    def reload(self, validate=None) -> None:
+    def reload(self, validate=None, *, rollback: tuple[str, int] | None = None) -> None:
         candidate = self.load()
+        if rollback:
+            selected, version = rollback
+            old, staged = self._entries.get(selected), candidate.get(selected)
+            if (
+                selected == DEFAULT_ID
+                or not old
+                or not staged
+                or staged.version != version
+                or version >= old.version
+            ):
+                raise RegistryError("回滚目标与服务器暂存版本不符")
         for persona_id, persona in candidate.items():
             previous = self._entries.get(persona_id)
-            if previous is None or persona_id == DEFAULT_ID:
+            if (
+                previous is None
+                or persona_id == DEFAULT_ID
+                or (rollback and rollback[0] == persona_id)
+            ):
                 continue
             if persona.version < previous.version or (
                 persona.version == previous.version and persona != previous

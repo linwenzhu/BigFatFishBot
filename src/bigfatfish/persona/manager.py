@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 from ..store import Store
 from .config import DEFAULT_ID, Persona
@@ -23,20 +24,29 @@ class PersonaManager:
     def available(self, persona: Persona, overrides: dict[str, bool]) -> bool:
         return persona.id == DEFAULT_ID or overrides.get(persona.id, persona.enabled)
 
-    async def list(self) -> str:
+    async def permitted(self, user: str, role: Persona) -> bool:
+        return role.visibility == "public" or role.id in await self.store.persona_grants(user)
+
+    async def list(self, user: str = "") -> str:
         async with self.lock:
             overrides = await self.store.persona_availability()
+            grants = await self.store.persona_grants(user)
             return "\n".join(
                 f"{role.id} · {role.name}"
                 for role in self.registry.entries()
                 if self.available(role, overrides)
+                and (role.visibility == "public" or role.id in grants)
             )
 
     async def resolve(self, user: str) -> tuple[Persona, bool]:
         async with self.lock:
             selected = await self.store.selected_persona(user)
             persona = self.registry.get(selected)
-            if persona and self.available(persona, await self.store.persona_availability()):
+            if (
+                persona
+                and self.available(persona, await self.store.persona_availability())
+                and await self.permitted(user, persona)
+            ):
                 return persona, False
             default = self.registry.get(DEFAULT_ID)
             assert default is not None
@@ -45,7 +55,11 @@ class PersonaManager:
     async def select(self, user: str, persona_id: str) -> str:
         async with self.lock:
             role = self.registry.get(persona_id)
-            if role is None or not self.available(role, await self.store.persona_availability()):
+            if (
+                role is None
+                or not self.available(role, await self.store.persona_availability())
+                or not await self.permitted(user, role)
+            ):
                 return "该人格当前不可用。输入 /personas 查看。"
             await self.store.select_persona(user, role.id)
             return f"已切换人格 {role.name}（{role.id}）。"
@@ -74,12 +88,16 @@ class PersonaManager:
                 "/persona-admin list 查看全局状态\n"
                 "/persona-admin enable <人格ID> 启用\n"
                 "/persona-admin disable <人格ID> 禁用\n"
-                "/persona-admin reload 校验并重新加载服务端配置"
+                "/persona-admin reload|import 校验并加载服务端暂存配置\n"
+                "/persona-admin grant|revoke <人格ID> <申请编号> 管理访问\n"
+                "/persona-admin rollback <人格ID> <目标版本> 加载服务端暂存旧版"
             )
         async with self.lock:
-            if fields == ["reload"]:
+            rollback = fields[0] == "rollback" and len(fields) == 3
+            if fields in (["reload"], ["import"]) or rollback:
                 try:
-                    await asyncio.to_thread(self.registry.reload, self.validate)
+                    target = (fields[1], int(fields[2])) if rollback else None
+                    await asyncio.to_thread(self.registry.reload, self.validate, rollback=target)
                 except (ValueError, OSError) as error:
                     details = (
                         str(error) if isinstance(error, RegistryError) else type(error).__name__
@@ -89,9 +107,20 @@ class PersonaManager:
             if fields == ["list"]:
                 overrides = await self.store.persona_availability()
                 return "\n".join(
-                    f"{role.id} · v{role.version} · {'启用' if self.available(role, overrides) else '禁用'}"
+                    f"{role.id} · v{role.version} · {role.visibility} · {'启用' if self.available(role, overrides) else '禁用'}"
                     for role in self.registry.entries()
                 )
+            if len(fields) == 3 and fields[0] in {"grant", "revoke"}:
+                action, role_id, actor = fields
+                role = self.registry.get(role_id)
+                if (
+                    not role
+                    or role.visibility != "private"
+                    or not re.fullmatch(r"[0-9a-f]{32}", actor)
+                ):
+                    return "请使用私有人格 ID 及已注册用户的 32 位申请编号。"
+                changed = await self.store.grant_persona(actor, role_id, action == "grant")
+                return "权限已更新。" if changed else "查无此编号。"
             if len(fields) != 2 or fields[0] not in {"enable", "disable"}:
                 return "用法 /persona-admin help"
             command, persona_id = fields

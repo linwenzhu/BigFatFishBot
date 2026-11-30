@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     persona_dir: Path | None = None
     plot_dir: Path | None = None
     persona_test_mode: bool = False
+    experimental_director: bool = False
     model_concurrency: int = Field(4, ge=1, le=64)
     user_daily_requests: int = Field(160, ge=0, le=100000)
     user_daily_tokens: int = Field(400000, ge=0, le=100_000_000)

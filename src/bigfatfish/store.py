@@ -10,6 +10,8 @@ import aiosqlite
 
 from .database import SCHEMA_VERSION, migrate
 from .persona.config import DEFAULT_ID
+from .persona.director import TTL as DIRECTOR_TTL
+from .quality import QUALITY_TTL
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +93,7 @@ class Store:
                    SELECT event_id FROM turns JOIN scope ON scope.id=turns.event_id
                    UNION SELECT event_id FROM memory_sources JOIN scope ON scope.id=memory_sources.event_id
                    UNION SELECT event_id FROM plot_chat_evidence JOIN scope ON scope.id=plot_chat_evidence.event_id
+                   UNION SELECT event_id FROM director_sources JOIN scope ON scope.id=director_sources.event_id
                    UNION SELECT event_id FROM plot_beliefs JOIN scope ON scope.id=plot_beliefs.event_id
                    UNION SELECT scope.id FROM scope JOIN narrative_state ns ON ns.evidence_turn=scope.turn_id
                    UNION SELECT h.prior_id FROM turn_history_inputs h JOIN live ON h.event_id=live.id
@@ -115,12 +118,20 @@ class Store:
         )
         return event
 
+    async def expire_quality(self) -> None:
+        await self._write(
+            "DELETE FROM quality_turns WHERE created<=?", (int(time.time()) - QUALITY_TTL,)
+        )
+
     async def claim(self, keys: list[str]) -> list[bool]:
         now = int(time.time())
         claimed = []
         async with self.transaction():
             if now - self.last_pruned >= 3600:
                 await self.db.execute("DELETE FROM seen WHERE expires <= ?", (now,))
+                await self.db.execute(
+                    "DELETE FROM quality_turns WHERE created<=?", (now - QUALITY_TTL,)
+                )
                 async with self.db.execute(
                     "SELECT DISTINCT user_id,persona_id FROM memory_items WHERE pinned=0 AND expires<=?",
                     (now,),
@@ -192,6 +203,54 @@ class Store:
             "ON CONFLICT (persona_id) DO UPDATE SET enabled=excluded.enabled",
             (persona_id, enabled),
         )
+
+    async def persona_grants(self, user: str) -> set[str]:
+        return {
+            role
+            for (role,) in await self._rows(
+                "SELECT persona_id FROM persona_grants WHERE user_id=?", (user,)
+            )
+        }
+
+    async def grant_persona(self, user: str, persona: str, grant: bool) -> bool:
+        async with self.transaction():
+            async with self.db.execute("SELECT 1 FROM users WHERE id=?", (user,)) as rows:
+                if not await rows.fetchone():
+                    return False
+            await self.db.execute(
+                "INSERT OR IGNORE INTO persona_grants VALUES (?,?)"
+                if grant
+                else "DELETE FROM persona_grants WHERE user_id=? AND persona_id=?",
+                (user, persona),
+            )
+            await self.bump_generation(user)
+            return True
+
+    async def latest_plot_claims(self, user: str, persona: str) -> set[str]:
+        return {
+            key
+            for (key,) in await self._rows(
+                "SELECT p.clue_id FROM plot_chat_evidence p JOIN conversation_events e ON e.id=p.event_id "
+                "WHERE e.user_id=? AND e.persona_id=? AND e.turn_id="
+                "(SELECT id FROM turns WHERE user_id=? AND persona_id=? ORDER BY id DESC LIMIT 1)",
+                (user, persona, user, persona),
+            )
+        }
+
+    async def retract_plot(self, user: str, persona: str, keys: set[str]) -> None:
+        async with self.transaction():
+            for key in keys:
+                await self.db.execute(
+                    "DELETE FROM plot_chat_evidence WHERE clue_id=? AND event_id IN "
+                    "(SELECT id FROM conversation_events WHERE user_id=? AND persona_id=?)",
+                    (key, user, persona),
+                )
+                await self.db.execute(
+                    "DELETE FROM plot_beliefs WHERE user_id=? AND persona_id=? AND clue_id=?",
+                    (user, persona, key),
+                )
+            await self.bump_generation(user)
+            await self.prune_events(user, persona)
 
     async def history(
         self, user: str, limit: int, *, persona_id: str = DEFAULT_ID
@@ -293,6 +352,9 @@ class Store:
         history_inputs: tuple[int, ...] = (),
         plot_belief: tuple[str, str, str, str] | None = None,
         plot_observation: tuple[str, str] | None = None,
+        quality: tuple[str, str, str] | None = None,
+        director_updates: list[tuple] | None = None,
+        director_context: bool = False,
     ) -> bool:
         async with self.transaction():
             async with self.db.execute(
@@ -309,6 +371,42 @@ class Store:
             turn_id, event = await self._insert_turn(
                 user, question, answer, persona_id, persona_version, origin
             )
+            if quality:
+                await self.db.execute(
+                    "INSERT INTO quality_turns SELECT ?,user_id,?,?,?,?,?,?,? "
+                    "FROM quality_permission WHERE user_id=?",
+                    (
+                        event,
+                        persona_id,
+                        persona_version,
+                        quality[2],
+                        usage[0],
+                        int(time.time()),
+                        quality[0],
+                        quality[1],
+                        user,
+                    ),
+                )
+            if director_context:
+                await self.db.execute(
+                    "INSERT OR IGNORE INTO turn_history_inputs SELECT ?,s.event_id FROM director_sources s "
+                    "JOIN director_state d USING(user_id,persona_id,category,slot) "
+                    "WHERE s.user_id=? AND s.persona_id=? AND d.expires>?",
+                    (event, user, persona_id, int(time.time())),
+                )
+            for category, slot, status, content in director_updates or ():
+                now = int(time.time())
+                key = (user, persona_id, category, slot)
+                await self.db.execute(
+                    "INSERT INTO director_state VALUES (?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(user_id,persona_id,category,slot) DO UPDATE SET "
+                    "status=excluded.status,content=excluded.content,version=excluded.version,"
+                    "updated=excluded.updated,expires=excluded.expires",
+                    (*key, status, content, persona_version, now, now + DIRECTOR_TTL),
+                )
+                await self.db.execute(
+                    "INSERT OR IGNORE INTO director_sources VALUES (?,?,?,?,?)", (*key, event)
+                )
             for identifier in memory_inputs:
                 await self.db.execute(
                     "INSERT OR IGNORE INTO turn_memory_inputs SELECT ?,id FROM memory_items "
@@ -417,6 +515,8 @@ class Store:
                 await self.prune_events(user, persona_id)
                 return
             for table in (
+                "quality_permission",
+                "director_state",
                 "conversation_events",
                 "plot_evidence",
                 "plot_discoveries",

@@ -340,6 +340,7 @@ class MemoryBook:
                     "narrative_state",
                     "archive_retry",
                     "plot_beliefs",
+                    "director_state",
                 ):
                     await self.store.db.execute(
                         f"DELETE FROM {table} WHERE user_id=? AND persona_id=?", scope

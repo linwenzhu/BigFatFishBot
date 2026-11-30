@@ -69,7 +69,7 @@ class EvidenceResponse(Config):
     evidence: Suggestion | None
 
 
-def clauses(text: str):
+def clauses(text: str, *, allow_negative: bool = False):
     if CONTROL.search(text):
         return
     clear = QUOTED.sub(lambda item: " " * len(item[0]), text)
@@ -99,7 +99,7 @@ def clauses(text: str):
             if (
                 4 <= len(quote) <= MAX_EVIDENCE_CHARS
                 and clear[first:last] == quote
-                and not UNSURE.search(quote)
+                and (allow_negative or not UNSURE.search(quote))
             ):
                 yield quote, (first, last)
 
