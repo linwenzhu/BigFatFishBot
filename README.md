@@ -140,6 +140,12 @@ uv run bigfatfish persona-eval ./已审角色.json ./测试工作簿.xlsx --outp
 
 [微信试运行操作指南](docs/vera-live-trial.md) · [已知问题](docs/vera-known-issues.md) · [发布版角色 JSON](characters/vera/shen_jianwei.json) · [发布版 Excel](characters/vera/VERA-runtime-approved.xlsx)
 
+### 第七阶段 统一人格平台
+
+候选版把默认助手、私有人格、记忆和有限视角放在同一应用。额外的质量反馈需要单独同意。角色意图和动态剧情通过 `EXPERIMENTAL_DIRECTOR` 单独开启。
+
+[发布候选](docs/unified-persona-release.md) · [架构与管理](docs/unified-persona-architecture.md) · [双库迁移和统一后台](docs/unified-database-migration.md)
+
 ## Linux 部署
 
 在支持 systemd 的 Linux 服务器上安装可供系统用户运行的 Python 3.12 与 uv。克隆本仓库到部署目录，再执行：
