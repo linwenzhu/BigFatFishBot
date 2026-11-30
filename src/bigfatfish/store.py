@@ -21,6 +21,8 @@ USAGE_UPDATE = """INSERT INTO usage VALUES (?, ?, 1, ?, ?)
     ON CONFLICT(user_id, model) DO UPDATE SET requests=requests+1,
     input=input+excluded.input, output=output+excluded.output"""
 SOURCE_TTL = 30 * 86400
+TOOL_DIALOGUE_TTL = 30 * 60
+TOOL_DIALOGUE_LIMIT = 4
 
 
 def tool_day():
@@ -103,6 +105,7 @@ class Store:
                    UNION SELECT event_id FROM director_sources JOIN scope ON scope.id=director_sources.event_id
                    UNION SELECT event_id FROM plot_beliefs JOIN scope ON scope.id=plot_beliefs.event_id
                    UNION SELECT event_id FROM tool_source_sets JOIN scope ON scope.id=tool_source_sets.event_id
+                   UNION SELECT event_id FROM tool_dialogue JOIN scope ON scope.id=tool_dialogue.event_id
                    UNION SELECT scope.id FROM scope JOIN narrative_state ns ON ns.evidence_turn=scope.turn_id
                    UNION SELECT h.prior_id FROM turn_history_inputs h JOIN live ON h.event_id=live.id
                )
@@ -130,6 +133,19 @@ class Store:
         await self._write(
             "DELETE FROM quality_turns WHERE created<=?", (int(time.time()) - QUALITY_TTL,)
         )
+
+    async def expire_tool_dialogue(self) -> None:
+        now = int(time.time())
+        async with self.transaction():
+            async with self.db.execute(
+                "SELECT DISTINCT user_id,persona_id FROM tool_dialogue "
+                "JOIN conversation_events ON id=event_id WHERE expires<=?",
+                (now,),
+            ) as cursor:
+                expired = await cursor.fetchall()
+            await self.db.execute("DELETE FROM tool_dialogue WHERE expires<=?", (now,))
+            for user, persona in expired:
+                await self.prune_events(user, persona)
 
     async def claim(self, keys: list[str]) -> list[bool]:
         now = int(time.time())
@@ -270,6 +286,20 @@ class Store:
             (user, persona, int(time.time())),
         )
         return (rows[0][0], rows[0][1], tuple(json.loads(rows[0][2]))) if rows else None
+
+    async def clear_search_session(self, user, persona, revision, *, drop_dialogue=False):
+        async with self.transaction():
+            if await self.check_generation(user, revision):
+                await self.db.execute(
+                    "DELETE FROM search_sessions WHERE user_id=? AND persona_id=?", (user, persona)
+                )
+                if drop_dialogue:
+                    await self.db.execute(
+                        "DELETE FROM tool_dialogue WHERE event_id IN "
+                        "(SELECT id FROM conversation_events WHERE user_id=? AND persona_id=?)",
+                        (user, persona),
+                    )
+                    await self.prune_events(user, persona)
 
     async def save_search_session(self, user, persona, revision, entity, query, sources, ttl):
         now = int(time.time())
@@ -452,6 +482,29 @@ class Store:
         )
         return rows[::-1]
 
+    async def recent_tool_dialogue(self, user: str, persona: str, *, referring: bool):
+        # Only the next ordinary turn gets automatic carry-over. Subsequent replies need a reference.
+        return await self._rows(
+            """SELECT d.question,d.answer,d.expires FROM tool_dialogue d
+            JOIN conversation_events e ON e.id=d.event_id
+            WHERE e.user_id=? AND e.persona_id=? AND d.expires>?
+              AND NOT EXISTS (
+                  SELECT 1 FROM tool_dialogue root
+                  JOIN conversation_events start ON start.id=root.event_id
+                  WHERE start.user_id=e.user_id AND start.persona_id=e.persona_id AND root.direct=1
+                    AND (start.created,start.rowid)>(e.created,e.rowid)
+              )
+              AND (? OR (d.direct=1 AND NOT EXISTS (
+                  SELECT 1 FROM conversation_events later WHERE later.user_id=e.user_id
+                    AND later.persona_id=e.persona_id AND (later.created,later.rowid)>(e.created,e.rowid)
+                    AND (later.turn_id IS NOT NULL OR EXISTS (
+                         SELECT 1 FROM tool_dialogue newer WHERE newer.event_id=later.id
+                    ))
+              )))
+            ORDER BY e.created DESC,e.rowid DESC LIMIT ?""",
+            (user, persona, int(time.time()), referring, TOOL_DIALOGUE_LIMIT),
+        )
+
     async def archive_window(self, user: str, persona: str, keep: int, limit: int):
         rows = await self._rows(
             """SELECT t.id,t.question,t.answer,coalesce(p.user_offset,0),coalesce(p.character_offset,0)
@@ -530,7 +583,7 @@ class Store:
         persona_version: int,
         question: str,
         answer: str,
-        usage: tuple[str, int, int],
+        usage: tuple[str, int, int] | None,
         *,
         state_json: str | None = None,
         narrative_attempt: bool = False,
@@ -547,6 +600,7 @@ class Store:
         director_context: bool = False,
         tool_sources: tuple[tuple[str, str, int, str | None, str, int], ...] = (),
         external: bool = False,
+        prior_tool_expiry: int | None = None,
     ) -> bool:
         async with self.transaction():
             async with self.db.execute(
@@ -557,10 +611,12 @@ class Store:
                 return False
             if not await self.check_generation(user, revision):
                 return False
-            await self.db.execute(USAGE_UPDATE, (user, *usage))
+            if usage:
+                await self.db.execute(USAGE_UPDATE, (user, *usage))
             if not answer:
                 return False
-            if external:
+            temporary = external or prior_tool_expiry is not None
+            if temporary:
                 event = await self.source_event(user, persona_id, persona_version, origin)
             else:
                 turn_id, event = await self._insert_turn(
@@ -575,7 +631,7 @@ class Store:
                         int(time.time()) + SOURCE_TTL,
                     ),
                 )
-            if quality:
+            if quality and usage:
                 await self.db.execute(
                     "INSERT INTO quality_turns SELECT ?,user_id,?,?,?,?,?,?,? "
                     "FROM quality_permission WHERE user_id=?",
@@ -598,7 +654,21 @@ class Store:
                     "WHERE e.user_id=? AND e.persona_id=? AND p.clue_id=? AND p.revision=?)",
                     (event, *plot_observation, user, persona_id, *plot_observation),
                 )
-            if external:
+            if temporary:
+                now = int(time.time())
+                expiry = now + TOOL_DIALOGUE_TTL if external else prior_tool_expiry
+                if expiry > now:
+                    await self.db.execute(
+                        "INSERT INTO tool_dialogue VALUES (?,?,?,?,?)",
+                        (event, question[:800], answer[:1600], expiry, int(external)),
+                    )
+                    await self.db.execute(
+                        "DELETE FROM tool_dialogue WHERE event_id IN ("
+                        "SELECT d.event_id FROM tool_dialogue d JOIN conversation_events e ON e.id=d.event_id "
+                        "WHERE e.user_id=? AND e.persona_id=? ORDER BY e.created DESC,e.rowid DESC LIMIT -1 OFFSET ?)",
+                        (user, persona_id, TOOL_DIALOGUE_LIMIT),
+                    )
+                await self.prune_events(user, persona_id)
                 return True
             if director_context:
                 await self.db.execute(
@@ -703,6 +773,15 @@ class Store:
         async with self.transaction():
             await self.bump_generation(user)
             if not forget:
+                await self.db.execute(
+                    "DELETE FROM tool_dialogue WHERE event_id IN "
+                    "(SELECT id FROM conversation_events WHERE user_id=? AND persona_id=?)",
+                    (user, persona_id),
+                )
+                await self.db.execute(
+                    "DELETE FROM search_sessions WHERE user_id=? AND persona_id=?",
+                    (user, persona_id),
+                )
                 await self.db.execute(
                     "DELETE FROM archive_progress WHERE event_id IN "
                     "(SELECT event_id FROM turns WHERE user_id=? AND persona_id=?)",

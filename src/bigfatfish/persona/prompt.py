@@ -50,6 +50,7 @@ class Prompt:
     memory_inputs: tuple[int, ...] = ()
     history_inputs: tuple[int, ...] = ()
     tool_evidence: tuple[str, ...] = ()
+    prior_tool_expiry: int | None = None
 
     def module_estimates(self) -> dict[str, int]:
         # A per-module estimate. Provider totals are logged independently.
@@ -208,6 +209,7 @@ class PromptBuilder:
         json_history: bool = False,
         layered: list[Item] | None = None,
         evidence: tuple[str, ...] = (),
+        tool_dialogue: list[tuple[str, str, int]] | None = None,
     ) -> Prompt:
         trace = []
         fixed = self._fixed(persona, trace)
@@ -256,6 +258,21 @@ class PromptBuilder:
                 remaining -= length
                 evidence_budget -= length
         reference: list[ChatCompletionMessageParam] = []
+        dialogue_messages: list[ChatCompletionMessageParam] = []
+        dialogue_expiries = []
+        dialogue_budget = min(2500, max(0, remaining - recent_reserve) // 2)
+        for question, answer, expires in tool_dialogue or ():
+            data = "近期联网对话（仅供理解指代，未在本轮核实） " + json.dumps(
+                {"当时的问题": question, "当时的回复": answer}, ensure_ascii=False
+            )
+            length = len(data) + ROLE_OVERHEAD
+            if length > dialogue_budget:
+                continue
+            dialogue_messages.append({"role": "user", "content": data})
+            dialogue_expiries.append(expires)
+            trace.append(Trace("近期联网对话", "application", len(data)))
+            remaining -= length
+            dialogue_budget -= length
         memory_inputs = []
         remaining -= self._reference(
             reference,
@@ -298,6 +315,7 @@ class PromptBuilder:
             )
             trace.append(Trace("近期聊天历史", "session", len(question) + len(answer)))
         prompt.extend(reference)
+        prompt.extend(reversed(dialogue_messages))
         prompt.extend(evidence_message)
         prompt.append({"role": "user", "content": text})
         trace.append(Trace("当前用户消息", "session", len(text)))
@@ -307,6 +325,7 @@ class PromptBuilder:
             tuple(memory_inputs),
             tuple(turn for turn, _, _ in recent),
             tuple(included_evidence),
+            min(dialogue_expiries, default=None),
         )
 
     @staticmethod

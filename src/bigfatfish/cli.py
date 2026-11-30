@@ -155,6 +155,7 @@ def build_model(settings: Settings, http: httpx.AsyncClient) -> DeepSeek:
 async def maintain_quality(store: Store, stop: asyncio.Event) -> None:
     while not stop.is_set():
         await store.expire_quality()
+        await store.expire_tool_dialogue()
         try:
             await asyncio.wait_for(stop.wait(), timeout=3600)
         except TimeoutError:

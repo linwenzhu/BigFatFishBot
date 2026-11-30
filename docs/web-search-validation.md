@@ -4,3 +4,4 @@
 
 - [R01 原始技术调研](research/R01-web-search.md)
 - [D01 审核后的实施方案](design/D01-web-search.md)
+- [S76–S77 收尾验收及发布准备](validation/D01-release-readiness.md)

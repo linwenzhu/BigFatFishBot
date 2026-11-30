@@ -269,6 +269,12 @@ SCHEMA = (
         input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
         PRIMARY KEY(day,scope,provider,operation)
     )""",
+    """CREATE TABLE IF NOT EXISTS tool_dialogue (
+        event_id TEXT PRIMARY KEY REFERENCES conversation_events(id) ON DELETE CASCADE,
+        question TEXT NOT NULL, answer TEXT NOT NULL, expires INTEGER NOT NULL,
+        direct INTEGER NOT NULL CHECK(direct IN (0,1))
+    )""",
+    "CREATE INDEX IF NOT EXISTS tool_dialogue_expiry ON tool_dialogue(expires)",
 )
 
 UPGRADE = (
@@ -293,7 +299,11 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
         version = result[0]
         if version > SCHEMA_VERSION:
             raise ValueError("SQLite 数据库版本高于当前程序支持的版本")
-        if version < SCHEMA_VERSION:
+        async with connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tool_dialogue'"
+        ) as rows:
+            needs_dialogue = not await rows.fetchone()
+        if version < SCHEMA_VERSION or needs_dialogue:
             async with connection.execute(
                 "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             ) as rows:

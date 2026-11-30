@@ -44,6 +44,7 @@ ORDER = (
     "director_sources",
     "tool_preferences",
     "tool_source_sets",
+    "tool_dialogue",
     "tool_daily",
     "web_daily",
     "search_sessions",

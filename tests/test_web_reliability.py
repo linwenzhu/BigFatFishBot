@@ -361,6 +361,7 @@ async def test_v8_copy_migration_and_original_backup(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         db.execute("DROP TABLE search_sessions")
         db.execute("DROP TABLE network_daily")
+        db.execute("DROP TABLE tool_dialogue")
         db.execute("PRAGMA user_version=8")
         db.commit()
     for _ in range(2):

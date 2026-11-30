@@ -197,3 +197,5 @@ uv run --locked pytest
 默认兼容 DeepSeek Native Search 与本地安全网页读取，全局联网关闭。获批准后可设置 AGENT_SEARCH_PROVIDER=deepseek_rest、AGENT_REST_ENABLED=true 和 AGENT_REST_DAILY_COST_MICROS，使用独立 Search API。程序将已授权的正常角色上下文用于正式回复。供应商只收到公开查询。
 
 /search 刷新 关键词 可以忽略缓存。搜索后可追问同一公开产品的价格或版本。/sources 展示模型实际引用且程序核验编号的来源。/tools admin 展示工具耗时、供应商请求和费用。 [技术调研](docs/research/R01-web-search.md) · [实施方案](docs/design/D01-web-search.md) · [实际验收](docs/web-search-validation.md)
+
+联网回复作为短期对话按用户与人格隔离，重启后可继续理解最近一次联网回复，默认 30 分钟到期。有效引用不足时会明确提示无法核实。VERA 工具配置升级为 v4。正式配置、维护窗口及回滚见 [发布准备](docs/validation/D01-release-readiness.md)。

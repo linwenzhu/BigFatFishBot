@@ -46,6 +46,7 @@ from .web import URL_RE, overlap, public_url
 
 log = logging.getLogger(__name__)
 EXTERNAL = {"web_search", "read_url"}
+UNVERIFIED_REPLY = "这轮缺少能支持结论的有效引用，暂时无法核实。"
 PUBLIC = re.compile(
     r"最新|新闻|刚刚发布|现在(?:支持|版本|价格)|目前(?:支持|版本)|是否(?:已|支持)|今天.*(?:更新|新闻)|latest|current version|release notes",
     re.I,
@@ -285,7 +286,9 @@ class EvidenceContext:
         if not self.external:
             return reply
         reply, self.cited = clean_citations(reply, self.admitted)
-        if self.cited and show_sources:
+        if not self.cited:
+            return UNVERIFIED_REPLY
+        if show_sources:
             citations = "\n".join(
                 f"S{index} {source.title[:70]} · {source.url}" for index, source in self.cited
             )

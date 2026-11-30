@@ -326,6 +326,7 @@ async def test_v7_upgrade_creates_backup_and_preserves_old_history(tmp_path):
             "web_daily",
             "search_sessions",
             "network_daily",
+            "tool_dialogue",
         ):
             conn.execute(f"DROP TABLE {table}")
         conn.execute("PRAGMA user_version=7")
