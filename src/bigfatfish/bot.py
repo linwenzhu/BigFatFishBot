@@ -13,10 +13,11 @@ from pydantic import ValidationError
 from .budget import BudgetExceeded, ModelBudget
 from .messages import Message
 from .model import ChatModel, ModelUnavailable
+from .persona.archive import plan_window
 from .persona.config import Persona
 from .persona.dialogue import Interaction, configured_events, generate, state_instruction
 from .persona.manager import PersonaManager
-from .persona.memory import PAGE_SIZE, SOURCE_INSTRUCTION, Batch, MemoryBook, allowed_memory
+from .persona.memory import PAGE_SIZE, SOURCE_INSTRUCTION, Batch, MemoryBook, parse_archive_batch
 from .persona.narrative import NARRATIVE_INSTRUCTION, NARRATIVE_TTL, Note
 from .persona.plot import PLOT_JSON, PLOT_RULE, REDACTED, Plot
 from .persona.prompt import Prompt, PromptBuilder
@@ -316,11 +317,15 @@ class Bot:
         revision = await self.store.generation(user)
         vault = self.plot.load(persona)
         revealed, clues, perspective = (
-            await self.plot.view(user, persona.id, vault) if vault else (frozenset(), [], {})
+            await self.plot.view(user, persona.id, vault, text) if vault else (frozenset(), [], {})
         )
         if len(text) > self.settings.max_input_chars:
             return f"{INPUT_ERROR}当前最多接受 {self.settings.max_input_chars} 字符。"
-        text = self.plot.safe(vault, text, revealed)
+        observation = vault.observe(text) if vault else None
+        allowed_span = (
+            observation[2] if observation and observation[1].source == "declaration" else None
+        )
+        text = self.plot.safe(vault, text, revealed, allowed=allowed_span)
         keep = self.settings.history_turns
         style = persona.reply_style
         history = await self.store.history(
@@ -465,7 +470,7 @@ class Bot:
         if style.model_fields_set:
             reply = shape_reply(reply, style, text, history)
         reply = self.plot.safe(vault, reply, revealed)
-        if reply == REDACTED:
+        if not reply.replace(REDACTED, "").strip(" 。！!？?") and REDACTED in reply:
             reply = "目前没有足够的线索确认这件事。"
         if vault and isinstance(hint, Note) and vault.protects(hint.model_dump_json()):
             hint = None
@@ -491,6 +496,9 @@ class Bot:
             memory_inputs=assembled.memory_inputs if assembled else (),
             history_inputs=assembled.history_inputs if assembled else (),
             plot_belief=self.plot.belief(vault, clues, belief) if vault and belief else None,
+            plot_observation=(observation[0], vault.evidence_revision(observation[0]))
+            if observation and vault
+            else None,
             narrative_attempt=narrative_attempt,
             clear_numeric=mode != "rules",
             note=(hint.model_dump_json(), now + NARRATIVE_TTL) if isinstance(hint, Note) else None,
@@ -506,35 +514,30 @@ class Bot:
         vault = self.plot.load(persona)
         keep = self.settings.history_turns
         threshold = self.settings.compress_after_turns
-        history = await self.store.history(user, 300, persona_id=persona.id)
-        if len(history) < keep + threshold:
+        history = await self.store.archive_window(user, persona.id, keep, min(threshold, 20))
+        if len(history) < min(threshold, 20) and not any(row[3] or row[4] for row in history):
             return
         deferred = await self.memories.deferred_at(user, persona.id)
-        if deferred is not None and sum(row[0] > deferred for row in history) < threshold:
+        if (
+            deferred is not None
+            and await self.store.turns_since(user, persona.id, deferred) < threshold
+        ):
             return
-        segment = history[:-keep][: min(threshold, 20)]
         instruction = SOURCE_INSTRUCTION
         rule = persona.profile.get("memory", {}).get("compression")
         if rule:
             instruction += " 角色的优先关注点：" + rule.text[:200]
         remaining = max(0, self.settings.context_chars - len(instruction) - 40)
-        observed = []
-        reviewed = []
-        for turn, question, answer in segment:
-            if vault:
-                question = "" if vault.protects(question) or question == REDACTED else question
-                answer = "" if vault.protects(answer) or answer == REDACTED else answer
-            question = question if allowed_memory(question) else ""
-            answer = answer if allowed_memory(answer) else ""
-            if not question and not answer:
-                continue
-            entry = {"turn": turn, "user": question, "character": answer}
-            cost = len(json.dumps(entry, ensure_ascii=False)) + 2
-            if cost > remaining:
-                break
-            observed.append(entry)
-            reviewed.append((turn, question, answer))
-            remaining -= cost
+        segment, observed, advances = plan_window(
+            history,
+            remaining,
+            lambda text: (
+                text.replace(REDACTED, "").strip() == "" or (vault and vault.protects(text))
+            ),
+        )
+        if not segment:
+            return
+        reviewed = [(entry["turn"], entry["user"], entry["character"]) for entry in observed]
         if not observed:
             await self.memories.archive(
                 user,
@@ -544,6 +547,7 @@ class Bot:
                 Batch(),
                 revision=revision,
                 reviewed=reviewed,
+                advances=advances,
             )
             return
         try:
@@ -564,7 +568,7 @@ class Bot:
                     max_tokens=850,
                     json_mode=True,
                 )
-            batch = Batch.model_validate_json(result.text)
+            batch = parse_archive_batch(result.text)
             if vault:
                 batch = Batch.model_validate(
                     {
@@ -581,11 +585,14 @@ class Bot:
                 (self.model.name, result.prompt_tokens, result.completion_tokens),
                 revision=revision,
                 reviewed=reviewed,
+                advances=advances,
             )
         except BudgetExceeded:
             # The day may roll over without another turn. Avoid repeatedly asking the provider,
             # but allow the inexpensive budget guard to decide on the next eligible check.
             return
         except (ModelUnavailable, ValidationError) as error:
-            await self.memories.defer(user, persona.id, history[-1][0])
+            latest = await self.store.history(user, 1, persona_id=persona.id)
+            if latest:
+                await self.memories.defer(user, persona.id, latest[-1][0])
             log.warning("memory_compression_failed", extra={"error_type": type(error).__name__})

@@ -337,10 +337,10 @@ class PromptBuilder:
             perspective.get("角色已核实", []),
             key=lambda entry: -len(query & terms(entry["主题"] + entry["事实"])),
         )
-        data = [("角色已核实", fact, None) for fact in found[:4]]
+        data = [("角色已核实", fact, None) for fact in found]
         data.extend(
             ("经核实的剧情线索", {"编号": key, "线索": value}, None)
-            for key, value in list(perspective.get("角色获得的线索", {}).items())[:5]
+            for key, value in perspective.get("角色获得的线索", {}).items()
         )
         data.extend((key, value, None) for key, value in groups.items())
         labels = {
@@ -370,7 +370,7 @@ class PromptBuilder:
             data.append((title, value[: max(0, available // 3)], item.id))
         data.extend(
             ("角色猜测（可能有误）", value, None)
-            for value in perspective.get("角色猜测（可能有误）", [])[:3]
+            for value in perspective.get("角色猜测（可能有误）", [])
         )
         if preferences:
             data.append(("用户偏好", preferences[: max(0, available // 3)], None))

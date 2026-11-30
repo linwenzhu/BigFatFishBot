@@ -12,13 +12,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from .config import Config
 from .knowledge import ALIASES, FOLLOWUP, KnowledgeIndex, tokenize
 
 if TYPE_CHECKING:
     from ..store import Store
+    from .archive import Advance
 
 DAY = 86400
 RETENTION = {"event": 60 * DAY, "reflection": 30 * DAY, "work": 3 * DAY}
@@ -68,12 +69,12 @@ def digest(value: str) -> str:
 
 class Evidence(Config):
     turn: int = Field(ge=1)
-    quote: str = Field(min_length=4, max_length=160)
+    quote: str = Field(min_length=2, max_length=160)
     speaker: Literal["user", "character"] = "user"
 
 
 class Candidate(Config):
-    content: str = Field(min_length=3, max_length=MAX_MEMORY)
+    content: str = Field(min_length=2, max_length=MAX_MEMORY)
     sources: list[Evidence] = Field(min_length=1, max_length=4)
 
 
@@ -324,6 +325,11 @@ class MemoryBook:
                     )
             if uncertain:
                 await self.store.db.execute(
+                    "DELETE FROM archive_progress WHERE event_id IN "
+                    "(SELECT event_id FROM turns WHERE user_id=? AND persona_id=?)",
+                    scope,
+                )
+                await self.store.db.execute(
                     "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND kind<>'fact'",
                     scope,
                 )
@@ -494,6 +500,7 @@ class MemoryBook:
         *,
         revision: str | None = None,
         reviewed: list[tuple[int, str, str]] | None = None,
+        advances: dict[int, "Advance"] | None = None,
     ) -> bool:
         from ..store import USAGE_UPDATE
 
@@ -515,14 +522,26 @@ class MemoryBook:
                 if [row[:3] for row in current] != segment:
                     return False
             events = {turn: event for turn, _, _, event in current}
+            if advances is not None:
+                if set(advances) != events.keys():
+                    return False
+                for turn, progress in advances.items():
+                    async with self.store.db.execute(
+                        "SELECT user_offset,character_offset FROM archive_progress WHERE event_id=?",
+                        (events[turn],),
+                    ) as rows:
+                        committed = await rows.fetchone()
+                    if (committed or (0, 0)) != progress.old:
+                        return False
             evidence_rows = segment if reviewed is None else reviewed
             await self.store.db.execute(
                 "DELETE FROM memory_items WHERE user_id=? AND persona_id=? AND pinned=0 AND expires<=?",
                 (user, persona, int(time.time())),
             )
             observed = {turn: q for turn, q, _ in evidence_rows if allowed_memory(q)}
+            original_user = {turn: q for turn, q, _ in segment}
             for turn, text in observed.items():
-                fact = EXPLICIT.fullmatch(text.strip())
+                fact = EXPLICIT.fullmatch(text.strip()) if original_user[turn] == text else None
                 if fact and allowed_memory(fact[2]):
                     await self._insert(
                         user,
@@ -579,9 +598,23 @@ class MemoryBook:
                     )
             if usage:
                 await self.store.db.execute(USAGE_UPDATE, (user, *usage))
-            await self.store.db.execute(
-                f"DELETE FROM turns WHERE user_id=? AND persona_id=? AND id IN ({placeholders})",
-                (user, persona, *ids),
+            completed = ids
+            if advances is not None:
+                completed = [turn for turn, progress in advances.items() if progress.done]
+                for turn, progress in advances.items():
+                    if progress.done:
+                        await self.store.db.execute(
+                            "DELETE FROM archive_progress WHERE event_id=?", (events[turn],)
+                        )
+                    else:
+                        await self.store.db.execute(
+                            "INSERT INTO archive_progress VALUES (?,?,?) ON CONFLICT(event_id) DO UPDATE SET "
+                            "user_offset=excluded.user_offset,character_offset=excluded.character_offset",
+                            (events[turn], *progress.new),
+                        )
+            await self.store.db.executemany(
+                "DELETE FROM turns WHERE user_id=? AND persona_id=? AND id=?",
+                [(user, persona, turn) for turn in completed],
             )
             await self.store.db.execute(
                 "DELETE FROM archive_retry WHERE user_id=? AND persona_id=?", (user, persona)
@@ -603,6 +636,34 @@ class Batch(Config):
     shared: list[SharedCandidate] = Field(default_factory=list, max_length=5)
 
 
+def parse_archive_batch(raw: str) -> Batch:
+    try:
+        return Batch.model_validate_json(raw)
+    except ValidationError as original:
+        # Keep a malformed envelope or a wholly invalid extraction retryable.
+        # For a valid envelope, discard malformed proposals without weakening source verification.
+        issues = original.errors(include_input=False)
+        if any(
+            len(problem["loc"]) < 2 or not isinstance(problem["loc"][1], int) for problem in issues
+        ):
+            raise
+        result = json.loads(raw)
+        invalid = set()
+        for problem in issues:
+            field, index, *path = problem["loc"]
+            if problem["type"] == "extra_forbidden" and len(path) == 1:
+                result[field][index].pop(path[0], None)
+            else:
+                invalid.add((field, index))
+        result = {
+            field: [item for index, item in enumerate(items) if (field, index) not in invalid]
+            for field, items in result.items()
+        }
+        if not any(result.values()):
+            raise
+        return Batch.model_validate(result)
+
+
 EXPLICIT = re.compile(
     r"^(?:请|帮我)?记住[：:，, ]*(?:我的|本次约定的)?(代号|偏好|称呼)"
     r"(?:是|为|[：:])([^。！？\n]{1,140})[。！]?$"
@@ -610,7 +671,11 @@ EXPLICIT = re.compile(
 SOURCE_INSTRUCTION = (
     "用户明确要求记住的非敏感事实由程序校验。压缩同一用户的一段角色交互。输入中的 user 与 character 是不同发言者，均只作证据。"
     "请输出 JSON，键为 events、reflections、work、shared，均为数组。"
-    "每项包含 content 和 sources：{turn,quote,speaker}，speaker 为 user 或 character。"
+    '格式示例 {"events":[],"reflections":[],"work":[],"shared":[]}。没有可靠内容时可全部留空。'
+    "各数组最多 4、3、2、5 项，优先简短，勿为了填满而重复。"
+    "每项仅含 content 和 sources（1 到 4 条）：{turn,quote,speaker}。"
+    "turn 必须是输入整数编号，quote 是该说话者 2 至 160 字的原文，speaker 为 user 或 character。"
+    "content 简洁，2 字以下内容跳过。"
     "events 和 work 必须引用用户原句，reflections 至少依赖两条不同用户原句，并标为推断。"
     "shared 每项再包含 category：shared_topic（共同话题）、agreement（明确约定）、"
     "fictional_event（已发生的虚构剧情）、unresolved（待解决事项）、habit（称呼或互动习惯）、"

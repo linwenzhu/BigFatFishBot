@@ -221,6 +221,7 @@ class ReplyStyle(Config):
     followup: Literal["automatic", "useful", "avoid"] = "automatic"
     light_markdown: bool = True
     avoid_repetition: bool = True
+    explicit_stage_directions: bool = False
 
 
 class ModelParameters(Config):

@@ -6,7 +6,7 @@ import aiosqlite
 
 from .files import backup_database
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -127,6 +127,16 @@ SCHEMA = (
         revision TEXT NOT NULL,
         created INTEGER NOT NULL,
         PRIMARY KEY(user_id,persona_id,clue_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS plot_chat_evidence (
+        event_id TEXT PRIMARY KEY REFERENCES conversation_events(id) ON DELETE CASCADE,
+        clue_id TEXT NOT NULL,
+        revision TEXT NOT NULL
+    ) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS archive_progress (
+        event_id TEXT PRIMARY KEY REFERENCES conversation_events(id) ON DELETE CASCADE,
+        user_offset INTEGER NOT NULL,
+        character_offset INTEGER NOT NULL
     ) WITHOUT ROWID""",
     """CREATE TABLE IF NOT EXISTS plot_discoveries (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

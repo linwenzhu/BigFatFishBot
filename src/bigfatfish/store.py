@@ -82,6 +82,7 @@ class Store:
                ), live(id) AS (
                    SELECT event_id FROM turns JOIN scope ON scope.id=turns.event_id
                    UNION SELECT event_id FROM memory_sources JOIN scope ON scope.id=memory_sources.event_id
+                   UNION SELECT event_id FROM plot_chat_evidence JOIN scope ON scope.id=plot_chat_evidence.event_id
                    UNION SELECT event_id FROM plot_beliefs JOIN scope ON scope.id=plot_beliefs.event_id
                    UNION SELECT scope.id FROM scope JOIN narrative_state ns ON ns.evidence_turn=scope.turn_id
                    UNION SELECT h.prior_id FROM turn_history_inputs h JOIN live ON h.event_id=live.id
@@ -194,6 +195,17 @@ class Store:
         )
         return rows[::-1]
 
+    async def archive_window(self, user: str, persona: str, keep: int, limit: int):
+        rows = await self._rows(
+            """SELECT t.id,t.question,t.answer,coalesce(p.user_offset,0),coalesce(p.character_offset,0)
+            FROM turns t LEFT JOIN archive_progress p ON p.event_id=t.event_id
+            WHERE t.user_id=? AND t.persona_id=? AND t.id<(
+                SELECT id FROM turns WHERE user_id=? AND persona_id=? ORDER BY id DESC LIMIT 1 OFFSET ?
+            ) ORDER BY t.id LIMIT ?""",
+            (user, persona, user, persona, keep - 1, limit),
+        )
+        return rows
+
     async def memory(self, user: str, *, persona_id: str = DEFAULT_ID) -> tuple[str, str]:
         rows = await self._rows(
             "SELECT summary, preferences FROM memory WHERE user_id=? AND persona_id=?",
@@ -252,11 +264,6 @@ class Store:
         await self.db.execute(
             "UPDATE conversation_events SET turn_id=? WHERE id=?", (turn_id, event)
         )
-        await self.db.execute(
-            """DELETE FROM turns WHERE user_id=? AND persona_id=? AND id < (
-               SELECT id FROM turns WHERE user_id=? AND persona_id=? ORDER BY id DESC LIMIT 1 OFFSET 299)""",
-            (user, persona_id, user, persona_id),
-        )
         return turn_id, event
 
     async def record_chat(
@@ -277,6 +284,7 @@ class Store:
         memory_inputs: tuple[int, ...] = (),
         history_inputs: tuple[int, ...] = (),
         plot_belief: tuple[str, str, str, str] | None = None,
+        plot_observation: tuple[str, str] | None = None,
     ) -> bool:
         async with self.transaction():
             async with self.db.execute(
@@ -304,6 +312,13 @@ class Store:
                     "INSERT OR IGNORE INTO turn_history_inputs SELECT ?,id FROM conversation_events "
                     "WHERE turn_id=? AND user_id=? AND persona_id=?",
                     (event, identifier, user, persona_id),
+                )
+            if plot_observation:
+                await self.db.execute(
+                    "INSERT INTO plot_chat_evidence SELECT ?,?,? WHERE NOT EXISTS ("
+                    "SELECT 1 FROM plot_chat_evidence p JOIN conversation_events e ON e.id=p.event_id "
+                    "WHERE e.user_id=? AND e.persona_id=? AND p.clue_id=? AND p.revision=?)",
+                    (event, *plot_observation, user, persona_id, *plot_observation),
                 )
             if plot_belief:
                 await self.db.execute(
@@ -375,6 +390,11 @@ class Store:
         async with self.transaction():
             await self.bump_generation(user)
             if not forget:
+                await self.db.execute(
+                    "DELETE FROM archive_progress WHERE event_id IN "
+                    "(SELECT event_id FROM turns WHERE user_id=? AND persona_id=?)",
+                    (user, persona_id),
+                )
                 await self.db.execute(
                     "DELETE FROM turns WHERE user_id=? AND persona_id=?", (user, persona_id)
                 )

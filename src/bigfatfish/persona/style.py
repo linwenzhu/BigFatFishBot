@@ -8,6 +8,10 @@ EMOJI = re.compile(
 )
 EXACT_REPLY = re.compile(r"逐字|原样|代码|代码块|正则|JSON|表格|Markdown", re.IGNORECASE)
 SUBSTANTIAL = re.compile(r"详细|一步一步|解释原理|深入|完整|比较|示例|怎么做")
+PLAY_SCENE = re.compile(
+    r"(?:一起|开始|来|继续).{0,6}(?:演一段|扮演|演戏|演场景|写剧本)|(?:进入|切换到).{0,5}(?:演绎|角色扮演|虚构场景)"
+)
+LEADING_DIRECTION = re.compile(r"(?m)^[ \t]*(?:（[^（）\n]{1,180}）|\([^()\n]{1,180}\))[ \t]*")
 
 
 def compile_style(fields: list[SourceField]) -> ReplyStyle:
@@ -37,6 +41,8 @@ def compile_style(fields: list[SourceField]) -> ReplyStyle:
         options["followup"] = "avoid"
     elif "必要" in count:
         options["followup"] = "useful"
+    if "默认无动作旁白" in content.get("action_tags", ""):
+        options["explicit_stage_directions"] = True
     found = re.findall(r"[“「]([^”」]{1,80})[”」]", content.get("catchphrases", ""))
     if found:
         options["catchphrases"] = list(dict.fromkeys(found))[:10]
@@ -74,6 +80,8 @@ def style_instruction(style: ReplyStyle, text: str, history: list[tuple[int, str
         instructions.append("只有确实能推进话题时才问一个追问。")
     if style.light_markdown and not EXACT_REPLY.search(text):
         instructions.append("普通闲聊用纯文本，避免标题、分隔线和机械总结。")
+    if style.explicit_stage_directions and not PLAY_SCENE.search(text):
+        instructions.append("这轮是微信消息。开头和正文都用实际会打出的文字，省下动作旁白。")
     if style.avoid_repetition:
         instructions.append("避免复述用户刚说的话、重复上轮起承转合或机械总结。")
     unavailable = recurring(style, history)
@@ -89,6 +97,10 @@ def shape_reply(
 ) -> str:
     if EXACT_REPLY.search(text) or "```" in reply:
         return reply
+    if style.explicit_stage_directions and not PLAY_SCENE.search(text):
+        plain = LEADING_DIRECTION.sub("", reply).strip()
+        if plain:
+            reply = plain
     if style.emojis == "none":
         cleaned = EMOJI.sub("", reply).strip()
         if cleaned:
