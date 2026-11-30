@@ -62,3 +62,11 @@ uv run python scripts/vera-roleplay-experiment.py --output /tmp/vera-v6-syntheti
 ```
 
 默认只运行离线组装，输出完整的合成请求、分层估计和占位回复。真实组需要明确审批后提供 `--approved-live-env`。两种运行方式都只使用脚本内的合成会话、独立临时角色目录与内存数据库。
+
+## 正式切换
+
+2026-11-30 按作者要求直接上线。程序和角色配置来自 Git 提交 `498d9a6`，运行目录为 `~/Projects/BigFatFishBot-VERA-V6`。全量 198 项自动化测试通过，Ruff、格式和锁定依赖检查通过。另用生产安装环境只读校验 V5/V6 与实际私有剧情库兼容。
+
+原 LaunchAgent 优雅停止，更新程序路径和单个角色文件后启动。新进程 94682 加载 VERA v6、default v1 和 SQLite v9。owner、friend1 和 friend2 均自动重连。部署前后确认生产数据库路径及文件身份、数据库版本、环境配置、私有剧情库及微信绑定文件保持一致。连接已验证，正式微信对话体验待真人验收。
+
+旧 V5 配置和 LaunchAgent 保存在生产数据目录下的 `backups/vera-v6-roleplay-20261130-222429/`。仅需切回旧提示词时，管理员可由服务端暂存 V5 文件并执行 `/persona-admin rollback shen_jianwei 5`。整套程序需回滚时，先停止 LaunchAgent，确认进程释放实例锁，再原子恢复备份的角色文件和 plist，启动旧程序并检查三个账号重连。两种回滚均沿用正在使用的数据库、凭证和最新游标。

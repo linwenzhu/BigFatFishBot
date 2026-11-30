@@ -135,3 +135,4 @@
 
 - 支持配置式 Character、Relationship、Scenario、Voice，以及近轮相关的多轮示例和末位角色提醒。保留 V5 配置快照和通用旧路径。长期记忆、私有剧情和联网沿用现有机制。
 - 完成三组 DeepSeek 合成对照。最后两处文字修订完成离线请求验证。 [组装与对照记录](docs/validation/VERA-v6-roleplay.md)
+- 正式运行提交 `498d9a6`，VERA v6 已随 LaunchAgent 加载，三个微信账号重连通过。生产 SQLite 继续使用 v9。
