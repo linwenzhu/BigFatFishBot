@@ -1,10 +1,14 @@
+import logging
 from datetime import datetime, timedelta, timezone
+from time import perf_counter
 
 from openai.types.chat import ChatCompletionMessageParam
 
 from .model import ChatModel, Completion, EmptyCompletion
 from .settings import Settings
 from .store import Store
+
+log = logging.getLogger(__name__)
 
 BUSINESS_TZ = timezone(timedelta(hours=8))
 PRICE_UNIT = 1_000_000
@@ -37,6 +41,7 @@ class ModelBudget:
         messages: list[ChatCompletionMessageParam],
         *,
         max_tokens: int,
+        purpose: str = "chat",
         **options,
     ) -> Completion:
         date = datetime.now(BUSINESS_TZ).date()
@@ -57,12 +62,22 @@ class ModelBudget:
             (self.settings.user_daily_requests, self.settings.user_daily_tokens),
             (date - timedelta(days=14)).isoformat(),
         ):
+            log.info("model_budget_denied", extra={"purpose": purpose})
             raise BudgetExceeded()
         # A failed or cancelled request may already have cost money. Keep its reservation.
+        start = perf_counter()
         try:
             result = await self.model.complete(messages, max_tokens=max_tokens, **options)
-        except EmptyCompletion as error:
-            if error.prompt_tokens > 0:
+        except BaseException as error:
+            log.warning(
+                "model_request_failed",
+                extra={
+                    "purpose": purpose,
+                    "elapsed_ms": round((perf_counter() - start) * 1_000),
+                    "error_type": type(error).__name__,
+                },
+            )
+            if isinstance(error, EmptyCompletion) and error.prompt_tokens > 0:
                 await self.store.settle_model(
                     day,
                     user,
@@ -70,6 +85,15 @@ class ModelBudget:
                     self.estimate_cost(error.prompt_tokens, error.completion_tokens) - cost,
                 )
             raise
+        log.info(
+            "model_request",
+            extra={
+                "purpose": purpose,
+                "elapsed_ms": round((perf_counter() - start) * 1_000),
+                "input_tokens": result.prompt_tokens,
+                "output_tokens": result.completion_tokens,
+            },
+        )
         if result.prompt_tokens > 0:
             actual_tokens = result.prompt_tokens + result.completion_tokens
             actual_cost = self.estimate_cost(result.prompt_tokens, result.completion_tokens)

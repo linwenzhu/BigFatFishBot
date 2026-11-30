@@ -220,7 +220,7 @@ async def test_v2_database_shaped_fixture_migrates_without_reclassifying_legacy(
             "DROP TABLE memory_items; PRAGMA user_version=2;"
         )
     async with Store.open(path) as store:
-        assert await store._rows("PRAGMA user_version") == [(5,)]
+        assert await store._rows("PRAGMA user_version") == [(6,)]
         assert await store.history("legacy", 4, persona_id="one") == [
             (1, "仍在的短期对话", "原回复")
         ]

@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -7,8 +8,10 @@ from uuid import uuid4
 
 import aiosqlite
 
-from .database import migrate
+from .database import SCHEMA_VERSION, migrate
 from .persona.config import DEFAULT_ID
+
+log = logging.getLogger(__name__)
 
 USAGE_UPDATE = """INSERT INTO usage VALUES (?, ?, 1, ?, ?)
     ON CONFLICT(user_id, model) DO UPDATE SET requests=requests+1,
@@ -34,7 +37,12 @@ class Store:
     @asynccontextmanager
     async def open(cls, path: Path | str):
         async with aiosqlite.connect(path, isolation_level=None) as connection:
-            await migrate(connection, path)
+            try:
+                await migrate(connection, path)
+            except (OSError, ValueError, aiosqlite.Error) as error:
+                log.error("database_load_failed", extra={"error_type": type(error).__name__})
+                raise
+            log.info("database_ready", extra={"database_version": SCHEMA_VERSION})
             yield cls(connection)
 
     async def _rows(self, sql: str, args: tuple = ()) -> list:

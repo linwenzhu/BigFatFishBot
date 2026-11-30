@@ -50,6 +50,20 @@ class Prompt:
     memory_inputs: tuple[int, ...] = ()
     history_inputs: tuple[int, ...] = ()
 
+    def module_estimates(self) -> dict[str, int]:
+        # A per-module estimate. Provider totals are logged independently.
+        units: dict[str, int] = {}
+        for item in self.trace:
+            if item.included and item.layer != "近期聊天裁剪":
+                units[item.layer] = units.get(item.layer, 0) + item.chars
+        total_chars = sum(units.values())
+        if not total_chars:
+            return {}
+        rough_total = sum(
+            len(message["content"].encode()) // 2 + ROLE_OVERHEAD for message in self.messages
+        )
+        return {label: round(rough_total * chars / total_chars) for label, chars in units.items()}
+
     def report(self) -> dict:
         chars = sum(len(message["content"]) + ROLE_OVERHEAD for message in self.messages)
         units = sum(
@@ -62,7 +76,15 @@ class Prompt:
         }
 
 
-def fit(entries: list[Entry], budget: int, *, title: str, trace: list[Trace], fair=False) -> str:
+def fit(
+    entries: list[Entry],
+    budget: int,
+    *,
+    title: str,
+    trace: list[Trace],
+    fair=False,
+    primary=False,
+) -> str:
     remaining = budget - len(title) - 2
     pieces = []
     for index, entry in enumerate(entries):
@@ -74,7 +96,9 @@ def fit(entries: list[Entry], budget: int, *, title: str, trace: list[Trace], fa
             )
             break
         allowance = remaining - 1
-        if fair:
+        if primary and index == 0 and len(entries) > 1:
+            allowance = min(allowance, max(32, allowance * 60 // 100))
+        elif fair:
             allowance = min(allowance, max(32, remaining // (len(entries) - index)))
         if not entry.text:
             continue
@@ -122,8 +146,22 @@ class PromptBuilder:
         fixed = [
             BASE_RULES,
             f"当前角色：{persona.name}。",
-            fit(core, budgets[0], title="不可变核心人格", trace=trace, fair=True),
-            fit(voice, budgets[1], title="核心表达风格", trace=trace, fair=True),
+            fit(
+                core,
+                budgets[0],
+                title="不可变核心人格",
+                trace=trace,
+                fair=True,
+                primary=bool(persona.core),
+            ),
+            fit(
+                voice,
+                budgets[1],
+                title="核心表达风格",
+                trace=trace,
+                fair=True,
+                primary=bool(persona.voice),
+            ),
             fit(
                 principles,
                 min(2200, self.context_chars // 9),

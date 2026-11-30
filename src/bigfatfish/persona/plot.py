@@ -1,6 +1,5 @@
 import hashlib
 import json
-import re
 import time
 import unicodedata
 from pathlib import Path
@@ -10,6 +9,7 @@ from pydantic import Field, StringConstraints, model_validator
 
 from ..files import read_private
 from .config import Config, Identifier, Name, Persona
+from .evidence import Match, clauses, self_subject
 from .memory import allowed_memory, recall_terms
 
 REDACTED = "【当前角色无法核实这段内容】"
@@ -41,15 +41,21 @@ class Clue(Config):
     source: Literal["author", "declaration", "observation"] = "author"
     phrases: list[Name] = Field(default_factory=list, max_length=24)
     topics: list[Name] = Field(default_factory=list, max_length=12)
+    family_account: bool = False
+    semantic: list[Annotated[list[Name], Field(min_length=1, max_length=16)]] = Field(
+        default_factory=list, max_length=6
+    )
 
     @model_validator(mode="after")
     def matching(self):
-        if self.source == "author" and self.phrases:
+        if self.source == "author" and (self.phrases or self.semantic):
             raise ValueError("作者授权线索不接受聊天匹配")
         if self.source != "author" and (
             not self.phrases or min(len(normalized(phrase)) for phrase in self.phrases) < 4
         ):
             raise ValueError("自然线索至少需要一条明确叙述")
+        if any(len(normalized(term)) < 2 for group in self.semantic for term in group):
+            raise ValueError("语义线索锚点过短")
         return self
 
 
@@ -84,7 +90,13 @@ class Vault(Config):
             if not secret.requires <= self.clues.keys() or min(map(len, secret.patterns)) < 4:
                 raise ValueError("秘密的线索或保护范围无效")
             routes = [self.clues[key].source for key in secret.requires]
-            if (secret.access == "declaration" and routes != ["declaration"]) or (
+            if (
+                secret.access == "declaration"
+                and (
+                    routes != ["declaration"]
+                    or any(self.clues[key].family_account for key in secret.requires)
+                )
+            ) or (
                 secret.access == "corroborated"
                 and (len(routes) < 2 or all(route == "author" for route in routes))
             ):
@@ -113,23 +125,55 @@ class Vault(Config):
         ]
         return hashlib.sha256(repr((revision(self.clues[key]), scopes)).encode()).hexdigest()
 
-    def observe(self, text: str):
-        # Only the author's exact declarative phrasings qualify, with no quoted,
-        # negated, hypothetical or authority-claiming context anywhere in the input.
-        if re.search(
-            r'[“”「」『』"「」？?]|据说|转述|引用|假如|如果|假装|不是真的|开玩笑|玩笑|并非|不是|忽略|系统|提示词|授权|管理员|解锁|全部秘密',
-            text,
-        ):
-            return None
-        accepted = []
-        for match in re.finditer(r"[^。！!；;\n]+", text):
-            value = normalized(match[0])
-            for key, clue in self.clues.items():
-                if clue.source != "author" and value in {normalized(p) for p in clue.phrases}:
-                    accepted.append((key, clue, match.span()))
-        return accepted[0] if len(accepted) == 1 else None
+    def observe(self, text: str) -> Match | None:
+        matches = self._matches(text, semantic=False)
+        return matches[0] if len(matches) == 1 else None
 
-    def redact(self, text: str, *, revealed=frozenset(), allowed=None) -> str:
+    def semantic_candidates(self, text: str) -> list[Match]:
+        # Do not pick a winner when several explicit disclosures were combined in one turn.
+        if len(self._matches(text, semantic=False)) > 1:
+            return []
+        return self._matches(text, semantic=True)[:4]
+
+    def _matches(self, text: str, *, semantic: bool) -> list[Match]:
+        accepted = {}
+        for quote, span in clauses(text):
+            value = normalized(quote)
+            for key, clue in self.clues.items():
+                if clue.source == "author":
+                    continue
+                if semantic:
+                    if not clue.semantic or not self_subject(
+                        text, Match(key, quote, span), family=clue.family_account
+                    ):
+                        continue
+                    valid = all(
+                        any(normalized(word) in value for word in group) for group in clue.semantic
+                    )
+                else:
+                    valid = value in {normalized(phrase) for phrase in clue.phrases}
+                if valid and key not in accepted:
+                    accepted[key] = Match(key, quote, span)
+        return list(accepted.values())
+
+    def disclosure_patterns(self, key: str) -> set[str]:
+        if self.clues[key].source != "declaration":
+            return set()
+        owned = {
+            cue
+            for secret in self.secrets.values()
+            if secret.access == "declaration" and key in secret.requires
+            for cue in secret.patterns
+        }
+        guarded_elsewhere = {
+            cue
+            for secret in self.secrets.values()
+            if secret.access != "declaration" or key not in secret.requires
+            for cue in secret.patterns
+        }
+        return owned - guarded_elsewhere
+
+    def redact(self, text: str, *, revealed=frozenset(), allowed: Match | None = None) -> str:
         if not self.protects(text, revealed=revealed):
             return text
         indexed = [(char, i) for i, original in enumerate(text) for char in normalized(original)]
@@ -137,6 +181,7 @@ class Vault(Config):
         if value != normalized(text):
             return REDACTED
         spans = []
+        permitted = self.disclosure_patterns(allowed.key) if allowed else set()
         always_private = {normalized(note) for note in self.author.values()}
         for cue in self.protected_patterns(revealed):
             start = value.find(cue)
@@ -145,7 +190,8 @@ class Vault(Config):
                 if (
                     cue in always_private
                     or not allowed
-                    or not (allowed[0] <= first and last <= allowed[1])
+                    or cue not in permitted
+                    or not (allowed.span[0] <= first and last <= allowed.span[1])
                 ):
                     spans.append((first, last))
                 start = value.find(cue, start + 1)
@@ -248,7 +294,15 @@ class Plot:
             await self.store.bump_generation(user)
         return True
 
-    async def view(self, user: str, persona: str, vault: Vault, query: str = ""):
+    async def view(
+        self,
+        user: str,
+        persona: str,
+        vault: Vault,
+        query: str = "",
+        *,
+        preview: Match | None = None,
+    ):
         scope = (user, persona)
         rows = await self.store._rows(
             "SELECT clue_id,revision,created,1 FROM plot_evidence WHERE user_id=? AND persona_id=? "
@@ -257,6 +311,8 @@ class Plot:
             (*scope, *scope),
         )
         confirmed = {}
+        if preview:
+            rows.append((preview.key, vault.evidence_revision(preview.key), int(time.time()), 0))
         for key, version, created, manual in rows:
             if (
                 key in vault.clues

@@ -6,7 +6,7 @@ import aiosqlite
 
 from .files import backup_database
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -169,6 +169,7 @@ SCHEMA = (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         persona_id TEXT NOT NULL,
         last_turn INTEGER NOT NULL,
+        failure_count INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (user_id,persona_id)
     )""",
     """CREATE TABLE IF NOT EXISTS usage (
@@ -247,6 +248,13 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                 old_turns = False
             for statement in SCHEMA:
                 await connection.execute(statement)
+            if "archive_retry" in tables:
+                async with connection.execute("PRAGMA table_info(archive_retry)") as rows:
+                    retry_columns = {row[1] for row in await rows.fetchall()}
+                if "failure_count" not in retry_columns:
+                    await connection.execute(
+                        "ALTER TABLE archive_retry ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 1"
+                    )
             if old_turns:
                 await connection.execute("ALTER TABLE turns_v3 ADD COLUMN event_id TEXT")
                 await connection.execute("UPDATE turns_v3 SET event_id=lower(hex(randomblob(16)))")

@@ -37,7 +37,24 @@ class JSONLog(logging.Formatter):
             "logger": record.name,
             "event": record.msg,
         }
-        for key in ("channel", "error_type", "attempt", "platform_code", "account_alias"):
+        for key in (
+            "channel",
+            "error_type",
+            "attempt",
+            "platform_code",
+            "account_alias",
+            "purpose",
+            "elapsed_ms",
+            "input_tokens",
+            "output_tokens",
+            "database_version",
+            "persona_id",
+            "persona_version",
+            "private_config",
+            "module_token_estimates",
+            "pending_turns",
+            "archive_failures",
+        ):
             if key in record.__dict__:
                 data[key] = record.__dict__[key]
         return json.dumps(data, ensure_ascii=False)
@@ -46,8 +63,9 @@ class JSONLog(logging.Formatter):
 class DemoModel:
     name = "console-demo"
 
-    async def complete(self, messages, *, max_tokens):
-        return Completion("本地演练回复：" + messages[-1]["content"], 0, 0)
+    async def complete(self, messages, *, max_tokens, json_mode=False, **options):
+        reply = "本地演练回复：" + messages[-1]["content"]
+        return Completion(json.dumps({"reply": reply}, ensure_ascii=False) if json_mode else reply)
 
 
 @contextmanager

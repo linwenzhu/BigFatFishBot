@@ -16,6 +16,7 @@ from .model import ChatModel, ModelUnavailable
 from .persona.archive import plan_window
 from .persona.config import Persona
 from .persona.dialogue import Interaction, configured_events, generate, state_instruction
+from .persona.evidence import EVIDENCE_INSTRUCTION, SELF, SELF_FAMILY, EvidenceResponse, Match
 from .persona.manager import PersonaManager
 from .persona.memory import PAGE_SIZE, SOURCE_INSTRUCTION, Batch, MemoryBook, parse_archive_batch
 from .persona.narrative import NARRATIVE_INSTRUCTION, NARRATIVE_TTL, Note
@@ -64,13 +65,25 @@ class Bot:
                 settings.persona_dir, settings.persona, include_tests=settings.persona_test_mode
             ),
             store,
-            self.plot.load,
+            self.check_role,
         )
         for persona in self.personas.registry.entries():
-            self.plot.load(persona)
+            self.check_role(persona)
         self.model_slots = asyncio.Semaphore(settings.model_concurrency)
         self.rates: dict[str, deque[float]] = {}
         self.next_rate_cleanup = 0.0
+
+    def check_role(self, persona: Persona) -> None:
+        metadata = {"persona_id": persona.id, "persona_version": persona.version}
+        try:
+            private = self.plot.load(persona)
+        except ValueError as error:
+            log.error("persona_load_failed", extra=metadata | {"private_config": "failed"})
+            raise ValueError(str(error)) from None
+        log.info(
+            "persona_ready",
+            extra=metadata | {"private_config": "loaded" if private else "unused"},
+        )
 
     def within_rate(self, user: str) -> bool:
         now = time.monotonic()
@@ -303,6 +316,54 @@ class Bot:
                 )
         return "用法 /memory pin|unpin|delete <编号>，或 /memory correct <编号> 新内容"
 
+    async def suggest_evidence(self, user: str, vault, candidates: list[Match], revision: str):
+        packet = [
+            {
+                "candidate": index,
+                "kind": vault.clues[item.key].source,
+                "uses_previous_self_subject": not bool(
+                    SELF.match(item.quote) or SELF_FAMILY.match(item.quote)
+                ),
+                "accepts_own_family_account": vault.clues[item.key].family_account,
+                "purpose": vault.clues[item.key].text,
+                "quote": vault.redact(
+                    item.quote, allowed=Match(item.key, item.quote, (0, len(item.quote)))
+                ),
+            }
+            for index, item in enumerate(candidates, 1)
+        ]
+        try:
+            async with self.model_slots:
+                if not await self.chat_allowed(user, revision):
+                    return None
+                result = await self.budget.complete(
+                    user,
+                    [
+                        {"role": "system", "content": EVIDENCE_INSTRUCTION},
+                        {"role": "user", "content": json.dumps(packet, ensure_ascii=False)},
+                    ],
+                    max_tokens=180,
+                    json_mode=True,
+                    purpose="plot_evidence",
+                )
+            hint = EvidenceResponse.model_validate_json(result.text).evidence
+        except (ModelUnavailable, BudgetExceeded, ValidationError):
+            return None
+        if not hint or hint.candidate > len(candidates):
+            return None
+        candidate = candidates[hint.candidate - 1]
+        shown = packet[hint.candidate - 1]["quote"]
+        return candidate if hint.quote == candidate.quote == shown else None
+
+    async def chat_allowed(self, user: str, revision: str) -> bool:
+        access, consent = await self.store.user(user)
+        return (
+            consent
+            and access != "blocked"
+            and (access == "allowed" or user in self.settings.admin_ids)
+            and await self.store.generation(user) == revision
+        )
+
     async def chat(
         self,
         user: str,
@@ -316,16 +377,24 @@ class Bot:
             persona, _ = await self.personas.resolve(user)
         revision = await self.store.generation(user)
         vault = self.plot.load(persona)
-        revealed, clues, perspective = (
-            await self.plot.view(user, persona.id, vault, text) if vault else (frozenset(), [], {})
-        )
         if len(text) > self.settings.max_input_chars:
             return f"{INPUT_ERROR}当前最多接受 {self.settings.max_input_chars} 字符。"
-        observation = vault.observe(text) if vault else None
-        allowed_span = (
-            observation[2] if observation and observation[1].source == "declaration" else None
-        )
-        text = self.plot.safe(vault, text, revealed, allowed=allowed_span)
+        committed = frozenset()
+        revealed, clues, perspective = committed, [], {}
+        observation = None
+        if vault:
+            committed, clues, perspective = await self.plot.view(user, persona.id, vault, text)
+            observation = vault.observe(text)
+            if not observation:
+                candidates = vault.semantic_candidates(text)
+                if candidates:
+                    observation = await self.suggest_evidence(user, vault, candidates, revision)
+            revealed = committed
+            if observation:
+                revealed, clues, perspective = await self.plot.view(
+                    user, persona.id, vault, text, preview=observation
+                )
+            text = self.plot.safe(vault, text, revealed, allowed=observation)
         keep = self.settings.history_turns
         style = persona.reply_style
         history = await self.store.history(
@@ -335,7 +404,7 @@ class Bot:
         )
         if vault:
             history = [
-                (turn, self.plot.safe(vault, q, revealed), self.plot.safe(vault, a, revealed))
+                (turn, self.plot.safe(vault, q, committed), self.plot.safe(vault, a, committed))
                 for turn, q, a in history
             ]
 
@@ -420,6 +489,14 @@ class Bot:
                 json_history=structured,
                 layered=layered,
             )
+            log.info(
+                "persona_context",
+                extra={
+                    "persona_id": persona.id,
+                    "persona_version": persona.version,
+                    "module_token_estimates": assembled.module_estimates(),
+                },
+            )
             return assembled.messages
 
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
@@ -429,14 +506,7 @@ class Bot:
         )
         try:
             async with self.model_slots:
-                access, consent = await self.store.user(user)
-                if (
-                    access == "blocked"
-                    or not consent
-                    or (access != "allowed" and user not in self.settings.admin_ids)
-                ):
-                    return ""
-                if await self.store.generation(user) != revision:
+                if not await self.chat_allowed(user, revision):
                     return ""
                 result, hint, belief = await generate(
                     self.budget,
@@ -496,7 +566,7 @@ class Bot:
             memory_inputs=assembled.memory_inputs if assembled else (),
             history_inputs=assembled.history_inputs if assembled else (),
             plot_belief=self.plot.belief(vault, clues, belief) if vault and belief else None,
-            plot_observation=(observation[0], vault.evidence_revision(observation[0]))
+            plot_observation=(observation.key, vault.evidence_revision(observation.key))
             if observation and vault
             else None,
             narrative_attempt=narrative_attempt,
@@ -514,6 +584,17 @@ class Bot:
         vault = self.plot.load(persona)
         keep = self.settings.history_turns
         threshold = self.settings.compress_after_turns
+        queued, failures = await self.memories.backlog(user, persona.id, keep)
+        if queued:
+            log.info(
+                "archive_backlog",
+                extra={
+                    "persona_id": persona.id,
+                    "persona_version": persona.version,
+                    "pending_turns": queued,
+                    "archive_failures": failures,
+                },
+            )
         history = await self.store.archive_window(user, persona.id, keep, min(threshold, 20))
         if len(history) < min(threshold, 20) and not any(row[3] or row[4] for row in history):
             return
@@ -567,6 +648,7 @@ class Bot:
                     ],
                     max_tokens=850,
                     json_mode=True,
+                    purpose="archive",
                 )
             batch = parse_archive_batch(result.text)
             if vault:
@@ -595,4 +677,14 @@ class Bot:
             latest = await self.store.history(user, 1, persona_id=persona.id)
             if latest:
                 await self.memories.defer(user, persona.id, latest[-1][0])
-            log.warning("memory_compression_failed", extra={"error_type": type(error).__name__})
+            queued, failures = await self.memories.backlog(user, persona.id, keep)
+            log.warning(
+                "memory_compression_failed",
+                extra={
+                    "persona_id": persona.id,
+                    "persona_version": persona.version,
+                    "pending_turns": queued,
+                    "archive_failures": failures,
+                    "error_type": type(error).__name__,
+                },
+            )

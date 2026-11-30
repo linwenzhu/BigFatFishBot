@@ -466,6 +466,14 @@ class MemoryBook:
         events = {identifier for kind, identifier in visited if kind == "event"}
         return items, events, uncertain
 
+    async def backlog(self, user: str, persona: str, keep: int) -> tuple[int, int]:
+        (row,) = await self.store._rows(
+            "SELECT (SELECT max(count(*)-?,0) FROM turns WHERE user_id=? AND persona_id=?),"
+            "coalesce((SELECT failure_count FROM archive_retry WHERE user_id=? AND persona_id=?),0)",
+            (keep, user, persona, user, persona),
+        )
+        return row
+
     async def deferred_at(self, user: str, persona: str) -> int | None:
         scope = await self.store._rows(
             "SELECT last_turn FROM archive_retry WHERE user_id=? AND persona_id=?",
@@ -484,8 +492,9 @@ class MemoryBook:
                 if await rows.fetchone() is None:
                     return
             await self.store.db.execute(
-                "INSERT INTO archive_retry VALUES (?,?,?) ON CONFLICT(user_id,persona_id) "
-                "DO UPDATE SET last_turn=max(last_turn,excluded.last_turn)",
+                "INSERT INTO archive_retry(user_id,persona_id,last_turn) VALUES (?,?,?) "
+                "ON CONFLICT(user_id,persona_id) DO UPDATE SET "
+                "last_turn=max(last_turn,excluded.last_turn), failure_count=failure_count+1",
                 (user, persona, newest),
             )
 
