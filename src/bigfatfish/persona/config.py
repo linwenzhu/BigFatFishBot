@@ -78,6 +78,37 @@ class Example(Config):
         return self
 
 
+RoleplayText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=720)
+]
+
+
+class DialogueTurn(Config):
+    user: RoleplayText
+    reply: RoleplayText
+
+
+class RoleplayExample(Config):
+    id: Identifier
+    cues: list[Name] = Field(default_factory=list, max_length=16)
+    turns: list[DialogueTurn] = Field(min_length=1, max_length=4)
+
+
+class RoleplayLayout(Config):
+    relationship: RoleplayText
+    scenario: RoleplayText
+    reminder: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    fixed_examples: list[RoleplayExample] = Field(default_factory=list, max_length=4)
+    dynamic_examples: list[RoleplayExample] = Field(default_factory=list, max_length=24)
+
+    @model_validator(mode="after")
+    def validate_examples(self):
+        examples = self.fixed_examples + self.dynamic_examples
+        if len({example.id for example in examples}) != len(examples):
+            raise ValueError("角色对话样例 ID 必须唯一")
+        return self
+
+
 class SceneRule(Config):
     keywords: Keywords
     behavior: Text
@@ -306,6 +337,7 @@ class Persona(Config):
     state_mode: Literal["context", "narrative", "rules"] | None = None
     core: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3600)] = ""
     voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1800)] = ""
+    roleplay: RoleplayLayout | None = None
     profile: dict[Section, Annotated[dict[str, Fact], Field(max_length=64)]] = Field(
         default_factory=dict
     )
@@ -340,6 +372,8 @@ class Persona(Config):
             raise ValueError("角色 ID 与命令保留字冲突")
         if self.id == DEFAULT_ID and (not self.enabled or self.test_only):
             raise ValueError("默认助手必须启用")
+        if self.roleplay and (self.id == DEFAULT_ID or not self.core or not self.voice):
+            raise ValueError("角色扮演布局仅用于具有核心设定与独立口吻的角色")
         return self
 
 

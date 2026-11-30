@@ -12,7 +12,14 @@ from bigfatfish.persona.style import style_instruction
 from bigfatfish.settings import Settings
 from bigfatfish.store import Store
 
-ROLE_PATH = Path(__file__).resolve().parents[1] / "characters" / "vera" / "shen_jianwei.json"
+ROLE_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "characters"
+    / "vera"
+    / "versions"
+    / "v5"
+    / "shen_jianwei.json"
+)
 SUPERSEDED = {
     "identity.version",
     "identity.role_to_user",

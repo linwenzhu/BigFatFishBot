@@ -19,6 +19,8 @@ def lorebook(persona: Persona) -> list[LoreField]:
         for key, item in persona.knowledge.items()
         for label in ["公开知识" if item.visibility == "public" else "角色已知"]
     ]
+    if persona.roleplay:
+        return visible
     if persona.source:
         source = persona.source
         eligible = set(source.lorebook_refs) or {
@@ -46,14 +48,16 @@ def coverage(persona: Persona) -> list[dict]:
     if not persona.source:
         return []
     source = persona.source
-    fixed = set(source.core_refs + source.voice_refs)
+    fixed = set() if persona.roleplay else set(source.core_refs + source.voice_refs)
     indexed = {field.field_id for field in lorebook(persona)}
     verified = set(source.rule_refs.values())
     records = []
     for field in source.fields:
         paths = []
         if field.field_id in fixed or (
-            field.section in {"values", "boundaries"} and field.priority == "core"
+            not persona.roleplay
+            and field.section in {"values", "boundaries"}
+            and field.priority == "core"
         ):
             paths.append("fixed")
         if field.field_id in indexed:
@@ -69,7 +73,8 @@ def coverage(persona: Persona) -> list[dict]:
         for key, cell in entry.cells.items():
             paths = (
                 ["example"]
-                if key != "note" or {"reply", "avoid"} & entry.cells.keys()
+                if not persona.roleplay
+                and (key != "note" or {"reply", "avoid"} & entry.cells.keys())
                 else ["review"]
             )
             records.append(

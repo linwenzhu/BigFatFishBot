@@ -255,7 +255,7 @@ async def persona_debug(args) -> None:
     now = int(time.time())
     rules = persona.selected_state_mode == "rules"
     instruction = state_instruction(persona) if rules else ""
-    style = style_instruction(persona.reply_style, args.sample, [])
+    style = "" if persona.roleplay else style_instruction(persona.reply_style, args.sample, [])
     state = (
         PersonaState().advance(persona, args.sample, now).prompt_data(persona, now) if rules else {}
     )

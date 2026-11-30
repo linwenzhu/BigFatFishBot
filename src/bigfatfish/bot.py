@@ -100,6 +100,8 @@ class Bot:
         metadata = {"persona_id": persona.id, "persona_version": persona.version}
         try:
             private = self.plot.load(persona)
+            if persona.roleplay and not self.prompt_builder.input_limit(persona):
+                raise ValueError("角色扮演固定设定超出 CONTEXT_CHARS，请缩短配置或增加预算")
         except ValueError as error:
             log.error("persona_load_failed", extra=metadata | {"private_config": "failed"})
             raise ValueError(str(error)) from None
@@ -683,7 +685,7 @@ class Bot:
             prompt_data["角色意图与剧情"] = current
             tracks = {k: v for k, v in persona.story_tracks.items() if not protected(v)}
             instruction += "\n" + DIRECTOR_INSTRUCTION + json.dumps(tracks, ensure_ascii=False)
-        style_note = style_instruction(style, text, history)
+        style_note = "" if persona.roleplay else style_instruction(style, text, history)
         fixed_instruction = PLOT_RULE if vault else ""
         if offline_public:
             fixed_instruction += "\n本轮未联网。回答时不可声称搜索过，无法确定的近况请直接说明。"

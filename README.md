@@ -113,6 +113,8 @@ uv run bigfatfish persona-eval ./已审角色.json ./测试工作簿.xlsx --outp
 
 新编译角色默认使用角色卡、世界书、近期会话和分层记忆，由模型理解角色的情绪和关系。可用 `state_mode: "narrative"` 启用带出处、会过期的自然语言情境，或设为 `"rules"` 使用旧数值规则。旧 JSON 中显式配置规则的角色继续按规则运行。作者仍用自然语言填写 Excel，编译和审核结果会列出每个原字段的运行路径。
 
+原创角色可通过 `roleplay` 使用固定角色、关系、私聊场景、口吻、多轮示例及独立提醒。默认助手继续走原提示词路径。 [VERA V6 组装和对照验收](docs/validation/VERA-v6-roleplay.md)
+
 - `/remember [键=]内容` 保存当前人格的确认事实，重复内容会去重。
 - `/memories [页码]` 查看当前人格记忆及来源类型。
 - `/memory pin|unpin|delete <编号>` 管理条目。`/memory correct <编号> 新内容` 更正确认事实。
