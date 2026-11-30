@@ -94,7 +94,7 @@ async def test_joint_memory_sources_survive_archive_and_never_become_user_facts(
         await store.register("actor")
         await store.consent("actor")
         await store.save_turn("actor", "我同意一起研究纸岛", "好，我们一起研究纸岛")
-        await store.save_turn("actor", "接下来发生了什么", "在虚构剧情里我打开铜门")
+        await store.save_turn("actor", "刚才你已经打开了铜门", "在虚构剧情里我打开铜门")
         segment = await store.history("actor", 10)
         event_ids = await store._rows(
             "SELECT turn_id,id FROM conversation_events WHERE turn_id IS NOT NULL"
@@ -112,15 +112,25 @@ async def test_joint_memory_sources_survive_archive_and_never_become_user_facts(
             content="角色在虚构剧情中打开铜门",
             category="fictional_event",
             sources=[
+                Evidence(turn=second, quote="刚才你已经打开了铜门"),
                 Evidence(turn=second, quote="我打开铜门", speaker="character"),
             ],
         )
         unsupported = SharedCandidate(
             content="用户现实中拥有铜门", category="agreement", sources=fiction.sources
         )
+        assistant_only = SharedCandidate(
+            content="双方完成了另一段虚构经历",
+            category="fictional_event",
+            sources=fiction.sources[-1:],
+        )
         book = MemoryBook(store)
         assert await book.archive(
-            "actor", "default", 1, segment, Batch(shared=[agreed, fiction, unsupported])
+            "actor",
+            "default",
+            1,
+            segment,
+            Batch(shared=[agreed, fiction, unsupported, assistant_only]),
         )
         await store.save_turn("actor", "另外谈论山脊气候", "会起雾")
         assert (await store.history("actor", 10))[0][0] > second
@@ -132,7 +142,7 @@ async def test_joint_memory_sources_survive_archive_and_never_become_user_facts(
         assert {row[3] for row in saved} == {event for _, event in event_ids}
         assert all(row[4] > 0 for row in saved)
         assert any(row[:3] == (fiction.content, "event", "fictional_event") for row in saved)
-        assert all(row[0] != unsupported.content for row in saved)
+        assert all(row[0] not in {unsupported.content, assistant_only.content} for row in saved)
         assert not await MemoryBook(store).archive(
             "actor", "default", 1, segment, Batch(shared=[agreed])
         )

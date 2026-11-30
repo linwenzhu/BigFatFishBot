@@ -1,8 +1,10 @@
 import asyncio
 import hashlib
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,6 +20,11 @@ log = logging.getLogger(__name__)
 USAGE_UPDATE = """INSERT INTO usage VALUES (?, ?, 1, ?, ?)
     ON CONFLICT(user_id, model) DO UPDATE SET requests=requests+1,
     input=input+excluded.input, output=output+excluded.output"""
+SOURCE_TTL = 30 * 86400
+
+
+def tool_day():
+    return datetime.now(timezone(timedelta(hours=8))).date()
 
 
 def fingerprint(*parts: str) -> str:
@@ -95,6 +102,7 @@ class Store:
                    UNION SELECT event_id FROM plot_chat_evidence JOIN scope ON scope.id=plot_chat_evidence.event_id
                    UNION SELECT event_id FROM director_sources JOIN scope ON scope.id=director_sources.event_id
                    UNION SELECT event_id FROM plot_beliefs JOIN scope ON scope.id=plot_beliefs.event_id
+                   UNION SELECT event_id FROM tool_source_sets JOIN scope ON scope.id=tool_source_sets.event_id
                    UNION SELECT scope.id FROM scope JOIN narrative_state ns ON ns.evidence_turn=scope.turn_id
                    UNION SELECT h.prior_id FROM turn_history_inputs h JOIN live ON h.event_id=live.id
                )
@@ -133,8 +141,10 @@ class Store:
                     "DELETE FROM quality_turns WHERE created<=?", (now - QUALITY_TTL,)
                 )
                 async with self.db.execute(
-                    "SELECT DISTINCT user_id,persona_id FROM memory_items WHERE pinned=0 AND expires<=?",
-                    (now,),
+                    "SELECT user_id,persona_id FROM memory_items WHERE pinned=0 AND expires<=? "
+                    "UNION SELECT user_id,persona_id FROM tool_source_sets "
+                    "JOIN conversation_events ON id=event_id WHERE expires<=?",
+                    (now, now),
                 ) as cursor:
                     expired = await cursor.fetchall()
                 await self.db.execute(
@@ -143,6 +153,10 @@ class Store:
                 await self.db.execute(
                     "DELETE FROM narrative_state WHERE expires>0 AND expires<=?", (now,)
                 )
+                await self.db.execute("DELETE FROM tool_source_sets WHERE expires<=?", (now,))
+                cutoff = (tool_day() - timedelta(days=14)).isoformat()
+                for table in ("tool_daily", "web_daily"):
+                    await self.db.execute(f"DELETE FROM {table} WHERE day<?", (cutoff,))
                 for user, persona in expired:
                     await self.prune_events(user, persona)
             for key in keys:
@@ -159,6 +173,95 @@ class Store:
             "INSERT OR IGNORE INTO users (id, created) VALUES (?, ?)",
             (user, int(time.time())),
         )
+
+    async def tool_preferences(self, user: str) -> tuple[bool, str]:
+        rows = await self._rows(
+            "SELECT auto_web,timezone FROM tool_preferences WHERE user_id=?", (user,)
+        )
+        return (bool(rows[0][0]), rows[0][1]) if rows else (True, "Asia/Shanghai")
+
+    async def set_tool_preferences(self, user: str, *, auto=None, zone=None) -> None:
+        async with self.transaction():
+            async with self.db.execute("SELECT consent FROM users WHERE id=?", (user,)) as rows:
+                actor = await rows.fetchone()
+            if actor and actor[0]:
+                await self.db.execute(
+                    "INSERT INTO tool_preferences VALUES (?,coalesce(?,1),coalesce(?,'Asia/Shanghai')) "
+                    "ON CONFLICT(user_id) DO UPDATE SET auto_web=coalesce(?,auto_web),timezone=coalesce(?,timezone)",
+                    (user, auto, zone, auto, zone),
+                )
+
+    async def reserve_web(
+        self, user: str, user_limit: int, global_limit: int, *, revision: str | None = None
+    ) -> bool:
+        scopes = ((f"user:{user}", user_limit), ("global", global_limit))
+        day = tool_day().isoformat()
+        async with self.transaction():
+            if not await self.check_generation(user, revision):
+                return False
+            for scope, limit in scopes:
+                async with self.db.execute(
+                    "SELECT used FROM web_daily WHERE day=? AND scope=?", (day, scope)
+                ) as rows:
+                    row = await rows.fetchone()
+                if row and row[0] >= limit:
+                    return False
+            await self.db.executemany(
+                "INSERT INTO web_daily VALUES (?,?,1) ON CONFLICT(day,scope) DO UPDATE SET used=used+1",
+                [(day, scope) for scope, _ in scopes],
+            )
+        return True
+
+    async def count_tool(
+        self, user: str, name: str, error: str | None, elapsed: int, sources: int = 0
+    ) -> None:
+        async with self.transaction():
+            async with self.db.execute("SELECT consent FROM users WHERE id=?", (user,)) as rows:
+                actor = await rows.fetchone()
+            scopes = ("global", f"user:{user}") if actor and actor[0] else ("global",)
+            await self.db.executemany(
+                "INSERT INTO tool_daily VALUES (?,?,?,1,?,?,?,?,?) ON CONFLICT(day,scope,tool) "
+                "DO UPDATE SET calls=calls+1,failed=failed+excluded.failed,elapsed_ms=elapsed_ms+excluded.elapsed_ms,"
+                "timeouts=timeouts+excluded.timeouts,denied=denied+excluded.denied,sources=sources+excluded.sources",
+                [
+                    (
+                        tool_day().isoformat(),
+                        scope,
+                        name,
+                        int(bool(error)),
+                        elapsed,
+                        int(error in {"timeout", "turn_timeout"}),
+                        int(error in {"denied", "privacy_or_permission", "protected_content"}),
+                        sources,
+                    )
+                    for scope in scopes
+                ],
+            )
+
+    async def tool_report(self) -> str:
+        today = tool_day().isoformat()
+        stats = await self._rows(
+            "SELECT tool,calls,failed,elapsed_ms,timeouts,denied,sources FROM tool_daily "
+            "WHERE day=? AND scope='global' ORDER BY tool",
+            (today,),
+        )
+        quotas = await self._rows(
+            "SELECT used FROM web_daily WHERE day=? AND scope='global'", (today,)
+        )
+        lines = [f"今天联网调用 {quotas[0][0] if quotas else 0}"]
+        lines.extend(
+            f"{tool} {calls} 次 · 成功 {calls - failed} · 失败 {failed} · 均耗时 {ms // calls} ms · 超时 {timeouts} · 拒绝 {denied} · 来源 {sources}"
+            for tool, calls, failed, ms, timeouts, denied, sources in stats
+        )
+        return "\n".join(lines)
+
+    async def latest_tool_sources(self, user: str, persona: str) -> tuple[str, list]:
+        rows = await self._rows(
+            "SELECT e.id,s.source_json FROM tool_source_sets s JOIN conversation_events e ON e.id=s.event_id "
+            "WHERE e.user_id=? AND e.persona_id=? AND s.expires>? ORDER BY e.created DESC,e.rowid DESC LIMIT 1",
+            (user, persona, int(time.time())),
+        )
+        return (rows[0][0], json.loads(rows[0][1])) if rows else ("", [])
 
     async def user(self, user: str) -> tuple[str, bool]:
         rows = await self._rows("SELECT state, consent FROM users WHERE id=?", (user,))
@@ -355,6 +458,8 @@ class Store:
         quality: tuple[str, str, str] | None = None,
         director_updates: list[tuple] | None = None,
         director_context: bool = False,
+        tool_sources: tuple[tuple[str, str, int, str | None, str], ...] = (),
+        external: bool = False,
     ) -> bool:
         async with self.transaction():
             async with self.db.execute(
@@ -368,9 +473,21 @@ class Store:
             await self.db.execute(USAGE_UPDATE, (user, *usage))
             if not answer:
                 return False
-            turn_id, event = await self._insert_turn(
-                user, question, answer, persona_id, persona_version, origin
-            )
+            if external:
+                event = await self.source_event(user, persona_id, persona_version, origin)
+            else:
+                turn_id, event = await self._insert_turn(
+                    user, question, answer, persona_id, persona_version, origin
+                )
+            if tool_sources:
+                await self.db.execute(
+                    "INSERT INTO tool_source_sets VALUES (?,?,?)",
+                    (
+                        event,
+                        json.dumps(tool_sources, ensure_ascii=False),
+                        int(time.time()) + SOURCE_TTL,
+                    ),
+                )
             if quality:
                 await self.db.execute(
                     "INSERT INTO quality_turns SELECT ?,user_id,?,?,?,?,?,?,? "
@@ -387,6 +504,8 @@ class Store:
                         user,
                     ),
                 )
+            if external:
+                return True
             if director_context:
                 await self.db.execute(
                     "INSERT OR IGNORE INTO turn_history_inputs SELECT ?,s.event_id FROM director_sources s "
@@ -516,6 +635,7 @@ class Store:
                 return
             for table in (
                 "quality_permission",
+                "tool_preferences",
                 "director_state",
                 "conversation_events",
                 "plot_evidence",
@@ -532,6 +652,8 @@ class Store:
             ):
                 await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user,))
             await self.db.execute("DELETE FROM model_daily WHERE scope=?", (f"user:{user}",))
+            for table in ("tool_daily", "web_daily"):
+                await self.db.execute(f"DELETE FROM {table} WHERE scope=?", (f"user:{user}",))
             await self.db.execute("UPDATE users SET consent=0, notice=0 WHERE id=?", (user,))
 
     async def reserve_model(
@@ -582,6 +704,13 @@ class Store:
             USAGE_UPDATE,
             (user, model, prompt, output),
         )
+
+    async def add_agent_usage(
+        self, user: str, revision: str, model: str, prompt: int, output: int
+    ) -> None:
+        async with self.transaction():
+            if await self.check_generation(user, revision):
+                await self.db.execute(USAGE_UPDATE, (user, model, prompt, output))
 
     async def usage(self, user: str | None) -> tuple[int, int, int]:
         sql = "SELECT coalesce(sum(requests),0), coalesce(sum(input),0), coalesce(sum(output),0)"

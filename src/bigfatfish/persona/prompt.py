@@ -206,6 +206,7 @@ class PromptBuilder:
         instruction: str = "",
         json_history: bool = False,
         layered: list[Item] | None = None,
+        evidence: tuple[str, ...] = (),
     ) -> Prompt:
         trace = []
         fixed = self._fixed(persona, trace)
@@ -242,6 +243,15 @@ class PromptBuilder:
         prompt: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": "\n".join(static)}
         ]
+        evidence_message = []
+        evidence_budget = min(4500, max(0, remaining - recent_reserve) // 2)
+        for data in evidence:
+            length = len(data) + ROLE_OVERHEAD
+            if length <= evidence_budget:
+                evidence_message.append({"role": "user", "content": data})
+                trace.append(Trace("工具证据", "application", len(data)))
+                remaining -= length
+                evidence_budget -= length
         reference: list[ChatCompletionMessageParam] = []
         memory_inputs = []
         remaining -= self._reference(
@@ -285,6 +295,7 @@ class PromptBuilder:
             )
             trace.append(Trace("近期聊天历史", "session", len(question) + len(answer)))
         prompt.extend(reference)
+        prompt.extend(evidence_message)
         prompt.append({"role": "user", "content": text})
         trace.append(Trace("当前用户消息", "session", len(text)))
         return Prompt(prompt, trace, tuple(memory_inputs), tuple(turn for turn, _, _ in recent))

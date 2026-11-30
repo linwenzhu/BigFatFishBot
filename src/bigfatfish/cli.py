@@ -54,6 +54,13 @@ class JSONLog(logging.Formatter):
             "module_token_estimates",
             "pending_turns",
             "archive_failures",
+            "tool",
+            "tool_error",
+            "tool_request",
+            "tool_route",
+            "tool_loops",
+            "model_calls",
+            "source_count",
         ):
             if key in record.__dict__:
                 data[key] = record.__dict__[key]

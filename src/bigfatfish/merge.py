@@ -42,8 +42,13 @@ ORDER = (
     "quality_feedback",
     "director_state",
     "director_sources",
+    "tool_preferences",
+    "tool_source_sets",
+    "tool_daily",
+    "web_daily",
 )
-USER_TABLES = set(ORDER) - {"users", "seen", "persona_availability", "model_daily"}
+SCOPE_TABLES = ("model_daily", "tool_daily", "web_daily")
+USER_TABLES = set(ORDER) - {"users", "seen", "persona_availability", *SCOPE_TABLES}
 CONFLICT = {
     "seen": "ON CONFLICT(fingerprint) DO UPDATE SET expires=max(expires,excluded.expires)",
     "persona_selection": "ON CONFLICT(user_id) DO UPDATE SET persona_id=CASE WHEN excluded.persona_id<>'default' THEN excluded.persona_id ELSE persona_selection.persona_id END",
@@ -52,6 +57,11 @@ CONFLICT = {
     "quality_permission": "ON CONFLICT(user_id) DO UPDATE SET enabled_at=min(enabled_at,excluded.enabled_at)",
     "usage": "ON CONFLICT(user_id,model) DO UPDATE SET requests=requests+excluded.requests,input=input+excluded.input,output=output+excluded.output",
     "model_daily": "ON CONFLICT(day,scope) DO UPDATE SET requests=requests+excluded.requests,tokens=tokens+excluded.tokens,cost=cost+excluded.cost",
+    "tool_preferences": "ON CONFLICT(user_id) DO UPDATE SET auto_web=min(auto_web,excluded.auto_web)",
+    "tool_daily": "ON CONFLICT(day,scope,tool) DO UPDATE SET "
+    "calls=calls+excluded.calls,failed=failed+excluded.failed,elapsed_ms=elapsed_ms+excluded.elapsed_ms,"
+    "timeouts=timeouts+excluded.timeouts,denied=denied+excluded.denied,sources=sources+excluded.sources",
+    "web_daily": "ON CONFLICT(day,scope) DO UPDATE SET used=used+excluded.used",
 }
 for _table in (
     "persona_grants",
@@ -160,7 +170,8 @@ def merge_rows(db, trial, *, legacy: bool, prices: tuple[int, int]):
             cols = {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
             if "user_id" in cols:
                 db.execute(f"DELETE FROM {table} WHERE user_id=?", (user,))
-        db.execute("DELETE FROM model_daily WHERE scope=?", (f"user:{user}",))
+        for table in SCOPE_TABLES:
+            db.execute(f"DELETE FROM {table} WHERE scope=?", (f"user:{user}",))
 
     offset = db.execute("SELECT coalesce(max(turn_id),0) FROM conversation_events").fetchone()[0]
     memory_offset = db.execute("SELECT coalesce(max(id),0) FROM memory_items").fetchone()[0]
@@ -171,7 +182,7 @@ def merge_rows(db, trial, *, legacy: bool, prices: tuple[int, int]):
         for src in trial.execute(f"SELECT * FROM {table}"):
             row = dict(src)
             if row.get("user_id") in suppressed or (
-                table == "model_daily" and row["scope"].removeprefix("user:") in suppressed
+                table in SCOPE_TABLES and row["scope"].removeprefix("user:") in suppressed
             ):
                 continue
             if table == "conversation_events":

@@ -279,6 +279,17 @@ class CharacterKnowledge(Config):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1400)]
 
 
+class ToolPolicy(Config):
+    allow: tuple[Identifier, ...] | None = None
+    deny: tuple[Identifier, ...] = ()
+    auto_web: bool = True
+    reality: bool = True
+    fiction: bool = True
+    show_sources: bool = True
+    style: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] = ""
+    fiction_topics: list[Name] = Field(default_factory=list, max_length=40)
+
+
 class Persona(Config):
     schema_version: Literal[1] = 1
     id: Identifier
@@ -308,6 +319,7 @@ class Persona(Config):
     story: StoryRules = Field(default_factory=StoryRules)
     reply_style: ReplyStyle = Field(default_factory=ReplyStyle)
     model: ModelParameters = Field(default_factory=ModelParameters)
+    tool_policy: ToolPolicy = Field(default_factory=ToolPolicy)
 
     @property
     def selected_state_mode(self) -> str:

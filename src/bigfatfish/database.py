@@ -6,7 +6,7 @@ import aiosqlite
 
 from .files import backup_database
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -235,6 +235,25 @@ SCHEMA = (
         persona_version INTEGER NOT NULL,
         state_json TEXT NOT NULL,
         PRIMARY KEY (user_id, persona_id)
+    )""",
+    """CREATE TABLE IF NOT EXISTS tool_preferences (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        auto_web INTEGER NOT NULL CHECK(auto_web IN (0,1)), timezone TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS tool_source_sets (
+        event_id TEXT PRIMARY KEY REFERENCES conversation_events(id) ON DELETE CASCADE,
+        source_json TEXT NOT NULL, expires INTEGER NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS tool_source_expiry ON tool_source_sets(expires)",
+    """CREATE TABLE IF NOT EXISTS tool_daily (
+        day TEXT NOT NULL, scope TEXT NOT NULL, tool TEXT NOT NULL,
+        calls INTEGER NOT NULL, failed INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL,
+        timeouts INTEGER NOT NULL, denied INTEGER NOT NULL, sources INTEGER NOT NULL,
+        PRIMARY KEY(day,scope,tool)
+    )""",
+    """CREATE TABLE IF NOT EXISTS web_daily (
+        day TEXT NOT NULL, scope TEXT NOT NULL, used INTEGER NOT NULL,
+        PRIMARY KEY(day,scope)
     )""",
 )
 

@@ -92,6 +92,7 @@ async def generate(
     narrative: bool = False,
     plot: bool = False,
     director: bool = False,
+    purpose: str = "chat",
 ) -> tuple[
     Completion,
     Interaction | Note | None,
@@ -103,7 +104,12 @@ async def generate(
     if events or narrative or plot or director:
         try:
             response = await budget.complete(
-                user, make_prompt(True), max_tokens=max_tokens, json_mode=True, **model_options
+                user,
+                make_prompt(True),
+                max_tokens=max_tokens,
+                json_mode=True,
+                purpose=purpose,
+                **model_options,
             )
         except EmptyCompletion as error:
             measured_input, measured_output = error.prompt_tokens, error.completion_tokens
@@ -132,7 +138,7 @@ async def generate(
             measured_output = response.completion_tokens
             log.info("persona_invalid_json_retry")
     response = await budget.complete(
-        user, make_prompt(False), max_tokens=max_tokens, **model_options
+        user, make_prompt(False), max_tokens=max_tokens, purpose=purpose, **model_options
     )
     return (
         Completion(

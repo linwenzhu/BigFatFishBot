@@ -125,7 +125,7 @@ async def test_manual_plot_seals_survive_v4_to_v5_migration(tmp_path):
             "DROP TABLE plot_chat_evidence; DROP TABLE archive_progress; PRAGMA user_version=4;"
         )
     async with Store.open(path) as store:
-        assert await store._rows("PRAGMA user_version") == [(7,)]
+        assert await store._rows("PRAGMA user_version") == [(8,)]
         app = Harness(store, persona_dir=public, plot_dir=directory)
         assert (await app.bot.plot.view(actor, role.id, app.bot.plot.load(role)))[0] == {"identity"}
     (backup,) = list((tmp_path / "backups").glob("pre-persona-*.sqlite3"))

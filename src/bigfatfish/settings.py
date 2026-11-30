@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +20,20 @@ class Settings(BaseSettings):
     plot_dir: Path | None = None
     persona_test_mode: bool = False
     experimental_director: bool = False
+    agent_tools_enabled: bool = True
+    agent_web_enabled: bool = False
+    agent_disabled_tools: frozenset[
+        Literal[
+            "calculator", "datetime", "memory_search", "persona_knowledge", "web_search", "read_url"
+        ]
+    ] = frozenset()
+    agent_concurrency: int = Field(4, ge=1, le=32)
+    agent_tool_calls: int = Field(4, ge=1, le=8)
+    agent_model_loops: int = Field(2, ge=0, le=3)
+    agent_timeout: float = Field(25, gt=0, le=60)
+    agent_user_web_daily: int = Field(8, ge=1, le=100)
+    agent_global_web_daily: int = Field(100, ge=1, le=1000)
+    agent_native_input_reserve: int = Field(64000, ge=8000, le=250000)
     model_concurrency: int = Field(4, ge=1, le=64)
     user_daily_requests: int = Field(160, ge=0, le=100000)
     user_daily_tokens: int = Field(400000, ge=0, le=100_000_000)

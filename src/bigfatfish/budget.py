@@ -42,11 +42,15 @@ class ModelBudget:
         *,
         max_tokens: int,
         purpose: str = "chat",
+        input_reserve: int = 0,
         **options,
     ) -> Completion:
         date = datetime.now(BUSINESS_TZ).date()
         day = date.isoformat()
-        input_bound = conservative_input(messages)
+        wire_bytes = len(str(options.get("tools", "")).encode()) + sum(
+            len(str(message.get("tool_calls", "")).encode()) for message in messages
+        )
+        input_bound = max(input_reserve, conservative_input(messages) + wire_bytes)
         tokens = input_bound + max_tokens
         cost = self.estimate_cost(input_bound, max_tokens)
         if not await self.store.reserve_model(

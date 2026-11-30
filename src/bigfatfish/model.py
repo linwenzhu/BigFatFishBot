@@ -8,10 +8,19 @@ from openai.types.chat import ChatCompletionMessageParam
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True)
 class Completion:
     text: str
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    tool_calls: tuple[ToolCall, ...] = ()
+    provider_web_steps: tuple[dict, ...] = ()
 
 
 class ModelUnavailable(Exception):
@@ -36,6 +45,7 @@ class ChatModel(Protocol):
         temperature: float | None = None,
         top_p: float | None = None,
         json_mode: bool = False,
+        tools: list[dict] | None = None,
     ) -> Completion: ...
 
 
@@ -57,8 +67,11 @@ class DeepSeek:
         temperature: float | None = None,
         top_p: float | None = None,
         json_mode: bool = False,
+        tools: list[dict] | None = None,
     ) -> Completion:
         parameters = {"response_format": {"type": "json_object"}} if json_mode else {}
+        if tools:
+            parameters["tools"] = tools
         if temperature is not None:
             parameters["temperature"] = temperature
         if top_p is not None:
@@ -74,14 +87,34 @@ class DeepSeek:
                 )
         except (APIError, TimeoutError, ValueError, TypeError) as error:
             raise ModelUnavailable(type(error).__name__) from None
-        text = (result.choices[0].message.content or "").strip() if result.choices else ""
+        message = result.choices[0].message if result.choices else None
+        text = (message.content or "").strip() if message else ""
+        calls = (
+            tuple(
+                ToolCall(call.id, call.function.name, call.function.arguments)
+                for call in (message.tool_calls or [])
+                if call.type == "function"
+            )
+            if message
+            else ()
+        )
+        raw_web = (message.model_extra or {}).get("server_tool_calls", []) if message else []
+        steps = (
+            tuple(step for step in raw_web[:8] if isinstance(step, dict))
+            if isinstance(raw_web, list)
+            else ()
+        )
         usage = result.usage
-        if not text:
+        if not text and not calls and not steps:
             raise EmptyCompletion(
                 "empty_completion",
                 usage.prompt_tokens if usage else 0,
                 usage.completion_tokens if usage else 0,
             )
         return Completion(
-            text, usage.prompt_tokens if usage else 0, usage.completion_tokens if usage else 0
+            text,
+            usage.prompt_tokens if usage else 0,
+            usage.completion_tokens if usage else 0,
+            calls,
+            steps,
         )

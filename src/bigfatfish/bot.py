@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from .agent.runtime import EXTERNAL, AgentRuntime, EvidenceContext, EvidenceTooLarge, route
 from .budget import BudgetExceeded, ModelBudget
 from .messages import Message
 from .model import ChatModel, ModelUnavailable
@@ -40,6 +41,7 @@ PRIVACY = (
     "我是大肥鱼机器人，回复由 AI 生成。聊天开启后，你的文字和相关历史会发送给 "
     "DeepSeek 生成回复及提取记忆。我们在本机保存按人格分隔的对话、摘要、偏好、互动状态和用量，"
     "并为审批与去重保留必要的标识。请勿发送敏感信息。\n"
+    "启用联网时公开查询可交由 DeepSeek 处理，指定公开链接会被读取。可用 /web off 关闭自动搜索。\n"
     "撤回同意时删除个人额度记录，匿名全局额度仍按北京时间结算。\n"
     "同意后发送 /consent。用 /forget 删除本机器人中的聊天数据并撤回存储同意。"
     "备份按运维保留周期清理，平台侧数据适用各自政策。"
@@ -51,6 +53,7 @@ HELP = (
     "/model 查看模型\n/usage 查看用量\n/personas 查看人格，/persona help 查看切换用法\n"
     "/memories [页码] /remember [键=]内容 /memory pin|unpin|delete|correct|source\n"
     "/quality 查看质量语料授权，/good /bad /feedback /rewrite 给最近回复反馈\n"
+    "/tools 查看可用工具，/search <公开问题>，/web on|off|status，/sources [save 编号]，/time，/timezone [时区]，/calc <算式>\n"
     "管理员可用 /users [页码]、/allow <编号>、/block <编号>、/usage all"
 )
 
@@ -61,7 +64,9 @@ class Bot:
         self.store = store
         self.model = model
         self.budget = ModelBudget(store, model, settings)
+        self.model_slots = asyncio.Semaphore(settings.model_concurrency)
         self.memories = MemoryBook(store)
+        self.agent = AgentRuntime(store, self.budget, self.memories, settings, self.model_slots)
         self.quality = Quality(store)
         self.director = StoryDirector(store)
         self.prompt_builder = PromptBuilder(settings.context_chars)
@@ -75,7 +80,6 @@ class Bot:
         )
         for persona in self.personas.registry.entries():
             self.check_role(persona)
-        self.model_slots = asyncio.Semaphore(settings.model_concurrency)
         self.rates: dict[str, deque[float]] = {}
         self.next_rate_cleanup = 0.0
 
@@ -118,7 +122,8 @@ class Bot:
         admin = user in self.settings.admin_ids
         fields = message.text.strip().split(maxsplit=1)
         command, arg = (fields + ["", ""])[:2]
-        if len(messages) == 1 and command.startswith("/"):
+        explicit_search = len(messages) == 1 and command.lower() == "/search" and bool(arg.strip())
+        if len(messages) == 1 and command.startswith("/") and not explicit_search:
             reply = await self.command(
                 user, command.lower(), arg.strip(), state, consent, admin, source=message.dedup_key
             )
@@ -131,7 +136,11 @@ class Bot:
         elif not consent:
             reply = PRIVACY
         else:
-            text = "\n".join(item.text.strip() for item in messages)
+            text = (
+                arg.strip()
+                if explicit_search
+                else "\n".join(item.text.strip() for item in messages)
+            )
             if not text:
                 return
             persona, _ = await self.personas.resolve(user)
@@ -140,7 +149,12 @@ class Bot:
                 return await self.deliver(message, content, persona.reply_style)
 
             reply = await self.chat(
-                user, text, persona=persona, deliver=deliver, origin=message.dedup_key
+                user,
+                text,
+                persona=persona,
+                deliver=deliver,
+                origin=message.dedup_key,
+                explicit_search=explicit_search,
             )
             if reply in {MODEL_ERROR, LIMIT_ERROR} or reply.startswith(INPUT_ERROR):
                 await self.deliver(message, reply)
@@ -202,6 +216,17 @@ class Bot:
                 return "此命令需要管理员权限。"
         if command == "/persona-admin":
             return await self.personas.admin_command(arg)
+        if command in {"/tools", "/web", "/sources", "/timezone", "/time", "/search", "/calc"}:
+            if state != "allowed" and not admin:
+                return "请等待管理员批准后使用工具。"
+            if not consent:
+                return PRIVACY
+            if command == "/search":
+                return "用法 /search <要查询的公开问题>"
+            if not self.settings.agent_tools_enabled:
+                return "平台工具已停用。"
+            persona, _ = await self.personas.resolve(user)
+            return await self.agent.command(user, persona, command, arg, admin)
         if command == "/plot" and arg == "retract":
             role, _ = await self.personas.resolve(user)
             vault = self.plot.load(role)
@@ -392,6 +417,7 @@ class Bot:
         persona: Persona | None = None,
         deliver: Callable[[str], Awaitable[str]] | None = None,
         origin: str = "",
+        explicit_search: bool = False,
     ) -> str:
         if persona is None:
             persona, _ = await self.personas.resolve(user)
@@ -402,39 +428,70 @@ class Bot:
         vault = self.plot.load(persona)
         if len(text) > self.settings.max_input_chars:
             return f"{INPUT_ERROR}当前最多接受 {self.settings.max_input_chars} 字符。"
+        target = (
+            route(text, explicit_search, persona.tool_policy.fiction_topics)
+            if self.settings.agent_tools_enabled or explicit_search
+            else None
+        )
+        offline_public = False
+        if target and target.kind == "web_search" and not target.explicit:
+            auto, _ = await self.store.tool_preferences(user)
+            if (
+                not auto
+                or not persona.tool_policy.auto_web
+                or "web_search" not in self.agent.availability(persona)
+            ):
+                target = None
+                offline_public = True
+        external = target is not None and target.kind in EXTERNAL
+        uses_real_time = target is not None and target.kind == "time"
+
+        async def authorized():
+            return await self.chat_allowed(user, revision) and await self.personas.permitted(
+                user, persona
+            )
+
+        async def tool_reply(content: str) -> str:
+            if not await authorized():
+                return ""
+            return await deliver(content) if deliver else content
+
         committed = frozenset()
         revealed, clues, perspective = committed, [], {}
         observation = None
         if vault:
-            retracted = vault.retractions(text)
-            if re.fullmatch(
-                r"(?:我)?(?:刚才|方才)(?:我)?(?:说的|那句|那句话)?(?:其实)?"
-                r"(?:不是真的|是开玩笑的|是我乱说的|说错了)[。！! ]*",
-                text.strip(),
-            ):
-                retracted |= await self.store.latest_plot_claims(user, persona.id)
-            if retracted and await self.chat_allowed(user, revision):
-                await self.store.retract_plot(user, persona.id, retracted)
-                revision = await self.store.generation(user)
-            committed, clues, perspective = await self.plot.view(user, persona.id, vault, text)
-            observation = vault.observe(text)
-            if not observation:
-                candidates = vault.semantic_candidates(text)
-                if candidates:
-                    observation = await self.suggest_evidence(user, vault, candidates, revision)
-            revealed = committed
-            if observation:
-                revealed, clues, perspective = await self.plot.view(
-                    user, persona.id, vault, text, preview=observation
-                )
+            if not external and not uses_real_time:
+                retracted = vault.retractions(text)
+                if re.fullmatch(
+                    r"(?:我)?(?:刚才|方才)(?:我)?(?:说的|那句|那句话)?(?:其实)?"
+                    r"(?:不是真的|是开玩笑的|是我乱说的|说错了)[。！! ]*",
+                    text.strip(),
+                ):
+                    retracted |= await self.store.latest_plot_claims(user, persona.id)
+                if retracted and await self.chat_allowed(user, revision):
+                    await self.store.retract_plot(user, persona.id, retracted)
+                    revision = await self.store.generation(user)
+                committed, clues, perspective = await self.plot.view(user, persona.id, vault, text)
+                observation = vault.observe(text)
+                if not observation:
+                    candidates = vault.semantic_candidates(text)
+                    if candidates:
+                        observation = await self.suggest_evidence(user, vault, candidates, revision)
+                revealed = committed
+                if observation:
+                    revealed, clues, perspective = await self.plot.view(
+                        user, persona.id, vault, text, preview=observation
+                    )
             text = self.plot.safe(vault, text, revealed, allowed=observation)
         keep = self.settings.history_turns
         style = persona.reply_style
-        history = await self.store.history(
-            user,
-            max(keep, style.catchphrase_interval if style.catchphrases else keep),
-            persona_id=persona.id,
-        )
+        history = []
+        if not external:
+            history = await self.store.history(
+                user,
+                max(keep, style.catchphrase_interval if style.catchphrases else keep),
+                persona_id=persona.id,
+            )
         if vault:
             history = [
                 (turn, self.plot.safe(vault, q, committed), self.plot.safe(vault, a, committed))
@@ -448,7 +505,7 @@ class Bot:
             await self.memories.recall(
                 user, persona.id, text, history, visible=visible_memory if vault else None
             )
-            if persona.context_profile == "layered"
+            if not external and persona.context_profile == "layered"
             else []
         )
         mode = persona.selected_state_mode
@@ -459,7 +516,7 @@ class Bot:
         instruction = ""
         events = set()
         narrative_attempt = False
-        if mode == "rules":
+        if mode == "rules" and not external:
             saved_state = await self.store.persona_state(user, persona.id)
             try:
                 state = PersonaState.model_validate_json(saved_state[1]) if saved_state else state
@@ -469,7 +526,7 @@ class Bot:
             prompt_data = state.prompt_data(persona, now)
             events = configured_events(persona)
             instruction = state_instruction(persona)
-        elif mode == "narrative":
+        elif mode == "narrative" and not external:
             record = await self.store.narrative(user, persona.id)
             last_turn = record[3] if record and record[0] == persona.version else 0
             if record and record[0] == persona.version and record[2] > now:
@@ -493,14 +550,43 @@ class Bot:
                 prompt_data["角色视角"] = perspective
         director = bool(self.settings.experimental_director and persona.story_tracks)
         protected = (lambda content: vault.protects(content)) if vault else (lambda _: False)
+        evidence = EvidenceContext()
+        if target:
+            evidence = await self.agent.run(
+                user,
+                persona,
+                target,
+                protected=protected,
+                visible=lambda content: not (vault and vault.protects(content, revealed=revealed)),
+                perspective=perspective,
+                authorized=authorized,
+                revision=revision,
+            )
+            if external and not evidence.sources:
+                error = evidence.results[0][1].error if evidence.results else None
+                explanation = {
+                    "privacy_or_permission": "只可联网查询公开内容。",
+                    "denied": "当前平台或人格未开放这项工具。",
+                    "web_daily_budget": "今天的联网额度已用完。",
+                    "model_budget": LIMIT_ERROR,
+                    "unsafe_url": "请提供不含登录凭证及查询参数的公开网页地址。",
+                }.get(error, "可以稍后再试。")
+                return await tool_reply("这轮没有取得可核验的网络来源。" + explanation)
         current = {"intention": {}, "story": {}}
         if director:
-            current = await self.director.view(user, persona, protected)
-            prompt_data["角色意图与剧情"] = current
+            if not external:
+                current = await self.director.view(user, persona, protected)
+                prompt_data["角色意图与剧情"] = current
             tracks = {k: v for k, v in persona.story_tracks.items() if not protected(v)}
             instruction += "\n" + DIRECTOR_INSTRUCTION + json.dumps(tracks, ensure_ascii=False)
         style_note = style_instruction(style, text, history)
         fixed_instruction = PLOT_RULE if vault else ""
+        if offline_public:
+            fixed_instruction += "\n本轮未联网。回答时不可声称搜索过，无法确定的近况请直接说明。"
+        if evidence.results:
+            fixed_instruction += "\n" + evidence.instruction
+            if persona.tool_policy.style:
+                fixed_instruction += "\n" + persona.tool_policy.style
         if clues:
             instruction = "\n".join(part for part in (instruction, PLOT_JSON) if part)
 
@@ -529,7 +615,10 @@ class Bot:
                 instruction=additional,
                 json_history=structured,
                 layered=layered,
+                evidence=evidence.prompt_entries(),
             )
+            if external and not any(entry.layer == "工具证据" for entry in assembled.trace):
+                raise EvidenceTooLarge()
             log.info(
                 "persona_context",
                 extra={
@@ -544,10 +633,11 @@ class Bot:
         max_tokens = min(
             persona.model.max_tokens or self.settings.max_output_tokens,
             self.settings.max_output_tokens,
+            900 if external else self.settings.max_output_tokens,
         )
         try:
             async with self.model_slots:
-                if not await self.chat_allowed(user, revision):
+                if not await authorized():
                     return ""
                 result, hint, belief, intent, story = await generate(
                     self.budget,
@@ -560,9 +650,17 @@ class Bot:
                     narrative=narrative_attempt,
                     plot=bool(clues),
                     director=director,
+                    purpose="final_reply" if evidence.results else "chat",
                 )
         except BudgetExceeded:
             return LIMIT_ERROR
+        except EvidenceTooLarge:
+            return await tool_reply(
+                evidence.finish(
+                    "已取得来源，但当前上下文空间不足，无法可靠整理。",
+                    persona.tool_policy.show_sources,
+                )
+            )
         except ModelUnavailable:
             log.warning("model_unavailable")
             return MODEL_ERROR
@@ -584,6 +682,7 @@ class Bot:
         reply = self.plot.safe(vault, reply, revealed)
         if not reply.replace(REDACTED, "").strip(" 。！!？?") and REDACTED in reply:
             reply = "目前没有足够的线索确认这件事。"
+        reply = evidence.finish(reply, persona.tool_policy.show_sources)
         if vault and isinstance(hint, Note) and vault.protects(hint.model_dump_json()):
             hint = None
         if deliver:
@@ -606,7 +705,7 @@ class Bot:
             stored_reply,
             (self.model.name, result.prompt_tokens, result.completion_tokens),
             state_json=state.model_dump_json()
-            if mode == "rules" and (prompt_data or saved_state)
+            if mode == "rules" and (prompt_data or saved_state) and not uses_real_time
             else None,
             revision=revision,
             origin=origin,
@@ -621,21 +720,33 @@ class Bot:
                     director,
                 ),
             ),
-            director_context=director,
+            director_context=director and not external,
             director_updates=self.director.apply(
                 persona, current, intent, story, text, reply, protected
             )
-            if director and reply
+            if director and reply and not external and not uses_real_time
             else None,
-            memory_inputs=assembled.memory_inputs if assembled else (),
+            memory_inputs=tuple(
+                dict.fromkeys(
+                    (assembled.memory_inputs if assembled else ()) + evidence.memory_inputs
+                )
+            ),
             history_inputs=assembled.history_inputs if assembled else (),
-            plot_belief=self.plot.belief(vault, clues, belief) if vault and belief else None,
+            plot_belief=self.plot.belief(vault, clues, belief)
+            if vault and belief and not uses_real_time
+            else None,
             plot_observation=(observation.key, vault.evidence_revision(observation.key))
             if observation and vault
             else None,
-            narrative_attempt=narrative_attempt,
+            narrative_attempt=narrative_attempt and not uses_real_time,
             clear_numeric=mode != "rules",
-            note=(hint.model_dump_json(), now + NARRATIVE_TTL) if isinstance(hint, Note) else None,
+            note=(hint.model_dump_json(), now + NARRATIVE_TTL)
+            if isinstance(hint, Note) and not uses_real_time
+            else None,
+            external=external,
+            tool_sources=tuple(
+                (s.title, s.url, s.fetched_at, s.published_at, s.tool) for s in evidence.sources
+            ),
         )
         return reply if accepted else ""
 
