@@ -9,11 +9,17 @@ import subprocess
 import time
 from pathlib import Path
 
-from taffy_corpus import ROOT, asset_digest, private_root, read_rows
+from taffy_corpus import ROOT, asset_digest, checked_asset_path, private_root, read_rows
 
 
 def transcribe(
-    path: Path, model: Path, start: float, duration: float | None, hotwords: Path | None
+    path: Path,
+    model: Path,
+    start: float,
+    duration: float | None,
+    hotwords: Path | None,
+    *,
+    source_offset_ms: int = 0,
 ):
     import imageio_ffmpeg
     import mlx.core as mx
@@ -61,10 +67,22 @@ def transcribe(
         verbose=None,
     )
     elapsed_asr = time.perf_counter() - start_time
+    audio_seconds = len(audio) / 16000
+    source_start = source_offset_ms + round(start * 1000)
+    source_end = source_start + round(audio_seconds * 1000)
     for segment in result["segments"]:
         for field in ("start", "end"):
-            segment[field] = round(segment[field] + start, 3)
-    audio_seconds = len(audio) / 16000
+            local_ms = round(segment[field] * 1000)
+            segment[field] = (source_start + local_ms) / 1000
+    # Whisper sometimes gives timestamps for padded silence past the decoded track.
+    # Retain its unmodified predictions for audit and expose only bounded intake cues.
+    if any(round(segment["end"] * 1000) > source_end for segment in result["segments"]):
+        result["unbounded_segments"] = [segment.copy() for segment in result["segments"]]
+        result["segments"] = [
+            segment | {"end": min(segment["end"], source_end / 1000)}
+            for segment in result["segments"]
+            if segment["start"] < source_end / 1000
+        ]
     result["metrics"] = {
         "audio_seconds": round(audio_seconds, 3),
         "decode_seconds": round(elapsed_decode, 3),
@@ -72,6 +90,31 @@ def transcribe(
         "rtf": round(elapsed_asr / audio_seconds, 4),
         "rss_max_native": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "mlx_peak_bytes": mx.get_peak_memory(),
+    }
+    return result
+
+
+def transcribe_asset(
+    root: Path, asset: dict, model: Path, start: float, duration: float, hotwords: Path | None
+) -> dict:
+    media = checked_asset_path(root, asset)
+    offset = asset.get("source_offset_ms", 0)
+    result = transcribe(media, model, start, duration, hotwords, source_offset_ms=offset)
+    source_start = offset + round(start * 1000)
+    result["provenance"] = {
+        "schema_version": 1,
+        "media_asset_id": asset["asset_id"],
+        "media_sha256": asset["sha256"],
+        "source_id": asset["source_id"],
+        "usage_rights": asset["usage_rights"],
+        "source_start_ms": source_start,
+        "source_end_ms": source_start + round(result["metrics"]["audio_seconds"] * 1000),
+        "model": model.name,
+        "model_config_sha256": asset_digest(model / "config.json"),
+        "language": "zh",
+        "start_seconds": start,
+        "hotwords": hotwords is not None,
+        "hotwords_sha256": asset_digest(hotwords) if hotwords else None,
     }
     return result
 
@@ -95,9 +138,6 @@ def main() -> None:
     asset = next((item for item in assets if item["asset_id"] == args.asset_id), None)
     if not asset or asset["kind"] != "media":
         raise ValueError("register the permitted source material as a local media asset first")
-    media = (root / asset["path"]).resolve()
-    if not media.is_relative_to(root / "l0/files") or asset_digest(media) != asset["sha256"]:
-        raise ValueError("media asset path or hash mismatch")
     model = args.model.resolve(strict=True)
     if not model.is_dir() or not (model / "config.json").is_file():
         raise ValueError("use a local MLX Whisper model directory")
@@ -106,22 +146,8 @@ def main() -> None:
     output = directory / (args.run + ".json")
     if output.exists():
         raise ValueError("choose a new run name to preserve original transcripts")
-    result = transcribe(
-        media,
-        model,
-        args.start,
-        args.duration,
-        ROOT / "sources/hotwords.txt" if args.use_hotwords else None,
-    )
-    result["provenance"] = {
-        "media_asset_id": asset["asset_id"],
-        "source_id": asset["source_id"],
-        "model": model.name,
-        "model_config_sha256": asset_digest(model / "config.json"),
-        "language": "zh",
-        "start_seconds": args.start,
-        "hotwords": args.use_hotwords,
-    }
+    hotwords = ROOT / "sources/hotwords.txt" if args.use_hotwords else None
+    result = transcribe_asset(root, asset, model, args.start, args.duration, hotwords)
     with open(
         output, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)
     ) as handle:

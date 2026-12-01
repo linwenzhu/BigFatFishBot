@@ -14,6 +14,8 @@
     "session_id": {"type": "string", "minLength": 1},
     "source_type": {"enum": ["official_text", "official_video", "official_replay", "third_party_recording", "third_party_clip", "fan_reference", "ai_summary", "unclassified"]},
     "asset_id": {"type": "string"},
+    "media_asset_id": {"type": ["string", "null"]},
+    "session_offset_ms": {"type": "integer", "minimum": 0},
     "start_ms": {"type": ["integer", "null"], "minimum": 0},
     "observed_at_ms": {"type": ["integer", "null"], "minimum": 0},
     "end_ms": {"type": ["integer", "null"], "minimum": 1},

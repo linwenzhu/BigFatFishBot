@@ -1,0 +1,1068 @@
+{
+  "groups": {
+    "energy": {
+      "1": {
+        "emoji_codepoints": 2,
+        "emoji_records": 2,
+        "exclamations": 2,
+        "independent_sessions": 6,
+        "meow_per_thousand_nonspace_chars": 41.67,
+        "meow_positions": {
+          "before_boundary_or_emoji": 3,
+          "within_text": 1
+        },
+        "nonspace_characters": 96,
+        "particle_lexical_hits": {
+          "喵": 4
+        },
+        "questions": 0,
+        "records": 6,
+        "records_by_meow_count": {
+          "0": 2,
+          "1": 4
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "11": 1,
+          "13": 1,
+          "22": 1,
+          "33": 1,
+          "8": 1,
+          "9": 1
+        },
+        "sentence_count": 6,
+        "timed_speech_ms": 0
+      },
+      "2": {
+        "emoji_codepoints": 5,
+        "emoji_records": 4,
+        "exclamations": 1,
+        "independent_sessions": 3,
+        "meow_per_thousand_nonspace_chars": 48.39,
+        "meow_positions": {
+          "before_boundary_or_emoji": 3
+        },
+        "nonspace_characters": 62,
+        "particle_lexical_hits": {
+          "喵": 3
+        },
+        "questions": 0,
+        "records": 4,
+        "records_by_meow_count": {
+          "0": 1,
+          "1": 3
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "taffy": 2
+        },
+        "sentence_char_lengths": {
+          "11": 1,
+          "15": 1,
+          "18": 2
+        },
+        "sentence_count": 4,
+        "timed_speech_ms": 0
+      },
+      "3": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 1,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 74.07,
+        "meow_positions": {
+          "before_boundary_or_emoji": 2
+        },
+        "nonspace_characters": 27,
+        "particle_lexical_hits": {
+          "喵": 2
+        },
+        "questions": 0,
+        "records": 2,
+        "records_by_meow_count": {
+          "1": 2
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "塔菲": 1,
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "19": 1,
+          "8": 1
+        },
+        "sentence_count": 2,
+        "timed_speech_ms": 0
+      },
+      "None": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 0,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 0.0,
+        "meow_positions": {},
+        "nonspace_characters": 27,
+        "particle_lexical_hits": {},
+        "questions": 0,
+        "records": 3,
+        "records_by_meow_count": {
+          "0": 3
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "12": 1,
+          "6": 1,
+          "9": 1
+        },
+        "sentence_count": 3,
+        "timed_speech_ms": 0
+      }
+    },
+    "medium": {
+      "post_excerpt": {
+        "emoji_codepoints": 5,
+        "emoji_records": 4,
+        "exclamations": 3,
+        "independent_sessions": 7,
+        "meow_per_thousand_nonspace_chars": 54.69,
+        "meow_positions": {
+          "before_boundary_or_emoji": 7
+        },
+        "nonspace_characters": 128,
+        "particle_lexical_hits": {
+          "喵": 7
+        },
+        "questions": 0,
+        "records": 8,
+        "records_by_meow_count": {
+          "0": 1,
+          "1": 7
+        },
+        "repetition_candidate_records": 2,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "塔菲": 1,
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "11": 2,
+          "15": 1,
+          "19": 1,
+          "22": 1,
+          "33": 1,
+          "8": 1,
+          "9": 1
+        },
+        "sentence_count": 8,
+        "timed_speech_ms": 0
+      },
+      "publication_title": {
+        "emoji_codepoints": 3,
+        "emoji_records": 3,
+        "exclamations": 1,
+        "independent_sessions": 5,
+        "meow_per_thousand_nonspace_chars": 31.75,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1,
+          "within_text": 1
+        },
+        "nonspace_characters": 63,
+        "particle_lexical_hits": {
+          "喵": 2
+        },
+        "questions": 0,
+        "records": 5,
+        "records_by_meow_count": {
+          "0": 3,
+          "1": 2
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "13": 1,
+          "18": 2,
+          "6": 1,
+          "8": 1
+        },
+        "sentence_count": 5,
+        "timed_speech_ms": 0
+      },
+      "speech": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 0,
+        "independent_sessions": 0,
+        "meow_per_thousand_nonspace_chars": null,
+        "meow_positions": {},
+        "nonspace_characters": 0,
+        "particle_lexical_hits": {},
+        "questions": 0,
+        "records": 0,
+        "records_by_meow_count": {},
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {},
+        "sentence_count": 0,
+        "timed_speech_ms": 0
+      },
+      "visual_caption": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 0.0,
+        "meow_positions": {},
+        "nonspace_characters": 21,
+        "particle_lexical_hits": {},
+        "questions": 0,
+        "records": 2,
+        "records_by_meow_count": {
+          "0": 2
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "12": 1,
+          "9": 1
+        },
+        "sentence_count": 2,
+        "timed_speech_ms": 0
+      }
+    },
+    "period": {
+      "early": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 0.0,
+        "meow_positions": {},
+        "nonspace_characters": 6,
+        "particle_lexical_hits": {},
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "0": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "6": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "recent": {
+        "emoji_codepoints": 4,
+        "emoji_records": 4,
+        "exclamations": 1,
+        "independent_sessions": 6,
+        "meow_per_thousand_nonspace_chars": 34.88,
+        "meow_positions": {
+          "before_boundary_or_emoji": 2,
+          "within_text": 1
+        },
+        "nonspace_characters": 86,
+        "particle_lexical_hits": {
+          "喵": 3
+        },
+        "questions": 0,
+        "records": 7,
+        "records_by_meow_count": {
+          "0": 4,
+          "1": 3
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "塔菲": 2
+        },
+        "sentence_char_lengths": {
+          "12": 1,
+          "13": 1,
+          "18": 2,
+          "8": 2,
+          "9": 1
+        },
+        "sentence_count": 7,
+        "timed_speech_ms": 0
+      },
+      "unknown": {
+        "emoji_codepoints": 4,
+        "emoji_records": 3,
+        "exclamations": 3,
+        "independent_sessions": 6,
+        "meow_per_thousand_nonspace_chars": 50.0,
+        "meow_positions": {
+          "before_boundary_or_emoji": 6
+        },
+        "nonspace_characters": 120,
+        "particle_lexical_hits": {
+          "喵": 6
+        },
+        "questions": 0,
+        "records": 7,
+        "records_by_meow_count": {
+          "0": 1,
+          "1": 6
+        },
+        "repetition_candidate_records": 2,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "11": 2,
+          "15": 1,
+          "19": 1,
+          "22": 1,
+          "33": 1,
+          "9": 1
+        },
+        "sentence_count": 7,
+        "timed_speech_ms": 0
+      }
+    },
+    "scene": {
+      "casual_chat": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 45.45,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 22,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {
+          "taffy": 1
+        },
+        "sentence_char_lengths": {
+          "22": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "gaming": {
+        "emoji_codepoints": 2,
+        "emoji_records": 2,
+        "exclamations": 1,
+        "independent_sessions": 5,
+        "meow_per_thousand_nonspace_chars": 22.47,
+        "meow_positions": {
+          "before_boundary_or_emoji": 2
+        },
+        "nonspace_characters": 89,
+        "particle_lexical_hits": {
+          "喵": 2
+        },
+        "questions": 0,
+        "records": 6,
+        "records_by_meow_count": {
+          "0": 4,
+          "1": 2
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "12": 1,
+          "18": 1,
+          "33": 1,
+          "8": 1,
+          "9": 2
+        },
+        "sentence_count": 6,
+        "timed_speech_ms": 0
+      },
+      "initiative": {
+        "emoji_codepoints": 2,
+        "emoji_records": 1,
+        "exclamations": 0,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 43.48,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 23,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 2,
+        "records_by_meow_count": {
+          "0": 1,
+          "1": 1
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "15": 1,
+          "8": 1
+        },
+        "sentence_count": 2,
+        "timed_speech_ms": 0
+      },
+      "performance": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 3,
+        "independent_sessions": 3,
+        "meow_per_thousand_nonspace_chars": 62.5,
+        "meow_positions": {
+          "before_boundary_or_emoji": 3
+        },
+        "nonspace_characters": 48,
+        "particle_lexical_hits": {
+          "喵": 3
+        },
+        "questions": 0,
+        "records": 3,
+        "records_by_meow_count": {
+          "1": 3
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "taffy": 1,
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "11": 1,
+          "18": 1,
+          "19": 1
+        },
+        "sentence_count": 3,
+        "timed_speech_ms": 0
+      },
+      "playful": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 0,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 52.63,
+        "meow_positions": {
+          "within_text": 1
+        },
+        "nonspace_characters": 19,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 2,
+        "records_by_meow_count": {
+          "0": 1,
+          "1": 1
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "13": 1,
+          "6": 1
+        },
+        "sentence_count": 2,
+        "timed_speech_ms": 0
+      },
+      "storytelling": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 90.91,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 11,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "11": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      }
+    },
+    "source_type": {
+      "official_text": {
+        "emoji_codepoints": 4,
+        "emoji_records": 3,
+        "exclamations": 2,
+        "independent_sessions": 5,
+        "meow_per_thousand_nonspace_chars": 45.87,
+        "meow_positions": {
+          "before_boundary_or_emoji": 5
+        },
+        "nonspace_characters": 109,
+        "particle_lexical_hits": {
+          "喵": 5
+        },
+        "questions": 0,
+        "records": 6,
+        "records_by_meow_count": {
+          "0": 1,
+          "1": 5
+        },
+        "repetition_candidate_records": 2,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "11": 1,
+          "15": 1,
+          "19": 1,
+          "22": 1,
+          "33": 1,
+          "9": 1
+        },
+        "sentence_count": 6,
+        "timed_speech_ms": 0
+      },
+      "official_video": {
+        "emoji_codepoints": 4,
+        "emoji_records": 4,
+        "exclamations": 2,
+        "independent_sessions": 8,
+        "meow_per_thousand_nonspace_chars": 38.83,
+        "meow_positions": {
+          "before_boundary_or_emoji": 3,
+          "within_text": 1
+        },
+        "nonspace_characters": 103,
+        "particle_lexical_hits": {
+          "喵": 4
+        },
+        "questions": 0,
+        "records": 9,
+        "records_by_meow_count": {
+          "0": 5,
+          "1": 4
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "塔菲": 2
+        },
+        "sentence_char_lengths": {
+          "11": 1,
+          "12": 1,
+          "13": 1,
+          "18": 2,
+          "6": 1,
+          "8": 2,
+          "9": 1
+        },
+        "sentence_count": 9,
+        "timed_speech_ms": 0
+      }
+    },
+    "split": {
+      "development": {
+        "emoji_codepoints": 8,
+        "emoji_records": 7,
+        "exclamations": 4,
+        "independent_sessions": 13,
+        "meow_per_thousand_nonspace_chars": 42.45,
+        "meow_positions": {
+          "before_boundary_or_emoji": 8,
+          "within_text": 1
+        },
+        "nonspace_characters": 212,
+        "particle_lexical_hits": {
+          "喵": 9
+        },
+        "questions": 0,
+        "records": 15,
+        "records_by_meow_count": {
+          "0": 6,
+          "1": 9
+        },
+        "repetition_candidate_records": 3,
+        "self_reference_lexical_hits": {
+          "taffy": 4,
+          "塔菲": 2,
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "11": 2,
+          "12": 1,
+          "13": 1,
+          "15": 1,
+          "18": 2,
+          "19": 1,
+          "22": 1,
+          "33": 1,
+          "6": 1,
+          "8": 2,
+          "9": 2
+        },
+        "sentence_count": 15,
+        "timed_speech_ms": 0
+      }
+    },
+    "topics": {
+      "birthday": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 1,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 55.56,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 18,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {
+          "taffy": 1
+        },
+        "sentence_char_lengths": {
+          "18": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "community": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 1,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 90.91,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 11,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "11": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "early-clip": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 0.0,
+        "meow_positions": {},
+        "nonspace_characters": 6,
+        "particle_lexical_hits": {},
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "0": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "6": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "games": {
+        "emoji_codepoints": 2,
+        "emoji_records": 2,
+        "exclamations": 1,
+        "independent_sessions": 5,
+        "meow_per_thousand_nonspace_chars": 22.47,
+        "meow_positions": {
+          "before_boundary_or_emoji": 2
+        },
+        "nonspace_characters": 89,
+        "particle_lexical_hits": {
+          "喵": 2
+        },
+        "questions": 0,
+        "records": 6,
+        "records_by_meow_count": {
+          "0": 4,
+          "1": 2
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {
+          "taffy": 2,
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "12": 1,
+          "18": 1,
+          "33": 1,
+          "8": 1,
+          "9": 2
+        },
+        "sentence_count": 6,
+        "timed_speech_ms": 0
+      },
+      "giveaway": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 111.11,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 9,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "9": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "horror": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 1,
+        "independent_sessions": 3,
+        "meow_per_thousand_nonspace_chars": 16.13,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 62,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 4,
+        "records_by_meow_count": {
+          "0": 3,
+          "1": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {
+          "taffy": 1,
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "12": 1,
+          "33": 1,
+          "8": 1,
+          "9": 1
+        },
+        "sentence_count": 4,
+        "timed_speech_ms": 0
+      },
+      "meme": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 76.92,
+        "meow_positions": {
+          "within_text": 1
+        },
+        "nonspace_characters": 13,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "13": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "new-outfit": {
+        "emoji_codepoints": 3,
+        "emoji_records": 2,
+        "exclamations": 1,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 66.67,
+        "meow_positions": {
+          "before_boundary_or_emoji": 3
+        },
+        "nonspace_characters": 45,
+        "particle_lexical_hits": {
+          "喵": 3
+        },
+        "questions": 0,
+        "records": 3,
+        "records_by_meow_count": {
+          "1": 3
+        },
+        "repetition_candidate_records": 2,
+        "self_reference_lexical_hits": {
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "11": 1,
+          "15": 1,
+          "19": 1
+        },
+        "sentence_count": 3,
+        "timed_speech_ms": 0
+      },
+      "promotion": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 1,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 52.63,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 19,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "永雏塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "19": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "schedule": {
+        "emoji_codepoints": 3,
+        "emoji_records": 2,
+        "exclamations": 0,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 54.05,
+        "meow_positions": {
+          "before_boundary_or_emoji": 2
+        },
+        "nonspace_characters": 37,
+        "particle_lexical_hits": {
+          "喵": 2
+        },
+        "questions": 0,
+        "records": 2,
+        "records_by_meow_count": {
+          "1": 2
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "taffy": 1
+        },
+        "sentence_char_lengths": {
+          "15": 1,
+          "22": 1
+        },
+        "sentence_count": 2,
+        "timed_speech_ms": 0
+      },
+      "school": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 0,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 0.0,
+        "meow_positions": {},
+        "nonspace_characters": 8,
+        "particle_lexical_hits": {},
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "0": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "8": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "self-introduction": {
+        "emoji_codepoints": 0,
+        "emoji_records": 0,
+        "exclamations": 1,
+        "independent_sessions": 1,
+        "meow_per_thousand_nonspace_chars": 90.91,
+        "meow_positions": {
+          "before_boundary_or_emoji": 1
+        },
+        "nonspace_characters": 11,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 1,
+        "records_by_meow_count": {
+          "1": 1
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {},
+        "sentence_char_lengths": {
+          "11": 1
+        },
+        "sentence_count": 1,
+        "timed_speech_ms": 0
+      },
+      "self-reaction": {
+        "emoji_codepoints": 2,
+        "emoji_records": 2,
+        "exclamations": 0,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 60.61,
+        "meow_positions": {
+          "before_boundary_or_emoji": 2
+        },
+        "nonspace_characters": 33,
+        "particle_lexical_hits": {
+          "喵": 2
+        },
+        "questions": 0,
+        "records": 2,
+        "records_by_meow_count": {
+          "1": 2
+        },
+        "repetition_candidate_records": 0,
+        "self_reference_lexical_hits": {
+          "taffy": 1
+        },
+        "sentence_char_lengths": {
+          "11": 1,
+          "22": 1
+        },
+        "sentence_count": 2,
+        "timed_speech_ms": 0
+      },
+      "short-video": {
+        "emoji_codepoints": 1,
+        "emoji_records": 1,
+        "exclamations": 0,
+        "independent_sessions": 2,
+        "meow_per_thousand_nonspace_chars": 47.62,
+        "meow_positions": {
+          "within_text": 1
+        },
+        "nonspace_characters": 21,
+        "particle_lexical_hits": {
+          "喵": 1
+        },
+        "questions": 0,
+        "records": 2,
+        "records_by_meow_count": {
+          "0": 1,
+          "1": 1
+        },
+        "repetition_candidate_records": 1,
+        "self_reference_lexical_hits": {
+          "塔菲": 1
+        },
+        "sentence_char_lengths": {
+          "13": 1,
+          "8": 1
+        },
+        "sentence_count": 2,
+        "timed_speech_ms": 0
+      }
+    }
+  },
+  "scope": "verified target speaker, regular form; development sessions only",
+  "total": {
+    "emoji_codepoints": 8,
+    "emoji_records": 7,
+    "exclamations": 4,
+    "independent_sessions": 13,
+    "meow_per_thousand_nonspace_chars": 42.45,
+    "meow_positions": {
+      "before_boundary_or_emoji": 8,
+      "within_text": 1
+    },
+    "nonspace_characters": 212,
+    "particle_lexical_hits": {
+      "喵": 9
+    },
+    "questions": 0,
+    "records": 15,
+    "records_by_meow_count": {
+      "0": 6,
+      "1": 9
+    },
+    "repetition_candidate_records": 3,
+    "self_reference_lexical_hits": {
+      "taffy": 4,
+      "塔菲": 2,
+      "永雏塔菲": 1
+    },
+    "sentence_char_lengths": {
+      "11": 2,
+      "12": 1,
+      "13": 1,
+      "15": 1,
+      "18": 2,
+      "19": 1,
+      "22": 1,
+      "33": 1,
+      "6": 1,
+      "8": 2,
+      "9": 2
+    },
+    "sentence_count": 15,
+    "timed_speech_ms": 0
+  }
+}
