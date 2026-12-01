@@ -10,6 +10,7 @@
 - [公开统计](analysis/style-statistics.json)、[单独导出的开发集统计](analysis/development-statistics.json)、[开发集代表样本指针](analysis/representative-index.jsonl)、[场次划分](evaluation/split.jsonl)、[留出集指针](evaluation/holdout-index.jsonl)仅提供聚合数字或索引。
 - [语料质量](../../docs/research/taffy/corpus-report.md)、[来源可达性](../../docs/research/taffy/source-inventory.md)、[转写实验](../../docs/research/taffy/transcription-report.md)、[基础语言分析](../../docs/research/taffy/style-statistics.md)。
 - [第二轮真实语料审计](../../docs/research/taffy/round-2.md)记录本机下载的 1,857 条录音和同源字幕、双模型对照及人工听校状态。录音、字幕正文和依据可在私有目录的 `round2` 子目录核对。
+- [第三方资源与语料补充](../../docs/research/taffy/supplement-resources.md)记录新增 WAV、周年 SC 互动候选、游戏画面字幕和语音盒。有 [补充来源清单](sources/supplement-sources.jsonl)和[实际聚合统计](analysis/supplement-statistics.json)。完整记录位于私有目录 `supplement`。
 
 ## 在许可范围内采集
 

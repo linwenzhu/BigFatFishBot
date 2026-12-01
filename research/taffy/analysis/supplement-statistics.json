@@ -1,0 +1,142 @@
+{
+  "anniversary_sc": {
+    "confidence": {
+      "high_text_link": 44,
+      "medium_text_link": 5
+    },
+    "export_rows": 74,
+    "independently_listened_pairs": 0,
+    "matches": 49,
+    "nominal_negative_quote_offset_count": 12,
+    "nominal_offset_max_ms": 426714,
+    "nominal_offset_min_ms": -31118,
+    "source_first_beijing": "2025-06-26T21:18:43+08:00",
+    "source_last_beijing": "2025-06-26T22:55:07+08:00",
+    "source_sha256": "e7d1e8da2e3d3ff0cc2bc08eb24fcc52baf60f109c986d22f1145b5ba85155b7",
+    "text_crosschecked_dialogues": 5,
+    "with_following_response_candidates": 47
+  },
+  "baseline_commit": "5705ba2",
+  "bilibili": {
+    "clips": [
+      {
+        "accepted_raw_ocr_observations": 23,
+        "clip": "BV17G411Y7ZB",
+        "decoded_asr_seconds": 120.002,
+        "distinct_normalized_ocr_candidates": 20,
+        "duration_seconds": 120.566,
+        "nominal_start_seconds": 180,
+        "part": 1,
+        "raw_machine_segments": 29,
+        "sha256": "3bfa1ee36bae13a1de8f320843984ee6d7e357ac07d90889324ea234b8e4aa3f",
+        "source_url": "https://www.bilibili.com/video/BV17G411Y7ZB/",
+        "title": "8番出口",
+        "visually_crosschecked": 6
+      },
+      {
+        "accepted_raw_ocr_observations": 20,
+        "clip": "BV1b3h7zoERK",
+        "decoded_asr_seconds": 120.0,
+        "distinct_normalized_ocr_candidates": 15,
+        "duration_seconds": 120.0,
+        "nominal_start_seconds": 360,
+        "part": 1,
+        "raw_machine_segments": 22,
+        "sha256": "0f58c6ba71b8d19270cae3ac22e90b177ce565de53c272c54ae67b11a858fc80",
+        "source_url": "https://www.bilibili.com/video/BV1b3h7zoERK/",
+        "title": "魔法少女的魔女审判 P1",
+        "visually_crosschecked": 6
+      },
+      {
+        "accepted_raw_ocr_observations": 45,
+        "clip": "BV1uU5J6GEPT",
+        "decoded_asr_seconds": 120.011,
+        "distinct_normalized_ocr_candidates": 36,
+        "duration_seconds": 120.010667,
+        "nominal_start_seconds": 180,
+        "part": 1,
+        "raw_machine_segments": 55,
+        "sha256": "c877fe955a77e86ac0b33acdc707fde1bb774b17685cf77f807f5f928d342538",
+        "source_url": "https://www.bilibili.com/video/BV1uU5J6GEPT/",
+        "title": "恶意",
+        "visually_crosschecked": 6
+      },
+      {
+        "accepted_raw_ocr_observations": 40,
+        "clip": "BV1b3h7zoERK-p51-tail",
+        "decoded_asr_seconds": 0,
+        "distinct_normalized_ocr_candidates": 33,
+        "duration_seconds": 120.016054,
+        "nominal_start_seconds": 1511,
+        "part": 51,
+        "raw_machine_segments": 0,
+        "sha256": "7761a0678b8e61af47654d198568e4ab0def6366f3da148a43b62d2b9e777a94",
+        "source_url": "https://www.bilibili.com/video/BV1b3h7zoERK/?p=51",
+        "title": "魔法少女的魔女审判 P51 完结+玩后杂谈",
+        "visually_crosschecked": 6
+      }
+    ],
+    "container_seconds": 480.593,
+    "count_distinct_publications": 3,
+    "count_media_assets": 4,
+    "ocr_candidates": 104,
+    "visually_crosschecked": 24
+  },
+  "independently_listened_spoken_records": 0,
+  "original_2021_holdout_untouched": true,
+  "original_development_corpus_untouched": true,
+  "release_date": "2026-12-01",
+  "sources_indexed": 23,
+  "third_party_persona": {
+    "independent_open_source_family_count": 1,
+    "third_party_model_chat_samples": 0
+  },
+  "xiaofei": {
+    "button_labels": 50,
+    "decoded_public_voicebox_audio": 8,
+    "decoded_seconds": 27.491,
+    "exact_normalized_label_matches": 0,
+    "labels_by_category": {
+      "laughter": 1,
+      "mock_complaint": 9,
+      "music_or_performance_pending": 9,
+      "other_highlight": 16,
+      "playful_promotion": 8,
+      "punchline": 4,
+      "question": 3
+    }
+  },
+  "xzjosh_archive": {
+    "archive_entries": 934,
+    "archive_size": 322066266,
+    "asr": {
+      "asr_seconds": 252.99,
+      "asr_timed_cues": 1879,
+      "clips_with_asr_cues": 872,
+      "cross_clip_cues_excluded_from_clip_assignments": 209,
+      "processed_clips": 933,
+      "source_audio_seconds": 5456.539,
+      "windows": 61
+    },
+    "audio_files": 933,
+    "caption_files": 0,
+    "duration_max_seconds": 13.81,
+    "duration_min_seconds": 1.12,
+    "duration_seconds": 5456.539,
+    "exact_normalized_pcm_hf_matches": 0,
+    "exact_raw_hf_matches": 0,
+    "filename_groups": {
+      "Taffy": 573,
+      "t2~1": 360
+    },
+    "format_channel_width_rate": {
+      "1-2-44100": 933
+    },
+    "public_commit_utc": "2023-12-11T06:50:34+00:00",
+    "sha256": "7690a67b5e72d7d8ab2f04b95678ee872d13dc7ca571bf6c097a47e57c6ec080",
+    "uncompressed_bytes": 481307774,
+    "upload_commit": "92f7bdf885a4ce3a129a1468e13f0d2b695e24a9",
+    "verified_spoken_records": 0,
+    "within_archive_pcm_exact_duplicates": 0
+  }
+}
