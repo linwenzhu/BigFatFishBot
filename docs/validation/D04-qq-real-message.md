@@ -38,3 +38,7 @@ uv run --locked python scripts/qq_onebot_probe.py \
 ```
 
 探针退出码为 0 表示两位的 API 都确认受理，启用主动测试时还要求该请求得到 API 确认。报告始终要求人工确认手机送达。测试使用新的报告路径，保留前一轮作为证据。
+
+## 第二轮真机准入复核
+
+LLBot ARM64 Linux CLI、官方 Docker 安装器、NTQQ npm 包和 Yogurt build 263 的两份 ARM64 归档及 JVM JAR 均完成校验或静态检查。本机在只读、无网络、无宿主挂载的官方 ARM64 Node 镜像中实际确认 glibc 2.36 和 N-API 10。普通 QQ 登录和真实手机收发仍为 0/2。此次无新增模拟功能，继续使用既有探针。可部署条件、认证数据流与替代路径见 [R04 第二轮证据](../research/R04-qq-personal-account.md#第二轮--linux-arm64-发行件认证链和备用路线) 和 [官方机器人沙箱验收计划](D04-official-qq-sandbox.md)。
