@@ -1,0 +1,266 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox, ElNotification } from 'element-plus'
+import { ApiError, request } from './api'
+import type { Event, Overview, Persona, Task, Usage, User } from './api'
+
+const nav = [
+  ['overview', '运行总览', '◫'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
+  ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['events', '操作日志', '☷'],
+]
+const titles: Record<string, string> = {
+  overview: '运行总览', users: '用户管理', personas: '人格管理',
+  tasks: '消息任务', usage: '费用与记忆', events: '操作日志',
+}
+const channels: Record<string, string> = { qq: 'QQ', ilink: '微信 iLink', unknown: '未标记' }
+const states: Record<string, string> = {
+  pending: '待审批', allowed: '已批准', blocked: '已封禁', received: '已入站',
+  processing: '处理中', completed: '已完成', failed: '失败', unknown: '结果未知', cancelled: '已取消',
+  ready: '待发', sending: '发送中', accepted: '接口受理', rejected: '已拒绝',
+}
+const route = useRoute()
+const router = useRouter()
+const page = computed(() => String(route.name || 'overview'))
+const ready = ref(false)
+const loading = ref(false)
+const error = ref('')
+const password = ref('')
+const overview = ref<Overview>()
+const userRows = ref<User[]>([])
+const personaRows = ref<Persona[]>([])
+const taskRows = ref<Task[]>([])
+const events = ref<Event[]>([])
+const usage = ref<Usage>()
+const days = ref('1')
+const channelFilter = ref('')
+const stateFilter = ref('')
+const userOffset = ref(0)
+const grantPersona = ref('')
+let requestSequence = 0
+const successful = computed(() => overview.value?.tasks.filter(row => row[1] === 'completed').reduce((a, b) => a + b[2], 0) ?? 0)
+const total = computed(() => overview.value?.tasks.reduce((a, b) => a + b[2], 0) ?? 0)
+
+const money = (micros: number) => '$' + (micros / 1_000_000).toFixed(4)
+const time = (seconds: number) => new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+}).format(seconds * 1000)
+
+async function load() {
+  if (!ready.value) return
+  const ticket = ++requestSequence
+  loading.value = true
+  error.value = ''
+  try {
+    const next = await request<Overview>('overview')
+    if (ticket !== requestSequence) return
+    overview.value = next
+    if (page.value === 'users') {
+      const filter = new URLSearchParams({ offset: String(userOffset.value) })
+      if (channelFilter.value) filter.set('channel', channelFilter.value)
+      if (stateFilter.value) filter.set('state', stateFilter.value)
+      userRows.value = await request<User[]>('users?' + filter)
+      personaRows.value = await request<Persona[]>('personas')
+    }
+    if (page.value === 'personas') personaRows.value = await request<Persona[]>('personas')
+    if (page.value === 'tasks') taskRows.value = await request<Task[]>('tasks')
+    if (page.value === 'events') events.value = await request<Event[]>('events')
+    if (page.value === 'usage') usage.value = await request<Usage>('usage?days=' + days.value)
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      ready.value = false
+      await router.replace('/login')
+    } else error.value = e instanceof Error ? e.message : '管理接口暂时不可用'
+  } finally {
+    if (ticket === requestSequence) loading.value = false
+  }
+}
+
+async function login() {
+  loading.value = true
+  error.value = ''
+  try {
+    await request('login', { credential: password.value })
+    password.value = ''
+    ready.value = true
+    await router.replace('/overview')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '登录失败'
+  } finally { loading.value = false }
+}
+
+async function logout() {
+  try { await request('logout', {}) } catch { /* local logout still hides the dashboard */ }
+  ready.value = false
+  await router.replace('/login')
+}
+
+async function operation(action: string, user = '', persona = '', version?: number, task = '') {
+  if ((['grant', 'revoke', 'enable', 'disable', 'rollback'].includes(action)) && !persona) {
+    ElNotification.warning('请先选择人格')
+    return
+  }
+  try {
+    await ElMessageBox.confirm('确认执行这项管理操作？', '确认操作', {
+      confirmButtonText: '确认执行', cancelButtonText: '取消', type: 'warning',
+    })
+    const body = { action, user, persona, version, task }
+    const token = await request<{ confirmation: string }>('confirmation', body)
+    await request('operations', { ...body, confirmation: token.confirmation })
+    ElNotification.success('操作已保存')
+    await load()
+  } catch (e) {
+    if (e instanceof Error) ElNotification.error(e.message)
+  }
+}
+
+async function rollback(persona: string) {
+  try {
+    const result: unknown = await ElMessageBox.prompt('输入服务端已审核的配置版本号', '回滚人格', {
+      inputPattern: /^[1-9][0-9]{0,3}$/, inputErrorMessage: '请输入有效版本',
+      confirmButtonText: '继续', cancelButtonText: '取消',
+    })
+    if (result && typeof result === 'object' && 'value' in result) await operation('rollback', '', persona, Number(result.value))
+  } catch { /* The author closed the prompt. */ }
+}
+
+onMounted(async () => {
+  try {
+    await request('session')
+    ready.value = true
+    if (!titles[page.value]) await router.replace('/overview')
+    else await load()
+  } catch {
+    await router.replace('/login')
+  }
+})
+watch(() => route.name, () => { if (ready.value) void load() })
+watch(days, () => { void load() })
+watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
+</script>
+
+<template>
+  <main v-if="!ready" class="login">
+    <form class="sheet login-card" @submit.prevent="login">
+      <span class="logo">◒</span>
+      <h1>大肥鱼管理台</h1>
+      <label for="admin-credential">管理凭证</label>
+      <el-input id="admin-credential" v-model="password" type="password" autocomplete="current-password" />
+      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <el-button type="primary" native-type="submit" :loading="loading">登录</el-button>
+    </form>
+  </main>
+  <div v-else class="layout">
+    <aside class="sidebar">
+      <RouterLink class="brand" to="/overview"><span class="logo">◒</span> 大肥鱼管理台</RouterLink>
+      <nav>
+        <RouterLink v-for="[key, title, icon] in nav" :key="key" :to="'/' + key">
+          <span aria-hidden="true">{{ icon }}</span>{{ title }}
+        </RouterLink>
+      </nav>
+      <button class="exit" @click="logout">退出登录</button>
+    </aside>
+    <main class="workspace" v-loading="loading">
+      <header><div><h1>{{ titles[page] }}</h1></div><el-button @click="load">刷新</el-button></header>
+      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <template v-if="page === 'overview' && overview">
+        <section class="status-grid">
+          <div class="sheet service"><div><strong>统一 Core</strong><small>SQLite V{{ overview.database }}</small></div><span class="dot" :class="{ on: overview.ready }"></span></div>
+          <div v-for="key in ['ilink', 'qq']" :key="key" class="sheet service">
+            <div><strong>{{ channels[key] }}</strong><small>{{ overview.channels[key]?.last ? time(overview.channels[key].last!) : '暂无心跳' }}</small></div>
+            <span class="dot" :class="{ on: overview.channels[key]?.online }"></span>
+          </div>
+        </section>
+        <section class="metric-grid">
+          <article class="sheet metric"><small>用户总数</small><strong>{{ overview.users }}</strong><span>已审批 {{ overview.approved }}</span></article>
+          <article class="sheet metric"><small>保留的消息任务</small><strong>{{ total }}</strong><span>已完成 {{ successful }}</span></article>
+          <article class="sheet metric"><small>今日模型估算</small><strong>{{ money(overview.model.micros) }}</strong><span>{{ overview.model.requests }} 次 · P95 {{ overview.model_latency.p95 ?? '—' }}<template v-if="overview.model_latency.p95"> ms</template></span></article>
+          <article class="sheet metric"><small>今日联网费用</small><strong>{{ money(overview.network.micros) }}</strong><span>{{ overview.network.requests }} 次尝试</span></article>
+        </section>
+        <section class="sheet details"><h2>消息状态</h2>
+          <div v-if="!total" class="empty">暂无消息任务</div>
+          <div v-for="row in overview.tasks" :key="row.join('-')" class="distribution">
+            <span>{{ channels[row[0]] || row[0] }} · {{ states[row[1]] || row[1] }}</span>
+            <el-progress :percentage="Math.round(row[2] / total * 100)" :show-text="false" />
+            <strong>{{ row[2] }}</strong>
+          </div>
+        </section>
+      </template>
+      <section v-if="page === 'users'" class="sheet details">
+        <div class="filters">
+          <el-select v-model="channelFilter" aria-label="筛选渠道" class="filter">
+            <el-option label="全部渠道" value="" /><el-option label="QQ" value="qq" /><el-option label="微信 iLink" value="ilink" /><el-option label="未标记" value="unknown" />
+          </el-select>
+          <el-select v-model="stateFilter" aria-label="筛选账号状态" class="filter">
+            <el-option label="全部状态" value="" /><el-option label="待审批" value="pending" /><el-option label="已批准" value="allowed" /><el-option label="已封禁" value="blocked" />
+          </el-select>
+          <el-select v-model="grantPersona" placeholder="选择私有人格" aria-label="授权人格" class="filter">
+            <el-option v-for="p in personaRows.filter(p => p.visibility === 'private')" :key="p.id" :label="p.name" :value="p.id" />
+          </el-select>
+        </div>
+        <el-table :data="userRows" empty-text="暂无用户">
+          <el-table-column label="脱敏身份" prop="id" min-width="210" />
+          <el-table-column label="渠道" width="100"><template #default="{row}">{{ channels[row.channel] }}</template></el-table-column>
+          <el-table-column label="状态" width="100"><template #default="{row}">{{ row.admin ? '管理员' : states[row.state] }}</template></el-table-column>
+          <el-table-column label="存储同意" width="105"><template #default="{row}">{{ row.consent ? '已同意' : '待同意' }}</template></el-table-column>
+          <el-table-column label="已授权" min-width="115"><template #default="{row}">{{ row.grants.join('、') || '无' }}</template></el-table-column>
+          <el-table-column label="操作" min-width="200"><template #default="{row}">
+            <el-button v-if="!row.admin && row.state === 'pending'" link @click="operation('allow', row.id)">批准</el-button>
+            <el-button v-if="!row.admin && row.state === 'blocked'" link @click="operation('unblock', row.id)">解除封禁</el-button>
+            <el-button v-else-if="!row.admin" type="danger" link @click="operation('block', row.id)">封禁</el-button>
+            <el-button link @click="operation('grant', row.id, grantPersona)">授权</el-button>
+            <el-button link @click="operation('revoke', row.id, grantPersona)">撤销</el-button>
+          </template></el-table-column>
+        </el-table>
+        <div class="pager">
+          <el-button :disabled="userOffset === 0" @click="userOffset -= 50; load()">上一页</el-button>
+          <el-button :disabled="userRows.length < 50" @click="userOffset += 50; load()">下一页</el-button>
+        </div>
+      </section>
+      <section v-if="page === 'personas'" class="sheet details">
+        <div class="filters"><el-button @click="operation('reload')">重新加载配置</el-button></div>
+        <el-table :data="personaRows" empty-text="暂无人格">
+          <el-table-column prop="name" label="名称" min-width="150" /><el-table-column prop="id" label="人格 ID" min-width="145" />
+          <el-table-column label="版本" width="90"><template #default="{row}">v{{ row.version }}</template></el-table-column>
+          <el-table-column label="访问" width="100"><template #default="{row}">{{ row.visibility === 'public' ? '公开' : '私有' }}</template></el-table-column>
+          <el-table-column prop="granted" label="授权人数" width="110" />
+          <el-table-column label="状态" width="100"><template #default="{row}">{{ row.enabled ? '已启用' : '已停用' }}</template></el-table-column>
+          <el-table-column label="操作" min-width="155"><template #default="{row}">
+            <el-button v-if="row.id !== 'default'" link @click="operation(row.enabled ? 'disable' : 'enable', '', row.id)">{{ row.enabled ? '停用' : '启用' }}</el-button>
+            <el-button v-if="row.id !== 'default'" link @click="rollback(row.id)">回滚</el-button>
+          </template></el-table-column>
+        </el-table>
+      </section>
+      <section v-if="page === 'tasks'" class="sheet details">
+        <el-table :data="taskRows" empty-text="暂无消息任务">
+          <el-table-column prop="id" label="任务 ID" min-width="145" show-overflow-tooltip />
+          <el-table-column prop="batch" label="批次" min-width="120" show-overflow-tooltip />
+          <el-table-column prop="user" label="脱敏身份" min-width="115" show-overflow-tooltip />
+          <el-table-column label="渠道" width="90"><template #default="{row}">{{ channels[row.channel] }}</template></el-table-column>
+          <el-table-column label="状态" width="110"><template #default="{row}">{{ states[row.phase] }}</template></el-table-column>
+          <el-table-column label="创建" width="120"><template #default="{row}">{{ time(row.created) }}</template></el-table-column>
+          <el-table-column prop="attempts" label="尝试" width="75" />
+          <el-table-column label="平台回执" min-width="120"><template #default="{row}">{{ row.receipts.map((s: string) => states[s] || s).join('、') || '—' }}</template></el-table-column>
+          <el-table-column label="操作" width="100"><template #default="{row}"><el-button v-if="row.phase === 'received'" link type="danger" @click="operation('cancel', '', '', undefined, row.id)">取消</el-button></template></el-table-column>
+        </el-table>
+      </section>
+      <div v-if="page === 'usage'" class="filters">
+        <el-select v-model="days" aria-label="费用统计周期" class="filter"><el-option label="今天" value="1" /><el-option label="近 7 天" value="7" /><el-option label="近 30 天" value="30" /></el-select>
+      </div>
+      <section v-if="page === 'usage' && overview && usage" class="metric-grid">
+        <article class="sheet metric"><small>模型 Token</small><strong>{{ usage.tokens }}</strong><span>含未结算预留</span></article>
+        <article class="sheet metric"><small>模型估算</small><strong>{{ money(usage.micros) }}</strong><span>{{ usage.requests }} 次请求</span></article>
+        <article class="sheet metric"><small>联网费用</small><strong>{{ money(usage.network_micros) }}</strong><span>{{ usage.network_requests }} 次尝试</span></article>
+        <article class="sheet metric"><small>记忆记录</small><strong>{{ overview.counts.memory_items }}</strong><span>待重试归档 {{ overview.counts.archive_retry }}</span></article>
+        <article class="sheet metric"><small>质量反馈</small><strong>{{ overview.counts.quality_feedback }}</strong></article>
+      </section>
+      <section v-if="page === 'events'" class="sheet details">
+        <el-table :data="events" empty-text="暂无管理事件">
+          <el-table-column prop="action" label="操作" /><el-table-column prop="target" label="脱敏对象" />
+          <el-table-column label="结果"><template #default="{row}">{{ row.ok ? '成功' : '失败' }}</template></el-table-column>
+          <el-table-column label="时间"><template #default="{row}">{{ time(row.created) }}</template></el-table-column>
+        </el-table>
+      </section>
+    </main>
+  </div>
+</template>

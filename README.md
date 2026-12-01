@@ -30,6 +30,12 @@ uv run --locked pytest -q tests/test_unified_core_v2.py
 
 [Core 接口与数据隔离](docs/design/D05-unified-core-v2.md) · [测试与实际运行记录](docs/validation/D05-unified-core-v2.md) · [普通 QQ 备用路线实测](docs/validation/D06-qq-alternate-routes.md)
 
+### V2 发布候选与管理后台
+
+独立运行环境可通过 [QQ 后台管理](docs/design/D07-qq-integration.md) 生成 macOS LaunchAgent。Linux 使用[候选 systemd 服务](deploy/bigfatfishbot-v2@.service)。已有独立 V2 数据库可先按[迁移与回滚说明](docs/design/D09-unified-production.md)在副本上从 SQLite v9 升级至 v10。
+
+`npm --prefix web ci && npm --prefix web run build` 构建管理台。为 V2 Core 配置独立的 `BFF_V2_ADMIN_KEY`，追加 `--admin-dist /absolute/path/web/dist` 后访问 `http://127.0.0.1:8810/admin/`。管理台包含服务状态、脱敏用户、人格、任务、费用与审计。参见 [Web 验收](docs/validation/D10-admin-web.md) 和 [可靠性边界](docs/validation/D08-message-reliability.md)。
+
 ## 选择现有微信入口
 
 | 入口 | 好友如何使用 | 服务端所需 |

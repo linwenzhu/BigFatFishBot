@@ -10,3 +10,11 @@
 | S5 | SQLite 历史、摘要、偏好和用量 | 隔离、同意、删除、备份可恢复 |
 | S6 | 消息合并、分段和异常恢复 | 完整测试、静态检查和启动演练 |
 | S7 | macOS 脚本、Linux systemd、备份和运维文档 | 脚本检查及本地安装验证；实际 Linux 部署单列 |
+
+## D07–D10 · QQ 与统一 V2 发布候选
+
+- [D07 QQ 集成与后台方案](docs/design/D07-qq-integration.md) 以独立 QQ 测试账号、共享 Core 和集中手机清单为准。
+- [D08 消息可靠性](docs/design/D08-message-reliability.md) 分阶段验证去重、批次及回执，检查撤回后正文不可恢复。已受理与手机送达分别记录。
+- [D09 生产候选](docs/design/D09-unified-production.md) 先完成 v9 独立副本迁移与原版回滚，部署需作者批准。
+- [D10 Web 管理台](docs/design/D10-admin-web.md) 同源和独立管理员会话，以遮蔽后的身份操作，费用估算有明确标记。
+- 后续人工集中项为本轮费用授权、两位 QQ 用户及微信测试、独立网关重启和生产切换。参见 [候选审查](docs/validation/D07-D10-release-review.md)。

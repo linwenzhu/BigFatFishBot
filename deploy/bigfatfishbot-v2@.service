@@ -1,0 +1,23 @@
+[Unit]
+Description=BigFatFishBot V2 candidate %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bigfatfish
+Group=bigfatfish
+WorkingDirectory=/opt/bigfatfish-v2
+UMask=0077
+ExecStart=/opt/bigfatfish-v2/.venv/bin/python /opt/bigfatfish-v2/scripts/unified-ops.py --config /var/lib/bigfatfish-v2/services.json run %i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=25
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=false
+ReadWritePaths=/var/lib/bigfatfish-v2
+
+[Install]
+WantedBy=multi-user.target
