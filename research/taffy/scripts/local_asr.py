@@ -12,6 +12,21 @@ from pathlib import Path
 from taffy_corpus import ROOT, asset_digest, checked_asset_path, private_root, read_rows
 
 
+def apply_source_window(result: dict, source_start: int, source_end: int) -> None:
+    predicted, candidates = [], []
+    for segment in result["segments"]:
+        start = source_start + round(segment["start"] * 1000)
+        end = source_start + round(segment["end"] * 1000)
+        predicted.append(segment | {"start": start / 1000, "end": end / 1000})
+        clipped_start, clipped_end = max(source_start, start), min(source_end, end)
+        if clipped_start < clipped_end:
+            candidates.append(segment | {"start": clipped_start / 1000, "end": clipped_end / 1000})
+    # Keep the predictions when Whisper returns padding or reverses/collapses a timestamp.
+    if predicted != candidates:
+        result["unbounded_segments"] = predicted
+    result["segments"] = candidates
+
+
 def transcribe(
     path: Path,
     model: Path,
@@ -70,19 +85,7 @@ def transcribe(
     audio_seconds = len(audio) / 16000
     source_start = source_offset_ms + round(start * 1000)
     source_end = source_start + round(audio_seconds * 1000)
-    for segment in result["segments"]:
-        for field in ("start", "end"):
-            local_ms = round(segment[field] * 1000)
-            segment[field] = (source_start + local_ms) / 1000
-    # Whisper sometimes gives timestamps for padded silence past the decoded track.
-    # Retain its unmodified predictions for audit and expose only bounded intake cues.
-    if any(round(segment["end"] * 1000) > source_end for segment in result["segments"]):
-        result["unbounded_segments"] = [segment.copy() for segment in result["segments"]]
-        result["segments"] = [
-            segment | {"end": min(segment["end"], source_end / 1000)}
-            for segment in result["segments"]
-            if segment["start"] < source_end / 1000
-        ]
+    apply_source_window(result, source_start, source_end)
     result["metrics"] = {
         "audio_seconds": round(audio_seconds, 3),
         "decode_seconds": round(elapsed_decode, 3),

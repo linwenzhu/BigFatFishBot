@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from compare_hf_asr import compare  # noqa: E402
 from hf_voice_audit import write_window  # noqa: E402
+from local_asr import apply_source_window  # noqa: E402
 from taffy_corpus import (  # noqa: E402
     group_splits,
     overlaps,
@@ -337,3 +338,22 @@ def test_publisher_comparison_counts_a_time_pair_at_most_once():
     assert differences["timing_pairs"] == 0
     combined = split_result | {"segments": [{"start": 0, "end": 2.2}]}
     assert compare(reference, combined)["absolute_end_delta_ms"] == 200
+
+
+def test_asr_preserves_raw_reversed_and_empty_time_windows():
+    result = {
+        "text": "甲乙丙丁",
+        "segments": [
+            {"start": 0, "end": 0.4, "text": "甲"},
+            {"start": 0.5, "end": 0.4, "text": "乙"},
+            {"start": 0.5, "end": 0.5, "text": "丙"},
+            {"start": 0.7, "end": 1.1, "text": "丁"},
+        ],
+    }
+    apply_source_window(result, 6000, 7000)
+    assert [(cue["text"], cue["start"], cue["end"]) for cue in result["segments"]] == [
+        ("甲", 6.0, 6.4),
+        ("丁", 6.7, 7.0),
+    ]
+    assert [cue["text"] for cue in result["unbounded_segments"]] == list("甲乙丙丁")
+    assert result["text"] == "甲乙丙丁"
