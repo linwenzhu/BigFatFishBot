@@ -63,3 +63,11 @@ DATA_DIR="$trial/data" PERSONA_DIR="$trial/personas" AGENT_TOOLS_ENABLED=false \
 TAFFY 仍为私有人格。按作者要求，三个当时存在的用户均获授权。逐用户验证 `/personas` 可见，原人格选择、审批状态和存储同意均保留。用户可发 `/persona ace_taffy` 切换。此项核验包含真实连接和生产权限验证，真人消息收发及角色表现待体验。
 
 若只需停止 TAFFY，管理员发送 `/persona-admin disable ace_taffy`。若需回滚程序，先让统一 LaunchAgent 优雅退出并确认释放实例锁，再恢复备份中的 `previous-launchagent.plist`，将 `ace_taffy.json` 移出加载目录，启动原 LaunchAgent 并核对三路轮询。沿用当前数据库、最新游标和凭证，以保留上线后的数据。
+
+## 微信单账号回复故障（2026-12-01）
+
+北京时间 16:14 和 16:18 的测试消息均进入处理，负责人手机均未显示回复。后一次在统一 LaunchAgent 优雅重启后复现，三个账号已重新连通。负责人确认其他账号能收到回复。`/status` 不调用模型，也不走角色回复生成。
+
+诊断版 `6e33581` 通过 221 项回归后上线。在北京时间 16:22:22 的负责人探针中，腾讯 iLink `sendmessage` 返回 HTTP 200、`ret=0`，无 `message_id`。这一回包未提供手机送达凭据。记录只保留账号别名、状态码和消息标识存在性。数据库、微信凭证和游标继续沿用。 [腾讯发送源码](https://github.com/Tencent/openclaw-weixin/blob/main/src/api/api.ts) · [同类单账号故障反馈](https://github.com/Tencent/openclaw-weixin/issues/411)
+
+对受影响的绑定发送一次官方启动通知，平台返回 `ret=0`。16:23:49 复测仍为 HTTP 200、`ret=0` 且无 `message_id`。继续排查需要微信侧核查该账号的下行投递。 [启动通知接口源码](https://github.com/Tencent/openclaw-weixin/blob/main/src/api/api.ts)
