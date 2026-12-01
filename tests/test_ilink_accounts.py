@@ -156,3 +156,32 @@ async def test_add_replace_and_expiry_do_not_restart_healthy_peer(tmp_path, monk
     finally:
         stop.set()
         await worker
+
+
+async def test_failed_ilink_account_restarts_without_credential_change(tmp_path, monkeypatch):
+    atomic_write(tmp_path / "owner.json", '{"bot_id":"owner","token":"fixture"}')
+    atomic_write(tmp_path / "friend.json", '{"bot_id":"friend","token":"fixture"}')
+    started = asyncio.Queue()
+    stop = asyncio.Event()
+    attempts = {}
+
+    async def run(path, cursors, adapter, account_stop, *, credential):
+        alias = path.stem
+        attempts[alias] = attempts.get(alias, 0) + 1
+        await started.put((alias, attempts[alias]))
+        if alias == "owner" and attempts[alias] == 1:
+            raise OSError("message processing failed before cursor checkpoint")
+        await account_stop.wait()
+
+    monkeypatch.setattr(ilink, "run_account", run)
+    task = asyncio.create_task(
+        ilink.supervise_accounts(tmp_path, tmp_path, None, stop, interval=0.01)
+    )
+    try:
+        async with asyncio.timeout(3):
+            observed = {await started.get(), await started.get(), await started.get()}
+        assert observed == {("owner", 1), ("owner", 2), ("friend", 1)}
+    finally:
+        stop.set()
+        await task
+    assert attempts == {"owner": 2, "friend": 1}

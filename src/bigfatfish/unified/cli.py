@@ -57,7 +57,12 @@ async def core(args) -> None:
         ):
             model = DemoModel() if args.demo else build_model(settings, http)
             service = CoreService(settings, store, model)
-            app = create_app(service, tokens)
+            app = create_app(
+                service,
+                tokens,
+                admin_key=secret("BFF_V2_ADMIN_KEY"),
+                admin_dist=args.admin_dist,
+            )
             server = uvicorn.Server(
                 uvicorn.Config(
                     app,
@@ -98,6 +103,7 @@ async def adapter(args) -> None:
                 trust_env=False,
             ) as http:
                 bridge = RemoteChannel(http, args.channel)
+                monitor = asyncio.create_task(bridge.heartbeat())
                 try:
                     if args.channel == "ilink":
                         bindings = private_dir(root / "ilink")
@@ -108,14 +114,21 @@ async def adapter(args) -> None:
                     else:
                         if not args.bot_id:
                             raise ValueError("QQ 渠道需要 --bot-id")
-                        await onebot.run(
-                            args.onebot_url,
-                            secret("BFF_V2_ONEBOT_TOKEN"),
-                            args.bot_id,
-                            bridge,
-                            stop,
-                        )
+                        locks = private_dir(Path("/tmp") / f"bigfatfish-v2-{os.getuid()}")
+                        if locks.stat().st_uid != os.getuid():
+                            raise ValueError("无效的 OneBot 进程锁目录")
+                        lock = private_dir(locks / str(args.bot_id))
+                        with instance_lock(lock):
+                            await onebot.run(
+                                args.onebot_url,
+                                secret("BFF_V2_ONEBOT_TOKEN"),
+                                args.bot_id,
+                                bridge,
+                                stop,
+                            )
                 finally:
+                    monitor.cancel()
+                    await asyncio.gather(monitor, return_exceptions=True)
                     await bridge.close()
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -131,6 +144,7 @@ def main() -> int:
     server.add_argument("--host", choices=("127.0.0.1", "::1"), default="127.0.0.1")
     server.add_argument("--port", type=int, default=8810)
     server.add_argument("--demo", action="store_true")
+    server.add_argument("--admin-dist", type=Path)
     channel = commands.add_parser("channel")
     channel.add_argument("channel", choices=("ilink", "qq"))
     channel.add_argument("--data-dir", type=Path, required=True)

@@ -56,15 +56,26 @@ def text_event(packet: dict, bot_id: int) -> tuple[int, int, str] | None:
     return (sender, event_id, text) if text else None
 
 
+class InboundBuffer:
+    def __init__(self) -> None:
+        self.waiting: asyncio.Queue[tuple[int, int, str]] = asyncio.Queue(maxsize=64)
+        self.submitting: tuple[int, int, str] | None = None
+
+
 class OneBotConnection:
     def __init__(
-        self, socket: aiohttp.ClientWebSocketResponse, bot_id: int, *, timeout: float
+        self,
+        socket: aiohttp.ClientWebSocketResponse,
+        bot_id: int,
+        *,
+        timeout: float,
+        buffer: InboundBuffer | None = None,
     ) -> None:
         self.socket = socket
         self.bot_id = bot_id
         self.timeout = timeout
         self.pending: dict[str, asyncio.Future[dict]] = {}
-        self.queue: asyncio.Queue[tuple[int, int, str]] = asyncio.Queue(maxsize=64)
+        self.buffer = buffer or InboundBuffer()
 
     async def read(self) -> None:
         try:
@@ -83,7 +94,7 @@ class OneBotConnection:
                         reply.set_result(packet)
                 elif (event := text_event(packet, self.bot_id)) is not None:
                     try:
-                        self.queue.put_nowait(event)
+                        self.buffer.waiting.put_nowait(event)
                     except asyncio.QueueFull:
                         raise Disconnected("onebot event queue overflow") from None
         finally:
@@ -122,8 +133,21 @@ class OneBotConnection:
 
     async def handle(self, adapter: ChannelAdapter) -> None:
         while True:
-            sender, event_id, text = await self.queue.get()
-            await adapter.submit(self.message(sender, event_id, text))
+            if self.buffer.submitting is None:
+                self.buffer.submitting = await self.buffer.waiting.get()
+            sender, event_id, text = self.buffer.submitting
+            receipt = await adapter.submit(self.message(sender, event_id, text))
+            self.buffer.submitting = None
+            receipt.add_done_callback(self.report_processing)
+
+    @staticmethod
+    def report_processing(receipt: asyncio.Future[bool]) -> None:
+        if receipt.cancelled():
+            log.warning("onebot_message_cancelled")
+        elif receipt.exception() is not None or not receipt.result():
+            log.warning("onebot_message_not_completed")
+        else:
+            log.info("onebot_message_completed")
 
     def message(self, sender: int, event_id: int, text: str) -> Message:
         async def reply(content: str, _index: int) -> None:
@@ -156,6 +180,7 @@ async def run(
     if not token or not token.isascii() or any(c.isspace() for c in token) or bot_id <= 0:
         raise ValueError("无效的 OneBot 登录配置")
     trace = aiohttp.TraceConfig()
+    buffer = InboundBuffer()
 
     async def reject_redirect(_session, _context, _params):
         raise ProtocolError("OneBot redirects are forbidden")
@@ -168,7 +193,7 @@ async def run(
     ) as client:
         while not stop.is_set():
             try:
-                await _connection(client, url, token, bot_id, adapter, stop, api_timeout)
+                await _connection(client, url, token, bot_id, adapter, stop, api_timeout, buffer)
             except aiohttp.WSServerHandshakeError as error:
                 if error.status in {401, 403}:
                     raise ProtocolError("OneBot authentication rejected") from None
@@ -179,7 +204,7 @@ async def run(
                 await asyncio.wait_for(stop.wait(), timeout=reconnect_seconds)
 
 
-async def _connection(client, url, token, bot_id, adapter, stop, timeout) -> None:
+async def _connection(client, url, token, bot_id, adapter, stop, timeout, buffer) -> None:
     async with asyncio.timeout(6):
         socket = await client.ws_connect(
             url,
@@ -188,12 +213,14 @@ async def _connection(client, url, token, bot_id, adapter, stop, timeout) -> Non
             max_msg_size=2**20,
         )
     async with socket:
-        connection = OneBotConnection(socket, bot_id, timeout=timeout)
+        connection = OneBotConnection(socket, bot_id, timeout=timeout, buffer=buffer)
         reader = asyncio.create_task(connection.read())
         tasks = [reader]
         try:
             await connection.verify()
             log.info("onebot_connected")
+            if hasattr(adapter, "connection"):
+                adapter.connection(True)
             tasks.extend(
                 [asyncio.create_task(connection.handle(adapter)), asyncio.create_task(stop.wait())]
             )
@@ -201,6 +228,8 @@ async def _connection(client, url, token, bot_id, adapter, stop, timeout) -> Non
             for task in done:
                 task.result()
         finally:
+            if hasattr(adapter, "connection"):
+                adapter.connection(False)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

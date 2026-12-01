@@ -83,6 +83,9 @@ for _table in (
     CONFLICT[_table] = "ON CONFLICT DO NOTHING"
 
 
+V2_OPERATION_TABLES = frozenset({"inbound_tasks", "outbound_parts", "task_commits", "admin_audit"})
+
+
 def counts(connection):
     tables = [
         name
@@ -90,12 +93,15 @@ def counts(connection):
             "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )
     ]
-    if any(name not in ORDER for name in tables):
+    if set(tables) - set(ORDER) - V2_OPERATION_TABLES:
         raise ValueError("输入数据库含未知表")
-    return {
+    result = {
         table: connection.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
         for table in tables
     }
+    if any(result.get(name) for name in V2_OPERATION_TABLES):
+        raise ValueError("旧人格合并工具不能合并含有 V2 运行记录的数据库")
+    return result
 
 
 def read_only(path):

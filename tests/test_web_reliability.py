@@ -366,7 +366,7 @@ async def test_v8_copy_migration_and_original_backup(tmp_path):
         db.commit()
     for _ in range(2):
         async with Store.open(path) as db:
-            assert await db._rows("PRAGMA user_version") == [(9,)]
+            assert await db._rows("PRAGMA user_version") == [(10,)]
             assert await db._rows("PRAGMA integrity_check") == [("ok",)]
             assert not await db._rows("PRAGMA foreign_key_check")
             assert (await db.history("test", 1))[0][1:] == ("legacy question", "legacy answer")

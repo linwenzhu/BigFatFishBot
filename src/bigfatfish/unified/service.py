@@ -1,10 +1,12 @@
 """Channel-independent reply lifecycle built on the existing Bot and Dispatcher."""
 
 import asyncio
+import logging
+import sqlite3
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Literal
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +16,9 @@ from ..messages import Message
 from ..model import ChatModel
 from ..settings import Settings
 from ..store import Store, fingerprint
+from .journal import Journal
+
+log = logging.getLogger(__name__)
 
 Channel = Literal["ilink", "qq"]
 Outcome = Literal["accepted", "rejected", "unknown"]
@@ -34,6 +39,9 @@ class TaskView(BaseModel):
     id: str
     state: State
     reply_ready: bool
+    phase: str
+    batch_id: str | None = None
+    needs_replay: bool = False
 
 
 class ReplyTask(BaseModel):
@@ -59,18 +67,23 @@ class Delivery:
 class Task:
     id: str
     channel: Channel
-    key: str
-    payload_digest: str
-    state: State = "pending"
-    finished_at: float | None = None
+    user: str
+    generation: str
+    phase: str
+    batch_id: str | None = None
+    persona_id: str | None = None
     delivery: Delivery | None = None
-    receipts: dict[str, Outcome] = field(default_factory=dict)
-    delivery_failed: bool = False
+    outcomes: dict[int, Outcome] = field(default_factory=dict)
+    needs_replay: bool = False
 
     def view(self) -> TaskView:
+        pending = self.phase in {"received", "processing"}
         return TaskView(
             id=self.id,
-            state=self.state,
+            state="pending" if pending else "completed" if self.phase == "completed" else "failed",
+            phase=self.phase,
+            batch_id=self.batch_id,
+            needs_replay=self.needs_replay,
             reply_ready=self.delivery is not None and not self.delivery.claimed,
         )
 
@@ -97,107 +110,373 @@ class CoreService:
         receipt_seconds: float = 45,
         retention_seconds: float = 300,
     ) -> None:
-        self.bot = Bot(settings, store, model)
-        self.dispatcher = Dispatcher(self.bot.handle, settings.queue_size, settings.merge_seconds)
+        self.bot = Bot(settings, store, model, durable=True)
+        self.journal = Journal(store)
+        self.dispatcher = Dispatcher(
+            self._handle_batch, settings.queue_size, settings.merge_seconds
+        )
         self.receipt_seconds = receipt_seconds
-        self.retention_seconds = retention_seconds
         self.capacity = settings.queue_size
         self.jobs: dict[str, Task] = {}
-        self.keys: dict[str, Task] = {}
+        self.inflight: dict[str, Task] = {}
+        self.users: Counter[str] = Counter()
+        self.channels: Counter[Channel] = Counter()
         self.workers: set[asyncio.Task] = set()
-        self.active = 0
+        self.gate = asyncio.Lock()
         self.accepting = True
+        self.channel_heartbeats: dict[Channel, tuple[bool, int]] = {}
 
-    def prune(self) -> None:
-        cutoff = time.monotonic() - self.retention_seconds
-        for job in tuple(self.jobs.values()):
-            if job.finished_at is not None and job.finished_at <= cutoff:
-                self.jobs.pop(job.id)
-                self.keys.pop(job.key)
+    def heartbeat(self, channel: Channel, online: bool) -> None:
+        self.channel_heartbeats[channel] = (online, int(time.time()))
+
+    def channel_status(self) -> dict:
+        now = int(time.time())
+        return {
+            channel: {
+                "online": bool(details[0] and now - details[1] < 16),
+                "last": details[1] or None,
+            }
+            for channel in ("ilink", "qq")
+            if (details := self.channel_heartbeats.get(channel, (False, 0)))
+        }
+
+    async def prune(self) -> None:
+        await self.journal.expire()
+
+    @staticmethod
+    def _view(row) -> Task:
+        identifier, channel, user, _, _, generation, phase, batch, persona, _ = row
+        return Task(identifier, channel, user, generation, phase, batch, persona)
 
     async def submit(self, channel: Channel, incoming: Inbound) -> TaskView:
-        self.prune()
         key = fingerprint(channel, incoming.account, incoming.sender, incoming.message_id)
+        user = fingerprint(channel, incoming.account, incoming.sender)[:32]
         digest = fingerprint(incoming.model_dump_json())
-        if (existing := self.keys.get(key)) is not None:
-            if existing.payload_digest != digest:
+        async with self.gate:
+            row = await self.journal.by_key(key)
+            if row is not None and row[3] != digest:
+                log.warning("inbound_conflict", extra={"channel": channel})
                 raise Conflict
-            return existing.view()
-        if (
-            not self.accepting
-            or self.active >= self.capacity
-            or len(self.jobs) >= self.capacity * 8
-        ):
-            raise Busy
-        job = Task(uuid4().hex, channel, key, digest)
-        self.jobs[job.id] = self.keys[key] = job
-        self.active += 1
+            if row is not None and row[0] in self.jobs:
+                return self.jobs[row[0]].view()
+            if row is not None and row[6] not in {"received", "processing"}:
+                return self._view(row).view()
+            if (
+                not self.accepting
+                or len(self.jobs) >= self.capacity
+                or self.channels[channel] >= max(1, (3 * self.capacity) // 4)
+                or self.users[user] >= max(1, self.capacity // 4)
+            ):
+                raise Busy
+            if row is None:
+                row = await self.journal.insert(channel, user, key, digest, incoming.text)
+            job = self._view(row)
+            if job.phase == "completed":
+                return job.view()
+            if job.phase == "processing":
+                parts = await self.journal.parts(job.batch_id or job.id)
+                if parts:
+                    await self._start_recovery(channel, job.batch_id or job.id, parts)
+                    return (self.jobs.get(job.id) or job).view()
+                if job.batch_id != job.id or incoming.text.lstrip().startswith("/"):
+                    # Commands can have committed side effects with no reply. Do not repeat them.
+                    await self.journal.finish(job.batch_id or job.id, "unknown")
+                    current = await self.journal.by_id(channel, job.id)
+                    return self._view(current).view()
+                if row[9] >= 3:
+                    await self.journal.finish(job.id, "failed")
+                    return (await self.lookup(channel, job.id)).view()
+                if row[4] is None or await self.bot.store.generation(user) != job.generation:
+                    await self.journal.finish(job.id, "cancelled")
+                    current = await self.journal.by_id(channel, job.id)
+                    return self._view(current).view()
+            await self._schedule(job, key, incoming)
+            return job.view()
 
-        async def reply(text: str, index: int) -> None:
-            result = asyncio.get_running_loop().create_future()
-            job.delivery = Delivery(ReplyTask(id=uuid4().hex, index=index, text=text), result)
-            try:
-                if await asyncio.wait_for(result, timeout=self.receipt_seconds) != "accepted":
-                    raise DeliveryFailed
-            except (DeliveryFailed, TimeoutError):
-                job.delivery_failed = True
-                raise
-            finally:
-                job.delivery = None
+    async def _schedule(self, job: Task, key: str, incoming: Inbound) -> None:
+        self.jobs[job.id] = self.inflight[key] = job
+        self.users[job.user] += 1
+        self.channels[job.channel] += 1
+
+        async def prepare(chunks: list[str]) -> None:
+            fields = incoming.text.strip().split()
+            privacy_ack = fields == ["/forget"]
+            grant_ack = (
+                len(fields) == 4
+                and fields[0] == "/persona-admin"
+                and fields[1] in {"grant", "revoke"}
+                and fields[3] == job.user
+                and job.user in self.bot.settings.admin_ids
+            )
+            if privacy_ack or grant_ack:
+                # Only these replies concern a change made by the command itself.
+                job.generation = await self.bot.store.generation(job.user)
+                await self.journal.refresh_control(job.id, job.generation, privacy_ack)
+            await self.journal.stage(job.id, chunks)
+
+        async def reply(content: str, index: int) -> None:
+            parts = await self.journal.parts(job.id)
+            if index >= len(parts) or parts[index][3] != "ready":
+                job.outcomes[index] = "rejected"
+                raise DeliveryFailed
+            await self._deliver(job, parts[index][0], index, content)
+
+        async def persist(plan: dict) -> None:
+            await self.journal.propose(job.id, plan)
 
         try:
             done = await self.dispatcher.submit(
-                Message(channel=channel, reply=reply, **incoming.model_dump())
+                Message(
+                    channel=job.channel,
+                    reply=reply,
+                    prepare=prepare,
+                    commit_plan=persist,
+                    **incoming.model_dump(),
+                )
             )
         except BaseException:
-            self.jobs.pop(job.id)
-            self.keys.pop(key)
-            self.active -= 1
+            self._release(job, key)
             raise
-        worker = asyncio.create_task(self._finish(job, done))
+        worker = asyncio.create_task(self._finish(job, key, done))
         self.workers.add(worker)
         worker.add_done_callback(self.workers.discard)
-        return job.view()
 
-    async def _finish(self, job: Task, done: asyncio.Future[bool]) -> None:
+    async def _deliver(self, job: Task, identifier: str, index: int, content: str) -> None:
+        result = asyncio.get_running_loop().create_future()
+        job.delivery = Delivery(ReplyTask(id=identifier, index=index, text=content), result)
         try:
-            job.state = "completed" if await done and not job.delivery_failed else "failed"
-        except asyncio.CancelledError:
-            job.state = "failed"
+            outcome = await asyncio.wait_for(result, timeout=self.receipt_seconds)
+            job.outcomes[index] = outcome
+            if outcome != "accepted":
+                raise DeliveryFailed
+        except (TimeoutError, asyncio.CancelledError):
+            transitioned = await self.journal.transition(identifier, "sending", "unknown")
+            job.outcomes[index] = "unknown" if transitioned else "rejected"
             raise
         finally:
-            job.finished_at = time.monotonic()
-            self.active -= 1
+            job.delivery = None
 
-    def lookup(self, channel: Channel, job_id: str) -> Task | None:
-        self.prune()
-        job = self.jobs.get(job_id)
-        return job if job and job.channel == channel else None
+    async def _authorized(self, job: Task) -> bool:
+        if await self.bot.store.generation(job.user) != job.generation:
+            return False
+        plan = await self.journal.proposal(job.id)
+        if not plan:
+            return True
+        role = self.bot.personas.registry.get(job.persona_id)
+        return bool(
+            role
+            and role.version == plan["version"]
+            and await self.bot.chat_allowed(job.user, job.generation)
+            and await self.bot.personas.permitted(job.user, role)
+        )
 
-    def claim(self, job: Task) -> ReplyTask | None:
-        delivery = job.delivery
-        if delivery is None or delivery.claimed or delivery.done.done():
-            return None
-        delivery.claimed = True
-        return delivery.reply
+    async def _commit_accepted(self, job: Task, parts) -> bool:
+        plan = await self.journal.proposal(job.id)
+        if not plan or not await self._authorized(job):
+            return False
+        accepted = []
+        for _, _, body, state in parts:
+            if state != "accepted" or body is None:
+                break
+            accepted.append(body)
+        if not accepted:
+            return False
+        args = plan["params"]
+        if len(accepted) != len(parts):
+            for key in ("director_updates", "plot_belief", "state_json", "note"):
+                args.pop(key, None)
+        return await self.bot.store.record_chat(
+            job.user,
+            job.persona_id,
+            plan["version"],
+            plan["question"],
+            "\n".join(accepted),
+            plan["usage"],
+            **args,
+        )
 
-    def receipt(self, job: Task, receipt: Receipt) -> None:
-        if receipt.reply_id in job.receipts:
-            if job.receipts[receipt.reply_id] != receipt.outcome:
-                raise Conflict
+    async def _start_recovery(self, channel: Channel, identifier: str, parts) -> None:
+        if identifier in self.jobs:
             return
+        row = await self.journal.by_id(channel, identifier)
+        if row is None or row[6] != "processing":
+            return
+        job = self._view(row)
+        if len(self.jobs) >= self.capacity or self.users[job.user]:
+            return
+        self.jobs[identifier] = job
+        self.users[job.user] += 1
+        self.channels[job.channel] += 1
+        worker = asyncio.create_task(self._recover(job, parts))
+        self.workers.add(worker)
+        worker.add_done_callback(self.workers.discard)
+
+    async def _recover(self, job: Task, parts) -> None:
+        try:
+            phase = "completed"
+            allowed = await self._authorized(job)
+            for identifier, index, body, state in parts:
+                if state in {"sending", "unknown"}:
+                    phase = "unknown"
+                    break
+                if state == "accepted":
+                    continue
+                if state != "ready" or body is None or not allowed:
+                    phase = "failed" if allowed else "cancelled"
+                    break
+                try:
+                    await self._deliver(job, identifier, index, body)
+                except (DeliveryFailed, TimeoutError):
+                    phase = "unknown" if job.outcomes.get(index) == "unknown" else "failed"
+                    break
+            await self._commit_accepted(job, await self.journal.parts(job.id))
+            await self.journal.finish(job.id, phase)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            log.warning(
+                "recovery_failed",
+                extra={"channel": job.channel, "error_type": type(error).__name__},
+            )
+        finally:
+            self._release(job, "")
+
+    async def _handle_batch(self, batch: list[Message]) -> None:
+        active = []
+        for message in batch:
+            job = self.inflight[message.dedup_key]
+            row = await self.journal.by_id(job.channel, job.id)
+            if row[6] not in {"received", "processing"}:
+                continue
+            if await self.bot.store.generation(job.user) != job.generation:
+                await self.journal.finish(job.id, "cancelled")
+            else:
+                active.append((message, job))
+        if not active:
+            return
+        role, _ = await self.bot.personas.resolve(active[-1][1].user)
+        eligible = await self.journal.begin([job.id for _, job in active], role.id)
+        selected = [(message, job) for message, job in active if job.id in eligible]
+        if not selected:
+            return
+        batch, jobs = map(list, zip(*selected, strict=True))
+        anchor = jobs[-1]
+        for job in jobs:
+            job.phase = "processing"
+            job.batch_id = anchor.id
+            job.persona_id = role.id
+        content = batch[-1].text.lstrip()
+        demands_chat = not content.startswith("/") or content.startswith("/search ")
+        was_authorized = demands_chat and await self.bot.chat_allowed(
+            anchor.user, anchor.generation
+        )
+        try:
+            for attempt in range(2):
+                try:
+                    await self.bot.handle(batch, claim=False)
+                except (OSError, sqlite3.OperationalError):
+                    if attempt or not was_authorized or await self.journal.parts(anchor.id):
+                        raise
+                    await asyncio.sleep(0.1)
+                else:
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if "accepted" in anchor.outcomes.values():
+                # Keep the confirmed prefix and proposal available for retry.
+                log.warning("post_delivery_commit_failed", extra={"channel": anchor.channel})
+            else:
+                await self.journal.finish(anchor.id, "failed")
+            raise
+        else:
+            values = anchor.outcomes.values()
+            state = (
+                "unknown"
+                if "unknown" in values
+                else "failed"
+                if "rejected" in values
+                else "completed"
+            )
+            if (
+                state == "completed"
+                and was_authorized
+                and (
+                    not await self.bot.chat_allowed(anchor.user, anchor.generation)
+                    or not await self.bot.personas.permitted(anchor.user, role)
+                )
+            ):
+                state = "cancelled"
+            await self.journal.finish(anchor.id, state)
+
+    def _release(self, job: Task, key: str) -> None:
+        self.jobs.pop(job.id, None)
+        self.inflight.pop(key, None)
+        self.users[job.user] -= 1
+        self.channels[job.channel] -= 1
+        if self.users[job.user] == 0:
+            del self.users[job.user]
+
+    async def _finish(self, job: Task, key: str, done: asyncio.Future[bool]) -> None:
+        try:
+            await done
+        finally:
+            self._release(job, key)
+
+    async def lookup(self, channel: Channel, identifier: str) -> Task | None:
+        row = await self.journal.by_id(channel, identifier)
+        if row is None:
+            return None
+        if identifier not in self.jobs and row[6] == "processing":
+            async with self.gate:
+                anchor = row[7] or identifier
+                parts = await self.journal.parts(anchor)
+                if parts:
+                    await self._start_recovery(channel, anchor, parts)
+        job = self.jobs.get(identifier) or self._view(row)
+        if row[6] not in {"received", "processing"}:
+            job.phase = row[6]
+        elif identifier not in self.jobs and (row[7] or identifier) not in self.jobs:
+            job.needs_replay = True
+        return job
+
+    async def claim(self, job: Task) -> ReplyTask | None:
         delivery = job.delivery
         if (
-            delivery is None
-            or not delivery.claimed
+            job.phase != "processing"
+            or delivery is None
+            or delivery.claimed
             or delivery.done.done()
-            or delivery.reply.id != receipt.reply_id
         ):
+            return None
+        # Set before awaiting so concurrent claim attempts cannot both expose the reply.
+        delivery.claimed = True
+        if not await self._authorized(job):
+            return None
+        if await self.journal.transition(delivery.reply.id, "ready", "sending"):
+            return delivery.reply
+        return None
+
+    async def receipt(self, job: Task, receipt: Receipt) -> None:
+        parts = await self.journal.parts(job.id)
+        part = next((row for row in parts if row[0] == receipt.reply_id), None)
+        if part is None:
             raise Conflict
-        job.receipts[receipt.reply_id] = receipt.outcome
-        delivery.done.set_result(receipt.outcome)
+        if part[3] == receipt.outcome:
+            return
+        if not await self.journal.transition(receipt.reply_id, "sending", receipt.outcome):
+            current = await self.journal.parts(job.id)
+            if not any(row[0] == receipt.reply_id and row[3] == receipt.outcome for row in current):
+                raise Conflict
+        delivery = job.delivery
+        if delivery and delivery.reply.id == receipt.reply_id and not delivery.done.done():
+            delivery.done.set_result(receipt.outcome)
 
     async def close(self) -> None:
         self.accepting = False
         await self.dispatcher.close(timeout=8)
-        await asyncio.gather(*self.workers, return_exceptions=True)
+        if self.workers:
+            _, pending = await asyncio.wait(tuple(self.workers), timeout=8)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)

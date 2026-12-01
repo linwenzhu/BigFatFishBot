@@ -72,7 +72,15 @@ HELP = (
 
 
 class Bot:
-    def __init__(self, settings: Settings, store: Store, model: ChatModel) -> None:
+    def __init__(
+        self, settings: Settings, store: Store, model: ChatModel, *, durable: bool = False
+    ) -> None:
+        self.privacy = (
+            PRIVACY
+            + "\n同意后，故障恢复所需的未完成消息及待发回复最多保存 24 小时；去重元数据最多保存 7 天。"
+            if durable
+            else PRIVACY
+        )
         self.settings = settings
         self.store = store
         self.model = model
@@ -125,9 +133,11 @@ class Bot:
         times.append(now)
         return True
 
-    async def handle(self, batch: list[Message]) -> None:
-        claimed = await self.store.claim([message.dedup_key for message in batch])
-        messages = [message for message, accept in zip(batch, claimed, strict=True) if accept]
+    async def handle(self, batch: list[Message], *, claim: bool = True) -> None:
+        messages = batch
+        if claim:
+            claimed = await self.store.claim([message.dedup_key for message in batch])
+            messages = [message for message, accept in zip(batch, claimed, strict=True) if accept]
         if not messages:
             return
         message = messages[-1]
@@ -147,9 +157,9 @@ class Bot:
         elif not self.within_rate(user):
             reply = "消息太频繁，请稍后再试。"
         elif state != "allowed" and not admin:
-            reply = f"请把申请编号 {user} 发给管理员，批准后再聊天。\n{PRIVACY}"
+            reply = f"请把申请编号 {user} 发给管理员，批准后再聊天。\n{self.privacy}"
         elif not consent:
-            reply = PRIVACY
+            reply = self.privacy
         else:
             text = (
                 arg.strip()
@@ -160,8 +170,15 @@ class Bot:
                 return
             persona, _ = await self.personas.resolve(user)
 
+            revision = await self.store.generation(user)
+
+            async def authorized() -> bool:
+                return await self.chat_allowed(user, revision) and await self.personas.permitted(
+                    user, persona
+                )
+
             async def deliver(content: str) -> str:
-                return await self.deliver(message, content, persona.reply_style)
+                return await self.deliver(message, content, persona.reply_style, authorized)
 
             reply = await self.chat(
                 user,
@@ -170,19 +187,24 @@ class Bot:
                 deliver=deliver,
                 origin=message.dedup_key,
                 explicit_search=explicit_search,
+                persist=message.commit_plan,
             )
             if reply in {MODEL_ERROR, LIMIT_ERROR} or reply.startswith(INPUT_ERROR):
-                await self.deliver(message, reply)
+                await deliver(reply)
             elif reply:
                 await self.compact(user, persona=persona)
             return
-        if await self.deliver(message, reply) == reply and PRIVACY in reply:
+        if await self.deliver(message, reply) == reply and self.privacy in reply:
             await self.store.mark_notice(user)
 
-    async def deliver(self, message: Message, text: str, style=None) -> str:
+    async def deliver(self, message: Message, text: str, style=None, authorized=None) -> str:
         chunks = bubbles(text, style, message.chunk_bytes, message.max_parts)
         delivered = []
+        if message.prepare is not None:
+            await message.prepare(chunks)
         for index, chunk in enumerate(chunks):
+            if authorized is not None and not await authorized():
+                break
             try:
                 await message.reply(chunk, index)
             except Exception as error:
@@ -221,7 +243,7 @@ class Bot:
         if state == "blocked":
             return "该账号已被封禁。"
         if command == "/help":
-            return f"{HELP}\n\n{PRIVACY}"
+            return f"{HELP}\n\n{self.privacy}"
         if not self.within_rate(user):
             return "命令太频繁，请稍后再试。"
         if command in {"/users", "/allow", "/block", "/persona-admin"} or (
@@ -235,7 +257,7 @@ class Bot:
             if state != "allowed" and not admin:
                 return "请等待管理员批准后使用工具。"
             if not consent:
-                return PRIVACY
+                return self.privacy
             if command == "/search":
                 return "用法 /search <要查询的公开问题>"
             if not self.settings.agent_tools_enabled:
@@ -258,7 +280,7 @@ class Bot:
             if state != "allowed" and not admin:
                 return "请等待管理员批准后管理记忆。"
             if not consent:
-                return PRIVACY
+                return self.privacy
             persona, _ = await self.personas.resolve(user)
             return await self.memory_command(user, persona, command, arg, source)
         if command == "/personas" and not arg:
@@ -268,7 +290,7 @@ class Bot:
                 if state != "allowed" and not admin:
                     return "请等待管理员批准后切换人格。"
                 if not consent:
-                    return PRIVACY
+                    return self.privacy
             return await self.personas.user_command(user, arg)
         if command in {"/allow", "/block"}:
             if not re.fullmatch(r"[0-9a-f]{32}", arg):
@@ -288,9 +310,9 @@ class Bot:
             return "\n".join(lines) or "本页无用户。"
         if command == "/consent" and not arg:
             if state != "allowed" and not admin:
-                return f"请等待管理员批准。你的申请编号为 {user}。\n{PRIVACY}"
+                return f"请等待管理员批准。你的申请编号为 {user}。\n{self.privacy}"
             if not await self.store.notice_seen(user):
-                return PRIVACY
+                return self.privacy
             await self.store.consent(user)
             return "已记录同意。现在可以发消息，用 /forget 可撤回同意。"
         if command == "/reset":
@@ -433,6 +455,7 @@ class Bot:
         deliver: Callable[[str], Awaitable[str]] | None = None,
         origin: str = "",
         explicit_search: bool = False,
+        persist: Callable[[dict], Awaitable[None]] | None = None,
     ) -> str:
         if persona is None:
             persona, _ = await self.personas.resolve(user)
@@ -498,7 +521,7 @@ class Bot:
             if not await authorized():
                 return ""
             delivered = await deliver(content) if deliver else content
-            if remember and delivered:
+            if remember and delivered and await authorized():
                 accepted = await self.store.record_chat(
                     user,
                     persona.id,
@@ -798,51 +821,14 @@ class Bot:
         prior_tool_expiry = assembled.prior_tool_expiry if assembled else None
         if vault and isinstance(hint, Note) and vault.protects(hint.model_dump_json()):
             hint = None
-        if deliver:
-            access, consent = await self.store.user(user)
-            if (
-                access == "blocked"
-                or not consent
-                or await self.store.generation(user) != revision
-                or not await self.personas.permitted(user, persona)
-            ):
-                return ""
-            reply = await deliver(reply)
         stored_text = self.plot.safe(vault, text)
-        stored_reply = self.plot.safe(vault, reply)
-        accepted = await self.store.record_chat(
-            user,
-            persona.id,
-            persona.version,
-            stored_text,
-            stored_reply,
-            (self.model.name, result.prompt_tokens, result.completion_tokens),
+        params = dict(
             state_json=state.model_dump_json()
             if mode == "rules" and (prompt_data or saved_state) and not uses_real_time
             else None,
             revision=revision,
             origin=origin,
-            quality=(
-                original_text,
-                reply,
-                config_revision(
-                    persona,
-                    self.settings.context_chars,
-                    max_tokens,
-                    self.settings.history_turns,
-                    director,
-                ),
-            ),
             director_context=director and not external,
-            director_updates=self.director.apply(
-                persona, current, intent, story, text, reply, protected
-            )
-            if director
-            and reply
-            and not external
-            and prior_tool_expiry is None
-            and not uses_real_time
-            else None,
             memory_inputs=tuple(
                 dict.fromkeys(
                     (assembled.memory_inputs if assembled else ()) + evidence.memory_inputs
@@ -865,6 +851,56 @@ class Bot:
             tool_sources=tuple(
                 (s.title, s.url, s.fetched_at, s.published_at, s.tool, index)
                 for index, s in evidence.cited
+            ),
+        )
+        usage = (self.model.name, result.prompt_tokens, result.completion_tokens)
+        director_enabled = (
+            director and not external and prior_tool_expiry is None and not uses_real_time
+        )
+        if deliver:
+            if not await authorized():
+                return ""
+            if persist:
+                proposed = (
+                    self.director.apply(persona, current, intent, story, text, reply, protected)
+                    if director_enabled and reply
+                    else None
+                )
+                await persist(
+                    {
+                        "question": stored_text,
+                        "usage": usage,
+                        "version": persona.version,
+                        "params": params | {"director_updates": proposed},
+                    }
+                )
+            reply = await deliver(reply)
+            if not await authorized():
+                return ""
+        stored_reply = self.plot.safe(vault, reply)
+        accepted = await self.store.record_chat(
+            user,
+            persona.id,
+            persona.version,
+            stored_text,
+            stored_reply,
+            usage,
+            **params,
+            quality=(
+                original_text,
+                reply,
+                config_revision(
+                    persona,
+                    self.settings.context_chars,
+                    max_tokens,
+                    self.settings.history_turns,
+                    director,
+                ),
+            ),
+            director_updates=(
+                self.director.apply(persona, current, intent, story, text, reply, protected)
+                if director_enabled and reply
+                else None
             ),
         )
         return reply if accepted else ""

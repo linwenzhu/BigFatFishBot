@@ -4,6 +4,7 @@ import fcntl
 import json
 import logging
 import os
+import random
 import re
 import time
 from collections import deque
@@ -295,6 +296,7 @@ async def poll(
         cursor = read_private(checkpoint)
     failures = 0
     connected = False
+    expired = False
     pending: deque[tuple[str, list[asyncio.Future[bool]]]] = deque()
 
     async def flush(*, wait: bool = False) -> None:
@@ -316,6 +318,7 @@ async def poll(
                     raise APIError(response.ret, response.errcode)
             except APIError as error:
                 if error.is_session_expired():
+                    expired = True
                     log.error("ilink_session_expired", extra={"account_alias": checkpoint.name})
                     return
                 failures += 1
@@ -330,6 +333,8 @@ async def poll(
                 elif not connected:
                     log.info("ilink_poll_connected", extra={"account_alias": checkpoint.name})
                 connected = True
+                if hasattr(dispatcher, "connection"):
+                    dispatcher.connection(True, account)
                 failures = 0
                 receipts = []
                 for raw in response.msgs:
@@ -344,13 +349,18 @@ async def poll(
                 if not response.msgs:
                     await pause(stop, 0.25)
             if failures:
+                if hasattr(dispatcher, "connection"):
+                    dispatcher.connection(False, account)
                 log.warning(
                     "ilink_poll_retry",
                     extra={"attempt": failures, "account_alias": checkpoint.name},
                 )
                 await pause(stop, min(30, 2 ** min(failures, 5)))
     finally:
-        await flush(wait=True)
+        if hasattr(dispatcher, "connection"):
+            dispatcher.connection(False, account)
+        if not expired:
+            await flush(wait=True)
 
 
 async def run_account(
@@ -395,13 +405,34 @@ async def supervise_accounts(
     attempted: dict[Path, tuple[int, int, int]] = {}
 
     async def run(path: Path, credential: Credentials, account_stop: asyncio.Event) -> None:
-        try:
-            await run_account(path, cursors, dispatcher, account_stop, credential=credential)
-        except Exception as error:
-            log.error(
-                "ilink_account_stopped",
-                extra={"account_alias": path.stem, "error_type": type(error).__name__},
-            )
+        failures = 0
+        while not account_stop.is_set():
+            started = time.monotonic()
+            try:
+                await run_account(path, cursors, dispatcher, account_stop, credential=credential)
+            except (OSError, httpx.HTTPError, SDKHTTPError) as error:
+                if account_stop.is_set():
+                    return
+                failures = 1 if time.monotonic() - started >= 60 else failures + 1
+                wait = min(30, 0.5 * 2 ** min(failures, 6))
+                log.warning(
+                    "ilink_account_retry",
+                    extra={
+                        "account_alias": path.stem,
+                        "error_type": type(error).__name__,
+                        "attempt": failures,
+                    },
+                )
+                await pause(account_stop, wait * random.uniform(0.75, 1.0))
+            except Exception as error:
+                log.error(
+                    "ilink_account_stopped",
+                    extra={"account_alias": path.stem, "error_type": type(error).__name__},
+                )
+                return
+            else:
+                # A completed poll is a revoked session or an explicit stop.
+                return
 
     async with asyncio.TaskGroup() as group:
         try:

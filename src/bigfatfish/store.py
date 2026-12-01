@@ -611,6 +611,21 @@ class Store:
                 return False
             if not await self.check_generation(user, revision):
                 return False
+            if origin and answer:
+                async with self.db.execute(
+                    "SELECT c.committed FROM task_commits c JOIN inbound_tasks t ON t.id=c.task_id "
+                    "WHERE t.message_key=? AND t.user_scope=?",
+                    (origin, user),
+                ) as cursor:
+                    committed = await cursor.fetchone()
+                if committed and committed[0]:
+                    return True
+                if committed:
+                    await self.db.execute(
+                        "UPDATE task_commits SET proposal=NULL,committed=1 WHERE task_id="
+                        "(SELECT id FROM inbound_tasks WHERE message_key=? AND user_scope=?)",
+                        (origin, user),
+                    )
             if usage:
                 await self.db.execute(USAGE_UPDATE, (user, *usage))
             if not answer:

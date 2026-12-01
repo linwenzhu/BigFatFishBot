@@ -53,19 +53,37 @@ class RemoteChannel:
         self.job_seconds = job_seconds
         self.workers: set[asyncio.Task[bool]] = set()
         self.jobs: dict[str, asyncio.Task[bool]] = {}
+        self.connections: set[str] = set()
+
+    def connection(self, ready: bool, scope: str = "gateway") -> None:
+        if ready:
+            self.connections.add(scope)
+        else:
+            self.connections.discard(scope)
+
+    async def heartbeat(self) -> None:
+        while True:
+            try:
+                await self.client.post(
+                    "/v2/channel/heartbeat", params={"online": bool(self.connections)}
+                )
+            except httpx.TransportError:
+                pass
+            await asyncio.sleep(5)
 
     async def _retry(self, method: str, url: str, **options) -> httpx.Response:
         # Only idempotent operations use this transport retry.
-        for attempt in range(2):
+        attempts = 4 if url == "/v2/messages" else 2
+        for attempt in range(attempts):
             try:
                 response = await self.client.request(method, url, **options)
             except httpx.TransportError:
-                if attempt == 1:
+                if attempt == attempts - 1:
                     raise
             else:
-                if response.status_code != 503 or attempt == 1:
+                if response.status_code != 503 or attempt == attempts - 1:
                     return response
-            await asyncio.sleep(self.poll_seconds)
+            await asyncio.sleep(min(2.0, self.poll_seconds * 2**attempt))
         raise AssertionError("retry loop exhausted")
 
     async def submit(self, message: Message) -> asyncio.Future[bool]:
@@ -111,8 +129,20 @@ class RemoteChannel:
                     response.raise_for_status()
                     status = TaskView.model_validate_json(response.content)
                     if status.state != "pending":
+                        if self.channel == "ilink" and status.state != "completed":
+                            # The durable result is final, so a replay cannot improve the outcome.
+                            log.warning("ilink_terminal_unaccepted")
+                            return True
                         return status.state == "completed"
-                    if status.reply_ready:
+                    if status.needs_replay:
+                        original = Inbound.model_validate(message.model_dump(exclude={"channel"}))
+                        replay = await self._retry(
+                            "POST", "/v2/messages", json=original.model_dump()
+                        )
+                        replay.raise_for_status()
+                        if TaskView.model_validate_json(replay.content).id != job_id:
+                            raise ValueError("core replay changed original task")
+                    elif status.reply_ready:
                         claim = await self.client.post(path + "/reply")
                         claim.raise_for_status()
                         if claim.status_code != 204:

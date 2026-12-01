@@ -25,7 +25,9 @@ class PersonaManager:
         return persona.id == DEFAULT_ID or overrides.get(persona.id, persona.enabled)
 
     async def permitted(self, user: str, role: Persona) -> bool:
-        return role.visibility == "public" or role.id in await self.store.persona_grants(user)
+        return self.available(role, await self.store.persona_availability()) and (
+            role.visibility == "public" or role.id in await self.store.persona_grants(user)
+        )
 
     async def list(self, user: str = "") -> str:
         async with self.lock:

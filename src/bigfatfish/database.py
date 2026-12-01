@@ -5,8 +5,9 @@ from pathlib import Path
 import aiosqlite
 
 from .files import backup_database
+from .unified.journal import SCHEMA as TASK_SCHEMA
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -330,7 +331,7 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                     await connection.execute("ALTER TABLE turns RENAME TO turns_v3")
             else:
                 old_turns = False
-            for statement in SCHEMA:
+            for statement in (*SCHEMA, *TASK_SCHEMA):
                 await connection.execute(statement)
             if "archive_retry" in tables:
                 async with connection.execute("PRAGMA table_info(archive_retry)") as rows:

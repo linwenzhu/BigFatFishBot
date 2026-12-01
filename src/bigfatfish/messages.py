@@ -16,6 +16,12 @@ class Message(BaseModel):
     message_id: str = Field(min_length=1, max_length=256, repr=False)
     text: str = Field(repr=False)
     reply: Reply = Field(exclude=True, repr=False)
+    prepare: Callable[[list[str]], Awaitable[None]] | None = Field(
+        default=None, exclude=True, repr=False
+    )
+    commit_plan: Callable[[dict], Awaitable[None]] | None = Field(
+        default=None, exclude=True, repr=False
+    )
     chunk_bytes: int = Field(1800, ge=16, le=4096)
     max_parts: int = Field(8, ge=1, le=20)
 

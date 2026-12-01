@@ -352,3 +352,39 @@ def test_v2_requires_dedicated_state_directory(tmp_path):
     assert state_directory(isolated, "core") == isolated
     with pytest.raises(ValueError, match="不匹配"):
         state_directory(isolated, "ilink")
+
+
+async def test_onebot_reuses_buffer_if_disconnected_during_submission():
+    first, finished = asyncio.Event(), asyncio.Event()
+    observed = []
+
+    class Adapter:
+        async def submit(self, message):
+            observed.append(message.dedup_key)
+            if len(observed) == 1:
+                first.set()
+                await asyncio.Future()
+            receipt = asyncio.get_running_loop().create_future()
+            receipt.set_result(True)
+            finished.set()
+            return receipt
+
+    gateway = FakeGateway()
+    app = web.Application()
+    app.router.add_get("/", gateway.endpoint)
+    stop = asyncio.Event()
+    async with TestServer(app) as upstream:
+        url = str(upstream.make_url("/").with_scheme("ws"))
+        runner = asyncio.create_task(
+            onebot.run(url, "synthetic-onebot", BOT, Adapter(), stop, reconnect_seconds=0.01)
+        )
+        try:
+            await asyncio.wait_for(gateway.ready.wait(), 2)
+            await gateway.send(FRIEND, "合成断线测试", 123)
+            await asyncio.wait_for(first.wait(), 2)
+            await gateway.socket.close()
+            await asyncio.wait_for(finished.wait(), 2)
+            assert len(observed) == 2 and len(set(observed)) == 1
+        finally:
+            stop.set()
+            await asyncio.wait_for(runner, 3)

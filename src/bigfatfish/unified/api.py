@@ -3,12 +3,14 @@
 import asyncio
 from contextlib import asynccontextmanager
 from hmac import compare_digest
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from .admin import install_admin
 from .service import (
     Busy,
     Channel,
@@ -22,7 +24,13 @@ from .service import (
 )
 
 
-def create_app(service: CoreService, tokens: dict[Channel, str]) -> FastAPI:
+def create_app(
+    service: CoreService,
+    tokens: dict[Channel, str],
+    *,
+    admin_key: str = "",
+    admin_dist: Path | None = None,
+) -> FastAPI:
     if (
         not tokens
         or any(
@@ -38,7 +46,7 @@ def create_app(service: CoreService, tokens: dict[Channel, str]) -> FastAPI:
         async def clean():
             while True:
                 await asyncio.sleep(10)
-                service.prune()
+                await service.prune()
 
         maintenance = asyncio.create_task(clean())
         try:
@@ -64,7 +72,7 @@ def create_app(service: CoreService, tokens: dict[Channel, str]) -> FastAPI:
         raise HTTPException(401, "invalid channel credential")
 
     async def lookup(job_id: str, channel: Annotated[Channel, Depends(authenticate)]) -> Task:
-        job = service.lookup(channel, job_id)
+        job = await service.lookup(channel, job_id)
         if job is None:
             raise HTTPException(404, "task not found")
         return job
@@ -74,6 +82,10 @@ def create_app(service: CoreService, tokens: dict[Channel, str]) -> FastAPI:
         if not service.accepting:
             raise HTTPException(503, "draining")
         return {"status": "ready", "api": "v2"}
+
+    @app.post("/v2/channel/heartbeat", status_code=204, response_class=Response)
+    async def channel_heartbeat(online: bool, channel: Annotated[Channel, Depends(authenticate)]):
+        service.heartbeat(channel, online)
 
     @app.post("/v2/messages", status_code=202)
     async def submit(
@@ -92,14 +104,23 @@ def create_app(service: CoreService, tokens: dict[Channel, str]) -> FastAPI:
 
     @app.post("/v2/tasks/{job_id}/reply", response_model=ReplyTask)
     async def claim(job: Annotated[Task, Depends(lookup)]):
-        reply = service.claim(job)
+        reply = await service.claim(job)
         return reply if reply else Response(status_code=204)
 
     @app.post("/v2/tasks/{job_id}/receipt", status_code=204, response_class=Response)
     async def receipt(confirmation: Receipt, job: Annotated[Task, Depends(lookup)]):
         try:
-            service.receipt(job, confirmation)
+            await service.receipt(job, confirmation)
         except Conflict:
             raise HTTPException(409, "receipt conflict") from None
 
+    if admin_key:
+        if (
+            len(admin_key) < 40
+            or not admin_key.isascii()
+            or not admin_key.isalnum()
+            or admin_key in tokens.values()
+        ):
+            raise ValueError("管理凭证必须使用独立的至少 40 字符 ASCII 字母数字")
+        install_admin(app, service, admin_key, admin_dist)
     return app

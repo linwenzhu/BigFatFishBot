@@ -1,4 +1,5 @@
 import logging
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from time import perf_counter
 
@@ -27,6 +28,7 @@ class ModelBudget:
         self.store = store
         self.model = model
         self.settings = settings
+        self.latencies_ms: deque[int] = deque(maxlen=512)
 
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> int:
         numerator = (
@@ -89,11 +91,13 @@ class ModelBudget:
                     self.estimate_cost(error.prompt_tokens, error.completion_tokens) - cost,
                 )
             raise
+        elapsed = round((perf_counter() - start) * 1_000)
+        self.latencies_ms.append(elapsed)
         log.info(
             "model_request",
             extra={
                 "purpose": purpose,
-                "elapsed_ms": round((perf_counter() - start) * 1_000),
+                "elapsed_ms": elapsed,
                 "input_tokens": result.prompt_tokens,
                 "output_tokens": result.completion_tokens,
             },
