@@ -83,6 +83,10 @@ def create_app(
             raise HTTPException(503, "draining")
         return {"status": "ready", "api": "v2"}
 
+    @app.get("/v2/channel/health")
+    async def channel_health(channel: Annotated[Channel, Depends(authenticate)]):
+        return service.channel_status()[channel]
+
     @app.post("/v2/channel/heartbeat", status_code=204, response_class=Response)
     async def channel_heartbeat(online: bool, channel: Annotated[Channel, Depends(authenticate)]):
         service.heartbeat(channel, online)

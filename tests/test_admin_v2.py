@@ -53,10 +53,25 @@ async def test_admin_cookie_csrf_confirmation_and_consent_separation(tmp_path):
             ).status_code == 409
             assert await store.user(user) == ("allowed", False)
             assert (await client.get("/v2/admin/usage?days=7")).json()["requests"] == 0
+            await store.consent(user)
+            for scope in ("global", f"user:{user}"):
+                await store._write(
+                    "INSERT INTO model_daily VALUES(date('now','+8 hours'),?,1,42,123)", (scope,)
+                )
+            usage = (await client.get("/v2/admin/usage?days=7")).json()
+            assert usage["requests"] == 1 and usage["micros"] == 123
+            assert usage["channels"] == [
+                {"channel": "unknown", "model_micros": 123, "web_micros": 0}
+            ]
+            assert len(usage["users"]) == 1 and usage["users"][0]["id"] != user
             assert (await client.get("/v2/admin/overview")).json()["model_latency"]["p95"] is None
             audit = (await client.get("/v2/admin/events")).json()
             assert audit[0]["action"] == "allow" and user not in str(audit)
             assert (await client.get("/v2/admin/tasks")).json() == []
+            assert (await client.get("/v2/admin/personas/default/versions")).json() == {
+                "current": 1,
+                "available": [1],
+            }
             assert (
                 await client.post("/v2/admin/logout", json={}, headers=headers)
             ).status_code == 200

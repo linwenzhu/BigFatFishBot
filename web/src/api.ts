@@ -42,4 +42,9 @@ export interface Task {
 }
 export interface Event { action: string; target: string; ok: boolean; created: number }
 
-export interface Usage { days: number; requests: number; tokens: number; micros: number; network_requests: number; network_micros: number }
+export interface Usage {
+  days: number; requests: number; tokens: number; micros: number; network_requests: number; network_micros: number
+  recorded_tokens: { input: number; output: number }
+  users: { id: string; channel: string; requests: number; tokens: number; model_micros: number; web_micros: number }[]
+  channels: { channel: string; model_micros: number; web_micros: number }[]
+}

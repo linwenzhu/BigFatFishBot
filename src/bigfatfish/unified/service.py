@@ -124,20 +124,22 @@ class CoreService:
         self.workers: set[asyncio.Task] = set()
         self.gate = asyncio.Lock()
         self.accepting = True
-        self.channel_heartbeats: dict[Channel, tuple[bool, int]] = {}
+        self.channel_heartbeats: dict[Channel, tuple[bool, int, int | None]] = {}
 
     def heartbeat(self, channel: Channel, online: bool) -> None:
-        self.channel_heartbeats[channel] = (online, int(time.time()))
+        now = int(time.time())
+        last = self.channel_heartbeats.get(channel, (False, 0, None))[2]
+        self.channel_heartbeats[channel] = (online, now, now if online else last)
 
     def channel_status(self) -> dict:
         now = int(time.time())
         return {
             channel: {
                 "online": bool(details[0] and now - details[1] < 16),
-                "last": details[1] or None,
+                "last": details[2],
             }
             for channel in ("ilink", "qq")
-            if (details := self.channel_heartbeats.get(channel, (False, 0)))
+            if (details := self.channel_heartbeats.get(channel, (False, 0, None)))
         }
 
     async def prune(self) -> None:

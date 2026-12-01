@@ -388,3 +388,23 @@ async def test_onebot_reuses_buffer_if_disconnected_during_submission():
         finally:
             stop.set()
             await asyncio.wait_for(runner, 3)
+
+
+async def test_channel_health_is_scoped_and_keeps_last_success(tmp_path, monkeypatch):
+    from bigfatfish.unified import service as runtime
+
+    now = 25
+    monkeypatch.setattr(runtime.time, "time", lambda: now)
+    settings = Settings(_env_file=None, data_dir=tmp_path)
+    async with Store.open(tmp_path / "db") as store:
+        core = CoreService(settings, store, SyntheticModel())
+        async with client(core, QQ) as qq, client(core, WX) as wx:
+            path = "/v2/channel"
+            assert (await qq.post(path + "/heartbeat", params={"online": True})).status_code == 204
+            assert (await qq.get(path + "/health")).json() == {"online": True, "last": 25}
+            assert (await wx.get(path + "/health")).json() == {"online": False, "last": None}
+            now = 43
+            assert (await qq.get(path + "/health")).json() == {"online": False, "last": 25}
+            assert (await qq.post(path + "/heartbeat", params={"online": False})).status_code == 204
+            assert (await qq.get(path + "/health")).json() == {"online": False, "last": 25}
+        await core.close()

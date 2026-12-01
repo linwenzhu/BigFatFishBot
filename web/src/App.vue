@@ -114,6 +114,15 @@ async function operation(action: string, user = '', persona = '', version?: numb
   }
 }
 
+async function versions(persona: string) {
+  try {
+    const result = await request<{ current: number; available: number[] }>('personas/' + encodeURIComponent(persona) + '/versions')
+    await ElMessageBox.alert('已验证版本 v' + result.available.join('、v') + '。当前 v' + result.current, '配置版本')
+  } catch (e) {
+    if (e instanceof Error) ElNotification.error(e.message)
+  }
+}
+
 async function rollback(persona: string) {
   try {
     const result: unknown = await ElMessageBox.prompt('输入服务端已审核的配置版本号', '回滚人格', {
@@ -218,7 +227,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
         </div>
       </section>
       <section v-if="page === 'personas'" class="sheet details">
-        <div class="filters"><el-button @click="operation('reload')">重新加载配置</el-button></div>
+        <div class="filters"><el-button @click="operation('validate')">校验暂存配置</el-button><el-button @click="operation('reload')">重新加载配置</el-button></div>
         <el-table :data="personaRows" empty-text="暂无人格">
           <el-table-column prop="name" label="名称" min-width="150" /><el-table-column prop="id" label="人格 ID" min-width="145" />
           <el-table-column label="版本" width="90"><template #default="{row}">v{{ row.version }}</template></el-table-column>
@@ -227,6 +236,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
           <el-table-column label="状态" width="100"><template #default="{row}">{{ row.enabled ? '已启用' : '已停用' }}</template></el-table-column>
           <el-table-column label="操作" min-width="155"><template #default="{row}">
             <el-button v-if="row.id !== 'default'" link @click="operation(row.enabled ? 'disable' : 'enable', '', row.id)">{{ row.enabled ? '停用' : '启用' }}</el-button>
+            <el-button link @click="versions(row.id)">版本</el-button>
             <el-button v-if="row.id !== 'default'" link @click="rollback(row.id)">回滚</el-button>
           </template></el-table-column>
         </el-table>
@@ -253,6 +263,23 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
         <article class="sheet metric"><small>联网费用</small><strong>{{ money(usage.network_micros) }}</strong><span>{{ usage.network_requests }} 次尝试</span></article>
         <article class="sheet metric"><small>记忆记录</small><strong>{{ overview.counts.memory_items }}</strong><span>待重试归档 {{ overview.counts.archive_retry }}</span></article>
         <article class="sheet metric"><small>质量反馈</small><strong>{{ overview.counts.quality_feedback }}</strong></article>
+      </section>
+      <section v-if="page === 'usage' && usage" class="sheet details">
+        <h2>累计已记账 Token</h2>
+        <p>输入 {{ usage.recorded_tokens.input }} · 输出 {{ usage.recorded_tokens.output }}</p>
+        <h2>按可归属渠道</h2>
+        <el-table :data="usage.channels" empty-text="暂无渠道费用">
+          <el-table-column label="渠道"><template #default="{row}">{{ channels[row.channel] }}</template></el-table-column>
+          <el-table-column label="模型估算"><template #default="{row}">{{ money(row.model_micros) }}</template></el-table-column>
+          <el-table-column label="联网计数估算"><template #default="{row}">{{ money(row.web_micros) }}</template></el-table-column>
+        </el-table>
+        <h2 class="usage-heading">用户费用</h2>
+        <el-table :data="usage.users" empty-text="暂无用户费用">
+          <el-table-column prop="id" label="脱敏身份" min-width="195" />
+          <el-table-column prop="requests" label="模型请求" />
+          <el-table-column label="模型估算"><template #default="{row}">{{ money(row.model_micros) }}</template></el-table-column>
+          <el-table-column label="联网计数估算"><template #default="{row}">{{ money(row.web_micros) }}</template></el-table-column>
+        </el-table>
       </section>
       <section v-if="page === 'events'" class="sheet details">
         <el-table :data="events" empty-text="暂无管理事件">

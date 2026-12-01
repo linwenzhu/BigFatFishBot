@@ -38,6 +38,7 @@ small, .metric span { color: var(--muted); }
 .metric strong { font-variant-numeric: tabular-nums; letter-spacing: -.04em; font-size: clamp(20px,3vw,33px); line-height: 1.15; }
 .metric span { font-size: 12px; }
 .details { padding: 22px; }
+.usage-heading { margin-top: 27px; }
 .empty { padding: 24px 0 40px; text-align: center; color: var(--muted); }
 .distribution { display: grid; grid-template-columns: 132px minmax(0,1fr) 36px; align-items: center; gap: 12px; margin-bottom: 12px; color: var(--muted); }
 .distribution strong { text-align: right; color: var(--ink); }

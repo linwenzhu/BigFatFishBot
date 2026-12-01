@@ -1,5 +1,6 @@
 """Same-origin loopback-only administration, independently authenticated from channels."""
 
+import asyncio
 import hashlib
 import hmac
 import math
@@ -14,6 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
+from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from .service import CoreService
 
 COOKIE = "bff_admin"
@@ -29,6 +31,7 @@ Action = Literal[
     "reload",
     "rollback",
     "cancel",
+    "validate",
 ]
 
 
@@ -215,6 +218,36 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
             for item in bot.personas.registry.entries()
         ]
 
+    @route.get("/personas/{identifier}/versions", dependencies=[Depends(session)])
+    async def persona_versions(identifier: str):
+        registry = bot.personas.registry
+        current = registry.get(identifier)
+        if not current:
+            raise HTTPException(404, "人格不存在")
+
+        def versions():
+            verified = {current.version}
+            if registry.directory is None:
+                return sorted(verified, reverse=True)
+            root = registry.directory / "versions"
+            if not root.is_dir() or root.is_symlink():
+                return sorted(verified, reverse=True)
+            for directory in sorted(root.glob("v*"))[:64]:
+                candidate = directory / (identifier + ".json")
+                if directory.is_symlink() or candidate.is_symlink() or not candidate.is_file():
+                    continue
+                try:
+                    with candidate.open("rb") as file:
+                        persona = load_persona(file.read(MAX_CONFIG_BYTES + 1), identifier)
+                    if persona.id == identifier and directory.name == f"v{persona.version}":
+                        bot.check_role(persona)
+                        verified.add(persona.version)
+                except (ValueError, OSError):
+                    continue
+            return sorted(verified, reverse=True)
+
+        return {"current": current.version, "available": await asyncio.to_thread(versions)}
+
     @route.get("/tasks", dependencies=[Depends(session)])
     async def tasks():
         rows = await store._rows(
@@ -281,6 +314,17 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
             )
             await store.set_state(user, status)
             ok = True
+        elif body.action == "validate":
+
+            def validate() -> None:
+                for persona in bot.personas.registry.load().values():
+                    bot.check_role(persona)
+
+            try:
+                await asyncio.to_thread(validate)
+                ok = True
+            except (ValueError, OSError):
+                ok = False
         elif body.action == "cancel":
             ok = bool(
                 await store._write(
@@ -327,6 +371,36 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 (span,),
             )
         )[0]
+        by_user = await store._rows(
+            """WITH stats AS (
+                SELECT scope,day,requests,tokens,cost AS model,0 AS web
+                FROM model_daily WHERE scope LIKE 'user:%'
+                UNION ALL
+                SELECT scope,day,0,0,0,cost FROM network_daily WHERE scope LIKE 'user:%'
+            )
+            SELECT u.id,coalesce((SELECT min(channel) FROM inbound_tasks WHERE user_scope=u.id),'unknown'),
+                   sum(requests),sum(tokens),sum(model),sum(web)
+            FROM stats JOIN users u ON stats.scope='user:' || u.id
+            WHERE stats.day>=date('now','+8 hours',?) AND u.consent=1
+            GROUP BY u.id ORDER BY sum(model)+sum(web) DESC,u.id LIMIT 50""",
+            (span,),
+        )
+        input_tokens, output_tokens = (
+            await store._rows("SELECT coalesce(sum(input),0),coalesce(sum(output),0) FROM usage")
+        )[0]
+        by_channel = await store._rows(
+            """WITH amounts AS (
+                SELECT scope,day,cost AS model,0 AS web FROM model_daily WHERE scope LIKE 'user:%'
+                UNION ALL
+                SELECT scope,day,0,cost FROM network_daily WHERE scope LIKE 'user:%'
+            ), scopes AS (
+                SELECT user_scope,min(channel) AS channel FROM inbound_tasks GROUP BY user_scope
+            )
+            SELECT coalesce(scopes.channel,'unknown'),sum(model),sum(web)
+            FROM amounts LEFT JOIN scopes ON amounts.scope='user:'||scopes.user_scope
+            WHERE amounts.day>=date('now','+8 hours',?) GROUP BY coalesce(scopes.channel,'unknown')""",
+            (span,),
+        )
         return {
             "days": int(days),
             "requests": model[0],
@@ -334,6 +408,21 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
             "micros": model[2],
             "network_requests": network[0],
             "network_micros": network[1],
+            "recorded_tokens": {"input": input_tokens, "output": output_tokens},
+            "users": [
+                dict(
+                    id=alias(user),
+                    channel=channel,
+                    requests=requests,
+                    tokens=tokens,
+                    model_micros=m,
+                    web_micros=w,
+                )
+                for user, channel, requests, tokens, m, w in by_user
+            ],
+            "channels": [
+                dict(channel=channel, model_micros=m, web_micros=w) for channel, m, w in by_channel
+            ],
         }
 
     @route.get("/events", dependencies=[Depends(session)])

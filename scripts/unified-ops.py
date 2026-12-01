@@ -146,13 +146,24 @@ def main():
             parser.error("备份要求独立 V2 Core 及新目标文件")
         backup_database(data / "bot.sqlite3", args.backup)
         return 0
-    if service != "core":
-        result = subprocess.run(["launchctl", "print", f"{domain}/{label}"], capture_output=True)
-        return result.returncode
-    with httpx.Client(trust_env=False, timeout=3) as http:
-        response = http.get(core_url + "/health")
-        print("core", response.status_code)
-        return int(not response.is_success)
+    try:
+        with httpx.Client(trust_env=False, timeout=3) as http:
+            if service == "core":
+                response = http.get(core_url + "/health")
+                print("core", response.status_code)
+                return int(not response.is_success)
+            env_file = root / f"{service}.env"
+            read_private(env_file, limit=0)
+            token = dotenv_values(env_file).get(f"BFF_V2_{service.upper()}_TOKEN", "")
+            response = http.get(
+                core_url + "/v2/channel/health", headers={"Authorization": f"Bearer {token}"}
+            )
+    except (OSError, httpx.HTTPError, ValueError):
+        print(service, "unavailable")
+        return 1
+    online = response.is_success and response.json().get("online") is True
+    print(service, "online" if online else "unavailable")
+    return int(not online)
 
 
 if __name__ == "__main__":
