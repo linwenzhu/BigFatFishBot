@@ -170,3 +170,8 @@
 ### 微信单账号回复排查（2026-12-01）
 
 - 安全重启后三个账号均连接，负责人账号的指令上行正常，手机回传仍异常，其他账号已由作者确认能收回复。诊断版记录了负责人请求的 HTTP 200、`ret=0` 和无服务端消息标识，保留原绑定和数据。 [故障实测](docs/validation/TAFFY-v1-hybrid.md#微信单账号回复故障2026-12-01)
+
+### R04 / D04 普通 QQ 号第一阶段（2026-12-01）
+
+- 重新核验 LLBot v9.0.8 / CLI v2.1.6 发布路径，静态下载并校验 Mac ARM64 归档。确认启动器 ad hoc 签名、随包启动脚本处理隔离属性、普通号 NTQQ 原生登录链仍待复核。
+- 独立 OneBot 11 探针及模拟回归就绪，真实扫码和两位好友双向收发仍受组件和平台许可阻塞。正式适配器等待真人门槛。 [调研](docs/research/R04-qq-personal-account.md) · [设计](docs/design/D04-onebot-channel.md) · [验收](docs/validation/D04-qq-real-message.md)
