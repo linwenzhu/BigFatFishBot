@@ -69,20 +69,32 @@ class Credentials(BaseModel):
 
 
 class Transport:
-    def __init__(self, http: httpx.Client) -> None:
+    def __init__(self, http: httpx.Client, *, alias: str = "") -> None:
         self.http = http
+        self.alias = alias
 
     def do(self, method, url, *, headers=None, body=None, timeout=15):
         response = self.http.request(
             method, url, headers={**APP_HEADERS, **(headers or {})}, content=body, timeout=timeout
         )
+        if urlsplit(url).path.endswith("/sendmessage"):
+            result = response.json() if response.is_success and response.content else {}
+            ret = result.get("ret")
+            error = result.get("errcode")
+            log.info(
+                "ilink_send_response",
+                extra={
+                    "account_alias": self.alias,
+                    "http_status": response.status_code,
+                    "platform_code": ret if type(ret) is int else None,
+                    "platform_error_code": error if type(error) is int else None,
+                    "has_message_id": bool(result.get("message_id")),
+                },
+            )
+            if ret or error:
+                raise APIError(ret=result.get("ret", 0), errcode=result.get("errcode", 0))
         if response.is_redirect:
             raise ValueError("微信返回了 HTTP 重定向")
-        if response.is_success and urlsplit(url).path.endswith("/sendmessage"):
-            if response.content:
-                result = response.json()
-                if result.get("ret") or result.get("errcode"):
-                    raise APIError(ret=result.get("ret", 0), errcode=result.get("errcode", 0))
         return Response(response.status_code, response.content)
 
 
@@ -355,7 +367,7 @@ async def run_account(
             token=account.token.get_secret_value(),
             base_url=account.base_url,
             version=VERSION,
-            http_doer=Transport(http),
+            http_doer=Transport(http, alias=path.stem),
         )
         try:
             await poll(account.bot_id, client, cursors / path.stem, dispatcher, stop)

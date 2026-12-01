@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from openilink import APIError, Client
 
 from bigfatfish.channels import ilink, wecom
+from bigfatfish.cli import JSONLog
 from bigfatfish.dispatcher import Dispatcher
 from bigfatfish.files import read_private, read_state
 
@@ -70,6 +71,28 @@ def test_ilink_send_business_error():
             api.send_text("sender", "hello", "context")
         assert error.value.is_session_expired()
         assert "private" not in str(error.value)
+
+
+@pytest.mark.parametrize("with_message_id", [False, True])
+def test_ilink_send_response_diagnostics_are_redacted(caplog, with_message_id):
+    result = {"ret": 0, "errmsg": "private-server-text"}
+    if with_message_id:
+        result["message_id"] = "private-server-id"
+    caplog.set_level(logging.INFO, logger=ilink.__name__)
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=result))
+    ) as http:
+        api = Client(token="private-key", http_doer=ilink.Transport(http, alias="owner"))
+        api.send_text("private-recipient", "private-reply", "private-context")
+    line = JSONLog().format(
+        next(record for record in caplog.records if record.name == ilink.__name__)
+    )
+    data = json.loads(line)
+    assert data["event"] == "ilink_send_response"
+    assert data["account_alias"] == "owner"
+    assert data["http_status"] == 200 and data["platform_code"] == 0
+    assert data["has_message_id"] is with_message_id
+    assert "private-" not in line
 
 
 async def test_ilink_poll_cursor_ack_and_exact_reply_context(tmp_path):
