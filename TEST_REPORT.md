@@ -224,3 +224,8 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - 现有 V2 与 QQ 探针定向回归 14 项通过，Ruff 通过。Swift 探针本机编译通过，未授权预检返回 `trusted:false`。
 - OpenQQ ARM64 离线构建因空 Dockerfile 失败。Waylay 上游 19 项测试通过，单独复现入站 OneBot 编号重启后复用。
 - 本机官方 QQ 签名验证通过。当前尚无隔离小号的 Mac UI 消息读取、发送或手机确认。真人收发为 0/2。 [完整证据](docs/validation/D06-qq-alternate-routes.md)
+
+### LLBot 普通小号真实登录（2026-12-01）
+
+- 真实扫码登录通过；WebUI、OneBot 登录身份、在线状态和好友接口通过。缺少或错误 Bearer Token 时无法读取 API 状态。
+- 手机双向收发当前为 0/2。 [真人验收记录](docs/validation/D04-qq-real-message.md#llbot-测试小号真实登录)

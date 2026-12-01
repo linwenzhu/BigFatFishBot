@@ -50,3 +50,11 @@ Yogurt build 264 的 Linux ARM64 文件的 SHA-256 匹配发行清单，发布�
 ## V2 并行开发后的现场状态
 
 开发基线 `f9d294d`。普通 QQ 小号登录和双好友手机收发继续作为真实网关接入门槛。统一后端和模拟 OneBot 适配已经独立进入 V2 分支。LLBot 9.0.8 已在隔离 Docker Linux ARM64 环境实际启动，本机管理页端口是 33080，OneBot 预设端口是 33001。先到 `bff-qq-trial` 实例的「NTQQ 协议」页校验第三方 Auth Token，再由作者完成测试小号扫码。探针的 `endpoint` 填 `ws://127.0.0.1:33001`。真人手机已确认收发仍为 0/2。 [V2 验收记录](D05-unified-core-v2.md)
+
+## LLBot 测试小号真实登录
+
+2026-12-01，作者在隔离 ARM64 容器的 LLBot 9.0.8 正常完成扫码。WebUI 报告 Auth Token 有效且 QQ 在线；本机 OneBot 的 `get_login_info` 返回有效整数账号，`get_status.online` 为 true，好友接口可用。缺失和错误 Bearer Token 的连接均在收到查询结果前关闭。测试只记录状态及好友计数。手机私聊收发仍待选定两位同意测试的好友，当前为 0/2。
+
+首次校验超时出现在 NTQQ 加载 `linux-arm64-musl` 原生模块时。LLBot 将库复制到禁止执行的 Docker `/tmp`，插件未处理加载异常，网页停留在校验中。修复保留原来的 `/tmp` noexec，设置 `TMPDIR=/run/llbot-native`，为该目录单独挂载 UID 501/GID 20、0700、nosuid、nodev 的临时文件系统，以加载已核验的模块。隔离容器仍为非 root、只读根及无 Linux capabilities。现有授权文件、端口和容器网络继续使用，上一容器保留在停止状态。修复后实际验证了 Token 校验、二维码生成和扫码登录。
+
+双好友验证继续用本页探针。先由作者选定两名已同意参加的普通好友，通过每轮随机挑战核对平台回执与各自手机收件。登录状态、API 回执和实际手机送达分别记录。

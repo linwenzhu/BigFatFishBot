@@ -197,3 +197,7 @@
 - 跨平台身份关联、聊天历史共享及记忆合并暂缓。Core API 和 OneBot Adapter 继续使用现有实现。
 - 三条候选路线并行核查。OpenQQ 实际 ARM64 构建遇到空 Dockerfile。Waylay 固定版源码可用于 ARM64 验证，已复现重启时的入站编号复用。Mac 官方 QQ 签名通过，新增只读 Accessibility 结构探针，目前等待在隔离会话登录测试号并授权。
 - LLBot Auth Token 已申请。普通 QQ 双好友手机收发仍待真人验证。 [路线及实测记录](docs/validation/D06-qq-alternate-routes.md)
+
+### LLBot 普通测试小号登录（2026-12-01）
+
+- 修复隔离 ARM64 容器的原生模块加载问题。作者以已签发的 Auth Token 通过校验并正常扫码。WebUI 和本机 OneBot 均确认在线，手机收发等待指定两位好友。 [真人验收记录](docs/validation/D04-qq-real-message.md#llbot-测试小号真实登录)
