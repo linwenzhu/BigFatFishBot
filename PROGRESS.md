@@ -201,3 +201,8 @@
 ### LLBot 普通测试小号登录（2026-12-01）
 
 - 修复隔离 ARM64 容器的原生模块加载问题。作者以已签发的 Auth Token 通过校验并正常扫码。WebUI 和本机 OneBot 均确认在线，手机收发等待指定两位好友。 [真人验收记录](docs/validation/D04-qq-real-message.md#llbot-测试小号真实登录)
+
+### QQ 双好友真实手机验收（2026-12-01）
+
+- 准备两位已同意测试的好友，正常使用独立普通 QQ 小号。两位各自手机发送测试口令并确认收到对应回复，实测 2/2。 [真人验收记录](docs/validation/D04-qq-real-message.md#双好友真实手机收发)
+- 使用现有 OneBot Adapter 将真实网关接入独立 V2 实例，验证两位好友的状态命令、独立用户作用域和 SQLite 完整性。完成后停止试验实例，生产 iLink 继续运行。 [真实 V2 验收](docs/validation/D05-unified-core-v2.md#真实-qq-与隔离-v2-实例)
