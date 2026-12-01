@@ -46,3 +46,7 @@ LLBot ARM64 Linux CLI、官方 Docker 安装器、NTQQ npm 包和 Yogurt build 2
 ## 第三轮 Linux ARM64 实际启动核查
 
 Yogurt build 264 的 Linux ARM64 文件的 SHA-256 匹配发行清单，发布号关联到 acidify 1.7.3 的固定上游 CI 提交。在断网、非 root、只读根且未挂载生产数据的容器中，程序生成默认配置，正常接受首次启动提示的回车，在登录前因缺少 `signApiUrl` 以状态码 1 停止。此项是候选二进制的实际离线启动。LLBot 本轮完成 OCI 来源与预置原生件逐项比对，仍缺原生构建及认证数据流的完整凭据。两条路线都未登录普通 QQ，小号与双好友实际验收仍为 0/2。此轮无新增模拟测试。 [剩余条件与证据](../research/R04-qq-personal-account.md#第三轮--普通号实测的剩余条件)
+
+## V2 并行开发后的现场状态
+
+开发基线 `f9d294d`。普通 QQ 小号登录和双好友手机收发继续作为真实网关接入门槛。统一后端和模拟 OneBot 适配已经独立进入 V2 分支。LLBot 9.0.8 已在隔离 Docker Linux ARM64 环境实际启动，本机管理页端口是 33080，OneBot 预设端口是 33001。先到 `bff-qq-trial` 实例的「NTQQ 协议」页校验第三方 Auth Token，再由作者完成测试小号扫码。探针的 `endpoint` 填 `ws://127.0.0.1:33001`。真人手机已确认收发仍为 0/2。 [V2 验收记录](D05-unified-core-v2.md)

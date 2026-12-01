@@ -185,3 +185,9 @@
 
 - 固定 LLBot ARM64 OCI 摘要，复核构建证明及 NTQQ 仓库预置原生文件与 npm 成品的逐文件一致性。确认发布流水线不编译这些原生件。
 - 核验 Yogurt build 264 与 acidify 1.7.3 构建提交。断网容器实际运行至缺少签名服务时停止。平台许可、原生构建或签名服务证据仍阻塞普通号登录，两位好友手机实测 0/2。 [运行证据](docs/research/R04-qq-personal-account.md#第三轮--普通号实测的剩余条件)
+
+### D05 统一 AI 后端 V2（2026-12-01）
+
+- 从 `f9d294d` 创建 `codex/unified-core-v2`，实现 FastAPI Core、发送回执、独立 iLink / OneBot 11 渠道进程及跨平台身份关联设计。现有生产入口和数据库保持原有运行方式。
+- 完成模拟双好友和双渠道端到端测试，以及本机 CLI 启动与 HTTP 冒烟。全量回归 235 项通过。
+- 真实 QQ 继续保留 `codex/qq-onebot-v1`，LLBot 9.0.8 已在隔离 Docker Linux ARM64 实际启动。作者完成第三方 Auth Token 校验和小号扫码后再执行双好友手机验收。 [当前验收记录](docs/validation/D05-unified-core-v2.md)

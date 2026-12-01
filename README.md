@@ -8,6 +8,28 @@
 
 本机 iLink 的单用户真实对话和后台运行已验收。第二个微信账号已完成异主扫码、审批、隐私同意及长轮询连接。完整状态见 [微信多人验收](docs/wechat-multiuser-acceptance.md) 和 [单用户验收与本机运维](docs/wechat-live-acceptance.md)。
 
+## V2 统一后端开发版
+
+在本机运行 FastAPI Core 和独立的 iLink / OneBot 11 渠道适配器。V2 使用全新的专用数据目录，沿用原有审批、隐私同意、人格及长期记忆。同名或同号码的跨平台账号各有独立身份。目前 QQ 已通过模拟端到端验收，普通 QQ 小号仍待真人验收。
+
+```sh
+uv sync --locked
+umask 077
+export BFF_V2_ILINK_TOKEN="$(openssl rand -hex 24)"
+export BFF_V2_QQ_TOKEN="$(openssl rand -hex 24)"
+uv run --locked bigfatfish-v2 core --data-dir /path/to/v2/core --demo
+```
+
+健康检查使用 `curl -fsS http://127.0.0.1:8810/health`。需要真实模型时去掉 `--demo`，增加 `--env-file /path/to/v2/core.env`，使用隔离的权限 0600 配置。配置测试 iLink 账号时先执行 `uv run --locked bigfatfish-v2 ilink-login v2-test --data-dir /path/to/v2/ilink`，再在继承相同渠道令牌的进程运行 `uv run --locked bigfatfish-v2 channel ilink --data-dir /path/to/v2/ilink`。iLink 测试使用单独授权的账号，任何一个账号只能由一个进程轮询。
+
+QQ 适配器运行 `uv run --locked bigfatfish-v2 channel qq --data-dir /path/to/v2/qq --bot-id TEST_QQ_NUMBER --onebot-url ws://127.0.0.1:33001`。同一进程还需设置与网关匹配的 `BFF_V2_ONEBOT_TOKEN`，它与 Core 使用的 `BFF_V2_QQ_TOKEN` 各自独立。在真实网关接入前，可运行下面的测试体验模拟的两渠道收发、用户审批与人格隔离。
+
+```sh
+uv run --locked pytest -q tests/test_unified_core_v2.py
+```
+
+[Core 接口与身份关联设计](docs/design/D05-unified-core-v2.md) · [测试与实际运行记录](docs/validation/D05-unified-core-v2.md)
+
 ## 选择现有微信入口
 
 | 入口 | 好友如何使用 | 服务端所需 |

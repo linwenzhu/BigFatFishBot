@@ -1,0 +1,147 @@
+"""Adapter contract and HTTP bridge for channel processes."""
+
+import asyncio
+import logging
+from typing import Protocol
+from urllib.parse import urlsplit
+
+import httpx
+
+from ..messages import Message
+from .service import Channel, Inbound, Outcome, Receipt, ReplyTask, TaskView
+
+log = logging.getLogger(__name__)
+
+
+def require_loopback(value: str, scheme: str) -> str:
+    url = urlsplit(value)
+    if (
+        url.scheme != scheme
+        or not url.port
+        or url.netloc not in {f"127.0.0.1:{url.port}", f"[::1]:{url.port}"}
+        or url.query
+        or url.fragment
+        or any(character.isspace() for character in value)
+        or "\\" in value
+    ):
+        raise ValueError(f"必须使用本机 {scheme} 地址及明确端口")
+    return value
+
+
+class ChannelAdapter(Protocol):
+    async def submit(self, message: Message) -> asyncio.Future[bool]: ...
+
+
+class SendRejected(Exception):
+    """The protocol explicitly rejected the send."""
+
+
+class RemoteChannel:
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        channel: Channel,
+        *,
+        capacity: int = 32,
+        poll_seconds: float = 0.18,
+        job_seconds: float = 240,
+    ) -> None:
+        self.client = client
+        self.channel = channel
+        self.capacity = asyncio.Semaphore(capacity)
+        self.poll_seconds = poll_seconds
+        self.job_seconds = job_seconds
+        self.workers: set[asyncio.Task[bool]] = set()
+        self.jobs: dict[str, asyncio.Task[bool]] = {}
+
+    async def _retry(self, method: str, url: str, **options) -> httpx.Response:
+        # Only idempotent operations use this transport retry.
+        for attempt in range(2):
+            try:
+                response = await self.client.request(method, url, **options)
+            except httpx.TransportError:
+                if attempt == 1:
+                    raise
+            else:
+                if response.status_code != 503 or attempt == 1:
+                    return response
+            await asyncio.sleep(self.poll_seconds)
+        raise AssertionError("retry loop exhausted")
+
+    async def submit(self, message: Message) -> asyncio.Future[bool]:
+        if message.channel != self.channel:
+            raise ValueError("channel scope mismatch")
+        await self.capacity.acquire()
+        try:
+            payload = Inbound.model_validate(message.model_dump(exclude={"channel"}))
+            response = await self._retry("POST", "/v2/messages", json=payload.model_dump())
+            response.raise_for_status()
+            view = TaskView.model_validate_json(response.content)
+        except (httpx.HTTPError, ValueError) as error:
+            self.capacity.release()
+            log.warning("core_submission_failed", extra={"error_type": type(error).__name__})
+            failed = asyncio.get_running_loop().create_future()
+            failed.set_result(False)
+            return failed
+        except BaseException:
+            self.capacity.release()
+            raise
+
+        if (worker := self.jobs.get(view.id)) is not None:
+            self.capacity.release()
+            return worker
+        task = asyncio.create_task(self._drive(view.id, message))
+        self.workers.add(task)
+        self.jobs[view.id] = task
+
+        def finished(worker):
+            self.workers.discard(worker)
+            self.jobs.pop(view.id, None)
+            self.capacity.release()
+
+        task.add_done_callback(finished)
+        return task
+
+    async def _drive(self, job_id: str, message: Message) -> bool:
+        path = f"/v2/tasks/{job_id}"
+        try:
+            async with asyncio.timeout(self.job_seconds):
+                while True:
+                    response = await self._retry("GET", path)
+                    response.raise_for_status()
+                    status = TaskView.model_validate_json(response.content)
+                    if status.state != "pending":
+                        return status.state == "completed"
+                    if status.reply_ready:
+                        claim = await self.client.post(path + "/reply")
+                        claim.raise_for_status()
+                        if claim.status_code != 204:
+                            reply = ReplyTask.model_validate_json(claim.content)
+                            outcome = await self._send(message, reply)
+                            receipt = Receipt(reply_id=reply.id, outcome=outcome)
+                            saved = await self._retry(
+                                "POST", path + "/receipt", json=receipt.model_dump()
+                            )
+                            saved.raise_for_status()
+                    await asyncio.sleep(self.poll_seconds)
+        except (httpx.HTTPError, TimeoutError, ValueError) as error:
+            log.warning("core_task_failed", extra={"error_type": type(error).__name__})
+            return False
+
+    @staticmethod
+    async def _send(message: Message, task: ReplyTask) -> Outcome:
+        try:
+            await message.reply(task.text, task.index)
+        except SendRejected:
+            return "rejected"
+        except Exception as error:
+            log.warning("channel_send_unknown", extra={"error_type": type(error).__name__})
+            return "unknown"
+        return "accepted"
+
+    async def close(self) -> None:
+        if self.workers:
+            _, pending = await asyncio.wait(tuple(self.workers), timeout=10)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
