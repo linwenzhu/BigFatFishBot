@@ -1,6 +1,6 @@
 # TAFFY V1 Hybrid · 验收与盲测
 
-基线 `df748c7`。验收时间 2026-12-01（北京时间）。`ace_taffy` v1 已完成候选配置、自动化回归、独立 SQLite 试聊和真实模型合成对照。正式微信仍待作者授权和真人验收。
+基线 `df748c7`。验收时间 2026-12-01（北京时间）。`ace_taffy` v1 已完成候选配置、自动化回归、独立 SQLite 试聊和真实模型合成对照。正式微信已获作者授权并完成部署，真人对话待验收。
 
 ## 自动化与提示词
 
@@ -53,3 +53,13 @@ DATA_DIR="$trial/data" PERSONA_DIR="$trial/personas" AGENT_TOOLS_ENABLED=false \
 在终端发送 `/status` 取得申请编号，阅读隐私说明后连续输入两次 `/consent`，确认收到“已记录同意”。本地演练自动把终端操作用户识别为管理员，可发送 `/persona-admin grant ace_taffy <申请编号>`，再发送 `/persona ace_taffy`、`/persona info` 和试聊文本。用 `/quit` 退出。演练使用演练回复。需要真人通过终端试用 DeepSeek 时，在隔离目录创建 0600 的 `.env`，填入实际密钥，并把终端的申请编号加入 `ADMIN_IDS`。沿用同一隔离目录重启并去掉 `--demo`，完成同意和授权。若走微信，获得作者同意后在同一隔离目录为独立试聊账号执行 `ilink-login <别名>`，启动 `run --channel ilink`，通过微信 `/status` 取得编号后配置管理员、批准用户、取得同意及授权。不同进程不能同时轮询同一账号。
 
 紧急停止候选可发 `/persona-admin disable ace_taffy`，重新开启用 `/persona-admin enable ace_taffy`。试聊进程用 Ctrl+C 停止。试聊数据库仅包含试聊数据，未加载生产凭证、会话或配置。
+
+## 正式部署与授权（2026-12-01）
+
+统一 LaunchAgent `com.bigfatfishbot.unified.ilink` 已运行提交 `d76bc71`，新进程 49980。旧进程 94682 排空后退出。三个现有 iLink 账号 owner、friend1、friend2 均完成上线后的服务器轮询，沿用原绑定和消息游标，无需重新扫码。
+
+进程加载 default v1、VERA v6 和 TAFFY v1。SQLite 继续使用原 v9 文件，无迁移。切换时核对完整性和外键，确认 3 位用户、44 条近期对话、58 条记忆、2 条持久化人格选择均保留。VERA 角色卡、私有剧情库、环境和微信凭证的文件散列一致。私有备份目录 `data/backups/taffy-v1-20261201-161020/` 保存切换前和排空后的两份一致性备份及原 LaunchAgent。
+
+TAFFY 仍为私有人格。按作者要求，三个当时存在的用户均获授权。逐用户验证 `/personas` 可见，原人格选择、审批状态和存储同意均保留。用户可发 `/persona ace_taffy` 切换。此项核验包含真实连接和生产权限验证，真人消息收发及角色表现待体验。
+
+若只需停止 TAFFY，管理员发送 `/persona-admin disable ace_taffy`。若需回滚程序，先让统一 LaunchAgent 优雅退出并确认释放实例锁，再恢复备份中的 `previous-launchagent.plist`，将 `ace_taffy.json` 移出加载目录，启动原 LaunchAgent 并核对三路轮询。沿用当前数据库、最新游标和凭证，以保留上线后的数据。

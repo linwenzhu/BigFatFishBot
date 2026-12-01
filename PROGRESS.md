@@ -161,3 +161,8 @@
 - 基于 TAFFY 语料分支实现私有人格 `ace_taffy` v1，沿用 VERA V6 提示词布局和现有权限、分层记忆及工具。3 组固定多轮、20 组动态原创合成示例。全局 Story Director 开启时该人格仍不启用剧情。
 - 筛查 47 个 SC 回复候选的 174 个片段，9 个窗口命中引语边界风险。仅借用 5 组文本交叉核读的结构。2021 年提问箱和未听校原句保持留出。
 - 完成 8 场景 × 4 组真实 DeepSeek 合成盲测、全量回归和独立终端试聊。Hybrid 在承接短消息、接梗和场景联想有优势，间接询问身份和拒绝后的语气仍待真人验收。运行服务未切换。 [设计](docs/design/D03-taffy-v1-hybrid.md) · [验收](docs/validation/TAFFY-v1-hybrid.md)
+
+### TAFFY V1 正式微信部署（2026-12-01）
+
+- 统一 LaunchAgent 已切换至 `d76bc71`，三个账号完成 iLink 轮询。默认助手和 VERA v6 正常加载，生产 SQLite 保持 v9。
+- 三个现有账号均可选择 TAFFY，保留此前人格选择。真实微信角色表现待用户试聊。 [部署与回滚](docs/validation/TAFFY-v1-hybrid.md#正式部署与授权2026-12-01)
