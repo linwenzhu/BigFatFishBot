@@ -136,3 +136,8 @@
 - 支持配置式 Character、Relationship、Scenario、Voice，以及近轮相关的多轮示例和末位角色提醒。保留 V5 配置快照和通用旧路径。长期记忆、私有剧情和联网沿用现有机制。
 - 完成三组 DeepSeek 合成对照。最后两处文字修订完成离线请求验证。 [组装与对照记录](docs/validation/VERA-v6-roleplay.md)
 - 正式运行提交 `498d9a6`，VERA v6 已随 LaunchAgent 加载，三个微信账号重连通过。生产 SQLite 继续使用 v9。
+
+### TAFFY V1 公开语料工程（2026-12-01）
+
+- 完成独立语料工具、来源授权状态、清洗与标注规则、数据划分及统计。64 个来源，23 条候选中纳入 21 条，包括 19 条官方文字和 2 条浏览器画面校对的主播字幕。
+- 本机完成 Whisper Tiny、Small 和 Large-v3-turbo 控制对照。真实直播音频或可导出的字幕文件待取得，30 分钟真实口语对照和规模目标未验收。 [语料报告](docs/research/taffy/corpus-report.md)

@@ -1,0 +1,10 @@
+private/
+*.wav
+*.mp3
+*.m4a
+*.mp4
+*.mkv
+*.flac
+*.aac
+*.srt
+*.vtt

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TAFFY source inventory record",
+  "type": "object",
+  "required": ["source_id", "title", "source_url", "platform", "publisher", "publish_date",
+               "source_type", "source_grade", "persona_form", "duration", "selected_ranges",
+               "accessibility", "usage_rights", "processing_status", "session_id", "priority"],
+  "properties": {
+    "source_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"},
+    "source_url": {"type": "string", "format": "uri", "pattern": "^https://"},
+    "session_id": {"type": "string", "minLength": 1},
+    "publisher": {"type": ["string", "null"]},
+    "publish_date": {"type": ["string", "null"], "format": "date"},
+    "duration": {"type": ["number", "null"], "minimum": 0},
+    "selected_ranges": {
+      "type": "array",
+      "items": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2}
+    },
+    "source_grade": {"enum": ["A", "B", "C", "unconfirmed"]},
+    "processing_status": {"enum": ["indexed", "text_excerpt_prepared", "visual_excerpt_prepared"]},
+    "priority": {"enum": ["P0", "P1", "P2", "deferred"]}
+  }
+}

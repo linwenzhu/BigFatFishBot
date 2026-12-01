@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TAFFY corpus segment",
+  "type": "object",
+  "required": [
+    "id", "source_id", "source_url", "session_id", "source_type", "asset_id",
+    "medium", "start_ms", "end_ms", "speaker", "persona_form",
+    "raw_transcript", "context", "trigger", "verification_status", "usage_rights"
+  ],
+  "properties": {
+    "id": {"type": "string"},
+    "source_id": {"type": "string"},
+    "source_url": {"type": "string", "format": "uri"},
+    "session_id": {"type": "string", "minLength": 1},
+    "source_type": {"enum": ["official_text", "official_video", "official_replay", "third_party_recording", "third_party_clip", "fan_reference", "ai_summary", "unclassified"]},
+    "asset_id": {"type": "string"},
+    "start_ms": {"type": ["integer", "null"], "minimum": 0},
+    "observed_at_ms": {"type": ["integer", "null"], "minimum": 0},
+    "end_ms": {"type": ["integer", "null"], "minimum": 1},
+    "speaker": {"enum": ["ace_taffy", "guest", "game_character", "quoted_chat", "narrator", "unknown"]},
+    "persona_form": {"enum": ["regular", "xiaofei", "mixed", "unknown"]},
+    "medium": {"enum": ["post_excerpt", "publication_title", "visual_caption", "speech"]},
+    "raw_transcript": {"type": "string", "minLength": 1},
+    "context": {"type": "string"},
+    "trigger": {"type": "string"},
+    "verification_status": {"enum": ["pending", "verified"]},
+    "usage_rights": {"enum": ["source_approved", "user_authorized", "limited_public_excerpt", "synthetic_control"]},
+    "verified_transcript": {"type": "string", "minLength": 1},
+    "annotation_status": {"type": "string"},
+    "scene": {"enum": ["casual_chat", "gaming", "playful", "storytelling", "serious", "emotional", "initiative", "disagreement", "performance", "other"]},
+    "energy_level": {"type": ["integer", "null"], "minimum": 0, "maximum": 4},
+    "split": {"enum": ["development", "validation", "holdout"]}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"verification_status": {"const": "verified"}}},
+      "then": {"required": ["verified_transcript", "reviewer", "review_basis"]}
+    }
+  ]
+}
