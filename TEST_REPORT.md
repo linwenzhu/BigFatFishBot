@@ -218,3 +218,9 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - 全量回归通过 235 项。模拟 OneBot 采用真实环回 WebSocket，模拟 iLink 采用 SDK 的 HTTP 测试传输。使用独立 SQLite 验证两用户、跨渠道隔离、TAFFY / VERA / Default、授权、历史和长期记忆、去重、断线及重启。
 - 本机 TCP 冒烟使用实际 CLI、FastAPI 与 Uvicorn，验证健康检查、任务提交、领取、回复回执、去重及关闭。
 - LLBot 9.0.8 的真实 ARM64 容器已启动，管理页返回 200。QQ 登录前需完成上游 Auth Token 校验，当前真实 QQ 手机端验收为 0/2。V2 未用于正式微信或生产数据库。 [验收详情](docs/validation/D05-unified-core-v2.md)
+
+### D06 普通 QQ 备用路线（2026-12-01）
+
+- 现有 V2 与 QQ 探针定向回归 14 项通过，Ruff 通过。Swift 探针本机编译通过，未授权预检返回 `trusted:false`。
+- OpenQQ ARM64 离线构建因空 Dockerfile 失败。Waylay 上游 19 项测试通过，单独复现入站 OneBot 编号重启后复用。
+- 本机官方 QQ 签名验证通过。当前尚无隔离小号的 Mac UI 消息读取、发送或手机确认。真人收发为 0/2。 [完整证据](docs/validation/D06-qq-alternate-routes.md)

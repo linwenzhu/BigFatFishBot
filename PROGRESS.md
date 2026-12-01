@@ -191,3 +191,9 @@
 - 从 `f9d294d` 创建 `codex/unified-core-v2`，实现 FastAPI Core、发送回执、独立 iLink / OneBot 11 渠道进程及跨平台身份关联设计。现有生产入口和数据库保持原有运行方式。
 - 完成模拟双好友和双渠道端到端测试，以及本机 CLI 启动与 HTTP 冒烟。全量回归 235 项通过。
 - 真实 QQ 继续保留 `codex/qq-onebot-v1`，LLBot 9.0.8 已在隔离 Docker Linux ARM64 实际启动。作者完成第三方 Auth Token 校验和小号扫码后再执行双好友手机验收。 [当前验收记录](docs/validation/D05-unified-core-v2.md)
+
+### D06 普通 QQ 备用路线（2026-12-01）
+
+- 跨平台身份关联、聊天历史共享及记忆合并暂缓。Core API 和 OneBot Adapter 继续使用现有实现。
+- 三条候选路线并行核查。OpenQQ 实际 ARM64 构建遇到空 Dockerfile。Waylay 固定版源码可用于 ARM64 验证，已复现重启时的入站编号复用。Mac 官方 QQ 签名通过，新增只读 Accessibility 结构探针，目前等待在隔离会话登录测试号并授权。
+- LLBot Auth Token 已申请。普通 QQ 双好友手机收发仍待真人验证。 [路线及实测记录](docs/validation/D06-qq-alternate-routes.md)

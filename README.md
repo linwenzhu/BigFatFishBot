@@ -10,7 +10,7 @@
 
 ## V2 统一后端开发版
 
-在本机运行 FastAPI Core 和独立的 iLink / OneBot 11 渠道适配器。V2 使用全新的专用数据目录，沿用原有审批、隐私同意、人格及长期记忆。同名或同号码的跨平台账号各有独立身份。目前 QQ 已通过模拟端到端验收，普通 QQ 小号仍待真人验收。
+在本机运行 FastAPI Core 和独立的 iLink / OneBot 11 渠道适配器。V2 使用全新的专用数据目录，沿用原有审批、隐私同意、人格及长期记忆。各平台的身份、聊天历史和记忆独立。目前 QQ 已通过模拟端到端验收，普通 QQ 小号仍待真人验收。
 
 ```sh
 uv sync --locked
@@ -28,7 +28,7 @@ QQ 适配器运行 `uv run --locked bigfatfish-v2 channel qq --data-dir /path/to
 uv run --locked pytest -q tests/test_unified_core_v2.py
 ```
 
-[Core 接口与身份关联设计](docs/design/D05-unified-core-v2.md) · [测试与实际运行记录](docs/validation/D05-unified-core-v2.md)
+[Core 接口与数据隔离](docs/design/D05-unified-core-v2.md) · [测试与实际运行记录](docs/validation/D05-unified-core-v2.md) · [普通 QQ 备用路线实测](docs/validation/D06-qq-alternate-routes.md)
 
 ## 选择现有微信入口
 
