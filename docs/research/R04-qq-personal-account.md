@@ -61,3 +61,31 @@ QQ01 已完成本机与候选发行件的静态审阅，真实扫码暂受平台
 [固定 Lagrange.Milky 源码](https://github.com/LagrangeDev/Lagrange.Core/tree/e1bd4baa16fa86ef000154e3eecb7816a29b63a7/Lagrange.Milky) · [固定构建工作流](https://github.com/LagrangeDev/Lagrange.Core/blob/e1bd4baa16fa86ef000154e3eecb7816a29b63a7/.github/workflows/milky-build.yaml) · [HTTP signer](https://github.com/LagrangeDev/Lagrange.Core/blob/e1bd4baa16fa86ef000154e3eecb7816a29b63a7/Lagrange.Milky/Signing/HttpSigner.cs) · [acidify 1.7.2](https://github.com/LagrangeDev/acidify/releases/tag/v1.7.2) · [Yogurt build 263 发行件摘要](https://github.com/SaltifyDev/yogurt-releases/releases/expanded_assets/v0.1.0-dev.263) · [Yogurt 签名条件](https://github.com/LagrangeDev/acidify/blob/v1.7.2/acidify-docs/content/docs/yogurt/signing.mdx) · [Gradle 公告](https://github.com/gradle/gradle/security/advisories/GHSA-pcp8-98xm-c6pr)
 
 **实号结论。** 本轮未得到适用的第三方普通号接入许可，也没有补齐三个协议端各自的运行件或签名信任链。未部署网关，未申请作者扫码，真实双向 0/2。原 OneBot 探针保持原样。条件满足后优先在隔离的 Linux ARM64 环境验证 LLBot 和两位好友。可立即准备的设计是 [官方 QQ 沙箱验收](../validation/D04-official-qq-sandbox.md)，它独立于既有微信服务。
+
+## 第三轮 · 普通号实测的剩余条件
+
+基线 `5357739`，核查时间 2026-12-01（北京时间）。产品目标仍为一个可按普通好友机制添加的独立 QQ 号。官方机器人保留为备选。
+
+### LLBot：镜像可固定，原生组件仍缺可审查构建链
+
+- Docker Hub 的 `linyuchen/llbot:9.0.8` 提供 Linux ARM64，平台摘要为 `sha256:11b0eab4fd2775fc114a89a03972020b45cdaebddb13c21d67785d5a59ae3b54`。核对关联的 SLSA v1 记录、记录哈希及其 subject，subject 对应这一摘要，BuildKit 记录 Dockerfile 和固定的 ARM64 `node:24-alpine` 基础镜像。配置显示容器默认 root。从构建历史未看到安装 `gcompat`；此记录无法判断入口是否动态加载兼容层。此前通过检查的是 Debian glibc 环境，不能据此判定官方 Alpine 镜像里的 musl 原生组件可加载。本轮未拉取或启动 LLBot 网关。 [Docker Hub 发行清单](https://hub.docker.com/r/linyuchen/llbot/tags)
+- 对 NTQQ 插件 1.0.5 的发布来源提交和 npm 成品逐项比对。Linux ARM64 glibc、musl 和 macOS ARM64 三组共 11 个原生文件或构建清单的 SHA-256 全部一致。该提交的 TypeScript 构建脚本在打包时读取已有的 `native/production` 并校验清单；公开工作流没有从源码编译 addon、PMHQ 或 musl 保护库。构建清单给出了目标与构建编号，未找到能独立重建这些原生依赖的源码和工具链。镜像证明与 npm 证明都能追溯包装层，其范围不包括这些预置文件的原始编译。 [固定构建脚本](https://github.com/LuckyLilliaDev/lucky-lillia-plugin-ntqq-protocol/blob/8a06b90e81357214e31d8b77f91431b51cde3b85/scripts/build.mjs) · [固定发布工作流](https://github.com/LuckyLilliaDev/lucky-lillia-plugin-ntqq-protocol/blob/8a06b90e81357214e31d8b77f91431b51cde3b85/.github/workflows/publish.yml)
+
+进入实号前，需要发布方提供能对应上述原生文件的构建来源、维护或安全更新路径，以及登录时原生层的出站接收方和字段说明。符合这些条件后，先封闭验证固定镜像、插件及对应 ABI 的加载。优先使用隔离 Linux ARM64，显式限制用户、凭证卷和监听。LLBot 实际通路走 OneBot 11，继续使用既有探针。
+
+### acidify / Yogurt：Linux 可启动，缺许可明确的签名服务
+
+- GitHub Actions 的 build 263 和 264 分别关联 acidify `1684233fe295828757ab1e55325ae3e5151360cf`（1.7.2）及 `20b7f21d5854cb7fd56c2a0bbc14a2cdd0219f61`（1.7.3）。build 264 于北京时间 12 月 1 日 17:11 发布。实际下载的 Linux ARM64 ZIP 为 10,442,058 字节，SHA-256 `dc8eea5372cac70b5da8b1b23a90830e883510c8feceea73303038f0b8f51135` 匹配发行清单。固定源码 Wrapper 仍为 Gradle 9.6.1，未配置分发摘要。可审查的后续源码构建路径是固定该提交，在独立构建环境使用 JDK 25，并验证采用 Gradle 9.9.1 或维护方提供的修复版后能构建，固定并核验分发 SHA-256 和依赖。此路径尚未独立编译。 [build 264 发布](https://github.com/SaltifyDev/yogurt-releases/releases/tag/v0.1.0-dev.264) · [上游 CI](https://github.com/LagrangeDev/acidify/actions/runs/46612523855) · [固定 Wrapper](https://github.com/LagrangeDev/acidify/blob/20b7f21d5854cb7fd56c2a0bbc14a2cdd0219f61/gradle/wrapper/gradle-wrapper.properties) · [Gradle 维护方公告](https://github.com/gradle/gradle/security/advisories/GHSA-pcp8-98xm-c6pr)
+- **实际离线启动**。在 Docker 官方 Debian ARM64 基础镜像中，以非 root、无网络、只读根、临时工作目录和唯一二进制只读挂载运行 build 264。主目录、微信目录、生产 SQLite、实际 QQ 号、密钥与签名 Token 均未提供。程序能生成默认配置。首次标准输入直接结束时停在初始化提示，在同条件下为提示正常输入回车后，程序明确报 `未配置 signApiUrl` 并以状态码 1 退出，未进入登录。运行时验证达到程序检查配置的阶段。
+- PC 正常扫码仍需要签名服务。固定源码会把配置的 QQ 号、当前设备 GUID、命令、序列号和待签包体传给所配置的服务，并在有配置时使用签名 Bearer Token。项目只公布接口规范。未查到兼容、可由项目审查且有适用平台许可的签名服务，也未向第三方发送探测请求或真实数据。需要签名服务提供者说明运营方、适用授权、记录保留、外发和撤销方式。Yogurt 服务协议为 Milky，若它先获得准入，需用相应的真实 Milky 检验，现有 OneBot 探针只能检验 LLBot 路径。 [固定签名客户端](https://github.com/LagrangeDev/acidify/blob/20b7f21d5854cb7fd56c2a0bbc14a2cdd0219f61/acidify-core/src/commonMain/kotlin/org/ntqqrev/acidify/common/LagrangeUrlSignProvider.kt) · [Yogurt 签名 API 说明](https://acidify.ntqqrev.org/docs/yogurt/signing)
+
+### 分开核对的四项风险
+
+| 项目 | 当前证据和继续条件 |
+| --- | --- |
+| 宿主机 | 断网试验验证单个 ARM64 工件可在非 root 隔离容器运行。实号环境仍需独立数据卷、最小权限、实测本机监听、明确出站范围，并隔离个人文件与生产数据。 |
+| 供应链 | LLBot 需补原生构建及接收方证据。Yogurt 发布与公开 CI 已关联，需修复或换用已修复构建链并核验签名服务。 |
+| 账号 | 只用独立小号、由作者正常扫码并人工通过验证。风险提示、授权失效或验证失败须记录并停止当次尝试。两位好友分别手机验证。 |
+| 平台许可 | QQ 软件许可及服务协议第 8.2.3 节涉及非人工发送和非正常登录。没有取得腾讯对上述任一接入方式的适用许可。应向腾讯核对普通小号、正常人工扫码、两位已同意好友进行低频被动私聊是否有允许的接入方式及限制。主动聊天需另核允许范围。账号所有权和隔离环境无法提供该项许可。 [QQ 软件许可及服务协议](https://private-70457.njc.vod.tencent-cloud.com/902a63d1-8683-11f0-b83f-f69ce6aefb15) |
+
+**验收结果为 0/2。** 待平台明示许可和候选的组件条件均满足，再由作者登录独立 QQ 小号，并让两位好友通过普通 QQ 好友机制添加同一账号。以两部手机各自收到正确挑战回复且路由互相隔离作为进入正式适配器的门槛。正式适配才会接入现有 TAFFY、VERA、Default 和隔离长期记忆。

@@ -42,3 +42,7 @@ uv run --locked python scripts/qq_onebot_probe.py \
 ## 第二轮真机准入复核
 
 LLBot ARM64 Linux CLI、官方 Docker 安装器、NTQQ npm 包和 Yogurt build 263 的两份 ARM64 归档及 JVM JAR 均完成校验或静态检查。本机在只读、无网络、无宿主挂载的官方 ARM64 Node 镜像中实际确认 glibc 2.36 和 N-API 10。普通 QQ 登录和真实手机收发仍为 0/2。此次无新增模拟功能，继续使用既有探针。可部署条件、认证数据流与替代路径见 [R04 第二轮证据](../research/R04-qq-personal-account.md#第二轮--linux-arm64-发行件认证链和备用路线) 和 [官方机器人沙箱验收计划](D04-official-qq-sandbox.md)。
+
+## 第三轮 Linux ARM64 实际启动核查
+
+Yogurt build 264 的 Linux ARM64 文件的 SHA-256 匹配发行清单，发布号关联到 acidify 1.7.3 的固定上游 CI 提交。在断网、非 root、只读根且未挂载生产数据的容器中，程序生成默认配置，正常接受首次启动提示的回车，在登录前因缺少 `signApiUrl` 以状态码 1 停止。此项是候选二进制的实际离线启动。LLBot 本轮完成 OCI 来源与预置原生件逐项比对，仍缺原生构建及认证数据流的完整凭据。两条路线都未登录普通 QQ，小号与双好友实际验收仍为 0/2。此轮无新增模拟测试。 [剩余条件与证据](../research/R04-qq-personal-account.md#第三轮--普通号实测的剩余条件)

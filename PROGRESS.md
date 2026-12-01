@@ -180,3 +180,8 @@
 
 - 校验 LLBot Linux ARM64 与 NTQQ 发行件、Docker 脚本的实际部署边界和两种认证路径。Docker 环境实跑仅使用无网络官方基础镜像。两份 Yogurt ARM64 发行件及 Lagrange 构建矩阵完成静态复核。
 - 账号许可及认证数据流的阻塞仍在，未运行普通号网关，真实手机验收 0/2。已形成官方机器人创建、添加、双好友私聊和重启验证计划。 [R04](docs/research/R04-qq-personal-account.md) · [官方机器人备选](docs/validation/D04-official-qq-sandbox.md)
+
+### R04 普通号实测门槛复核（2026-12-01）
+
+- 固定 LLBot ARM64 OCI 摘要，复核构建证明及 NTQQ 仓库预置原生文件与 npm 成品的逐文件一致性。确认发布流水线不编译这些原生件。
+- 核验 Yogurt build 264 与 acidify 1.7.3 构建提交。断网容器实际运行至缺少签名服务时停止。平台许可、原生构建或签名服务证据仍阻塞普通号登录，两位好友手机实测 0/2。 [运行证据](docs/research/R04-qq-personal-account.md#第三轮--普通号实测的剩余条件)
