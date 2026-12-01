@@ -90,6 +90,7 @@ class DialogueTurn(Config):
 
 class RoleplayExample(Config):
     id: Identifier
+    origin: Literal["synthetic"] | None = None
     cues: list[Name] = Field(default_factory=list, max_length=16)
     turns: list[DialogueTurn] = Field(min_length=1, max_length=4)
 

@@ -151,7 +151,7 @@ def dialogue_examples(
             ranked.append((score, example))
 
     def entry(example, group: str) -> Entry:
-        lines = ["【独立对话】"]
+        lines = ["【独立对话 · synthetic】" if example.origin == "synthetic" else "【独立对话】"]
         for turn in example.turns:
             lines.extend((f"对方：{turn.user}", f"角色：{turn.reply}"))
         return Entry(f"roleplay.{group}.{example.id}", "\n".join(lines))

@@ -205,3 +205,7 @@ uv run --locked pytest
 ### D01 正式发布
 
 2026-11-30 正式后台已运行主分支版本 551a6c6，数据库 SQLite v9，VERA v4。DeepSeek 独立 REST 搜索已启用，日费用上限 0.10 美元。三个 iLink 账号在部署和重启后均已连接。真人消息验收命令和回滚步骤见 [D01 发布验收](docs/validation/D01-release-readiness.md)。
+
+### TAFFY V1 Hybrid 候选
+
+`ace_taffy` 是以永雏塔菲公开角色为原型的非官方 AI 演绎，使用常规形态和熟悉网友的私聊设定。私有人格由管理员按账号授权，角色分层记忆和近期对话沿用现有隔离机制。候选可通过独立终端或经批准的试聊账号验证。 [设计与来源](docs/design/D03-taffy-v1-hybrid.md) · [实测及试聊](docs/validation/TAFFY-v1-hybrid.md)
