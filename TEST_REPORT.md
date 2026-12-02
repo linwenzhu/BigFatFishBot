@@ -246,3 +246,9 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - 管理 API 测试覆盖独立认证、同源、CSRF、确认防重放、用户同意隔离、未领取任务取消及正文脱敏。前端锁定安装、TypeScript、Vite 构建、真实 Chromium 同源登录、审批、审计、版本、费用与后端错误提示通过。
 - 三份 LaunchAgent 候选通过 `plutil -lint`。独立 QQ v9 备份迁移至 v10 并复制回 v9，两位用户及四条授权保留，外键违规 0。
 - 本轮实际检查到 LLBot 在线和 OneBot 鉴权，保留以前的双手机收件记录。新候选的 DeepSeek、真人双渠道消息、网关重启和正式部署仍待执行。费用为 0 美元。 [候选验收与剩余项](docs/validation/D07-D10-release-review.md)
+
+### QQ 独立实机部署（2026-12-02）
+
+- QQ v9 一致性备份及迁移保留两位用户、两份同意及四条人格授权，v10 完整性正常、外键违规 0。
+- LLBot 正常续登后 OneBot 实际恢复，Core 和 Adapter 各自异常退出后由 LaunchAgent 自动拉起，另一个进程保持运行。管理台和环回健康检查通过。
+- 3 次真实 DeepSeek、3,228 Token，模型延迟中位 1.667 秒，估算 0.001131 美元，无联网花费。8 段平台发送受理。本轮完整真人手机清单待回报。 [实机结果](docs/validation/D09-qq-pilot-deployment.md)

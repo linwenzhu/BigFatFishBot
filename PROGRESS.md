@@ -218,3 +218,9 @@
 - 独立 QQ 的 v9 快照已完成 v10 迁移与 v9 恢复，保留两用户和四条人格授权，外键完整。提供三份 LaunchAgent 候选生成及管理、Linux 配置和 QQ 集中手机清单。
 - 同源管理台评审边界获批准。现有实现支持独立管理会话、脱敏用户与人格操作、事务前确认、待发任务状态、费用估算和审计。
 - 当前开发候选的真实 DeepSeek、双手机完整 AI 聊天、真实重启和生产切换待集中验收。 [候选审查](docs/validation/D07-D10-release-review.md)
+
+### QQ 独立后台试运行（2026-12-02）
+
+- 固定运行 `0d815d1`，在独立 SQLite v10 和两个 macOS LaunchAgent 上上线 QQ 试运行。保存 v9 一致性备份。两个服务的异常退出恢复已实测。
+- 带鉴权 OneBot 及本机 Web 管理台已在线。确认仅有一个 QQ Adapter。模型每日 24 次及 0.10 美元，关闭联网费用。保留微信生产。
+- TAFFY 已有 3 次真实模型请求和持久化会话记录。双手机及 Default、VERA、记忆和工具的当前人工清单待回报。 [部署与回滚记录](docs/validation/D09-qq-pilot-deployment.md)
