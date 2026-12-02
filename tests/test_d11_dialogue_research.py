@@ -8,7 +8,7 @@ from research.dialogue_quality.run import STUB, VAULT_MARKER, run
 def test_datasets_have_independent_ids_and_synthetic_inputs():
     groups = [load_cases(name) for name in ("screening", "formal", "holdout", "persona")]
     long = list(long_cases())
-    assert [len(group) for group in groups] == [12, 60, 4, 5]
+    assert [len(group) for group in groups] == [12, 60, 12, 5]
     assert len({case.scene for case in groups[1]}) == 20
     assert len(long) == 12
     assert all(8 <= len(cases) <= 12 for _, cases in long)

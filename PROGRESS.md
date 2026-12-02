@@ -230,3 +230,9 @@
 - 新建 `codex/dialogue-engine-v3`，归档 R11 原文，建立合成数据、基线请求捕获、角色转换、上游验证与盲评工具。
 - MaiBot 两角色完成原生 Planner 和 Replyer 离线链路。SillyTavern 两张卡与冻结历史进入原生请求。SparkCore 原生策略 12 例，固定 Gemini 与同模型方案冲突；实验 Supabase 已停止。
 - 付费模型与人工盲评未执行，正式引擎尚未选定。 [D11 实验结果](docs/validation/D11-conversation-engine.md)
+
+### D11 第二轮真实模型对照（2026-12-02）
+
+- 实验模型出口、现金台账、VERA 全卡隔离、冻结历史、原生 MaiBot 表达及 SillyTavern 服务端已验证。SparkCore Strategy Hybrid 单独标记。
+- 12 个案例四组主对照产生 44 条可盲评回复和 4 条失败。额外 12 次定向消融已执行。总计 72 次 DeepSeek，供应商实报 115,946 输入 Token 和 3,729 输出 Token，估算 0.017848 美元。
+- MaiBot 完整分段使用原付费响应完成交付复核，原始实验和重放证据分开保留。当前待人工盲评及独立留出，未进入 S120–S127。 [验收报告](docs/validation/D11-dialogue-round2.md)

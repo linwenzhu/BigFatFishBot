@@ -16,6 +16,7 @@ class Case(BaseModel):
     role: Role
     scene: str
     history: tuple[tuple[str, str], ...] = ()
+    memory: tuple[str, ...] = ()
     user: str
     goal: str
 
@@ -49,8 +50,12 @@ def load_cases(name: str) -> list[Case]:
     return [Case.model_validate(row) for row in raw]
 
 
-def long_cases() -> Iterator[tuple[str, list[Case]]]:
+def long_cases(*, fixed: bool = False) -> Iterator[tuple[str, list[Case]]]:
+    frozen = json.loads((DATA / "long-frozen-assistants.json").read_text(encoding="utf-8"))
     for name, role, turns in sections(DATA / "long-cases.txt"):
+        if fixed and name not in frozen:
+            continue
+        history = list(zip(turns, frozen[name], strict=True)) if fixed else []
         yield (
             name,
             [
@@ -59,6 +64,7 @@ def long_cases() -> Iterator[tuple[str, list[Case]]]:
                     role=role,
                     scene="continuity",
                     user=prompt,
+                    history=history[: index - 1],
                     goal="根据已实际送达的轮次，维持角色语气和对话连续性。",
                 )
                 for index, prompt in enumerate(turns, 1)

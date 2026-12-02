@@ -241,3 +241,5 @@ uv run --locked pytest
 ## D11 对话引擎研究
 
 D11 在独立分支比较现有对话引擎、SillyTavern、MaiBot 和 SparkCore。合成用例、角色转换及捕获脚本位于 [研究目录](research/dialogue_quality/README.md)。当前证据和后续门槛见 [D11 验收](docs/validation/D11-conversation-engine.md)。
+
+D11 第二轮已完成真实四组对照和定向消融。用量、失败样本口径和人工选型门槛汇总在 [D11 第二轮验收](docs/validation/D11-dialogue-round2.md)。

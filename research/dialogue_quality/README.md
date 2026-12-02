@@ -33,3 +33,11 @@ uv run python -m research.dialogue_quality.ratings score --baseline legacy \
 ```
 
 评分文件以匿名回复编号索引，每项含六维 `scores` 及严重失误、机械回复、重复、漂移、虚构或隔离错误等 `flags`。引擎映射只在评分完成后使用。社交上下文、回复原始文本及不同引擎的实际送达结果分别记录。
+
+## 第二轮真实模型
+
+`python -m research.dialogue_quality.experiment --matrix` 显示四组槽位和费用上限。真实模式仅接受已批准的独立预算，监听本机回环，用实验专用 `BFF_D11_LAB_TOKEN` 鉴权。上游密钥从 `BFF_D11_EXPERIMENT_API_KEY` 获取，单独 SQLite 台账记录预留、用量和费用，失败或缺少用量时保留对应预留。重启使用同一本台账。 `--approved-ablations` 仅在额外消融获批准后使用。
+
+Legacy 和 SparkCore Strategy Hybrid 使用 `run capture --relay`。后者另传 `--spark-packets`，只增加实际 SparkCore 策略段。SillyTavern 使用 `sillytavern_native --relay --all`，对照使用 `--full-card`。MaiBot 用固定版虚拟环境执行 `research.dialogue_quality.adapters.maibot_native`，传入隔离根目录、上游程序及转换卡。VERA 完整对照须在导出时显式传入 `--vera-peer lin_zhaowan`。
+
+盲评由 `round2_report --directory DIR --replayed` 生成。保存独立映射，人工评分完成后以 `--ratings FILE` 读取每位评分者的结果。同一份真实回复的分段复核使用 `experiment --delivery-replay`，该模式需要单独本地台账并复用真实响应，不出网。 [实测记录](../../docs/validation/D11-dialogue-round2.md)

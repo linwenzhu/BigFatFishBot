@@ -258,3 +258,9 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - Ruff 检查及格式通过，pytest 234 项通过，其中 D11 专项 4 项。
 - MaiBot 上游 Planner 49 项通过。MaiBot 与 SillyTavern 分别验证两个原生角色链路，模型为本地替身。SparkCore 验证 12 条原生策略及固定模型路由。
 - D11 未调用真实 DeepSeek、Gemini 或其他付费模型，未进行真人微信或 QQ 验收。 [详情](docs/validation/D11-conversation-engine.md)
+
+## D11 第二轮真实模型（2026-12-02）
+
+- 首轮四组实测 60 次，44/48 有回复。额外 12 次定向消融，合计 72 次，估算 0.017848 美元。
+- D 的 4 个旧轮次均记录为失败。MaiBot 原始的真实供应商响应与后续离线分段重放分开记录。
+- 指定命令 `uv run --locked pytest -q tests research/taffy/tests` 覆盖两处测试路径。D07–D10 的 249 项包含 19 项 TAFFY 语料测试。D11 首轮的 234 项只运行根测试，增加了 4 项 D11 测试。现收集 259 项，通过 259，跳过 0，失败 0。 [完整记录](docs/validation/D11-dialogue-round2.md)
