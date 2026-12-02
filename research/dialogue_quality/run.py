@@ -46,6 +46,8 @@ async def run(
     fixed: bool = False,
     json_only: bool = False,
     sillytavern: SillyTavernRuntime | None = None,
+    taffy_card: Path | None = None,
+    skill_dynamic: bool = True,
 ) -> list[dict]:
     records = []
     requests = []
@@ -112,7 +114,13 @@ async def run(
         roles.mkdir()
         vaults.mkdir(mode=0o700)
         for source in CARD_FILES.values():
-            (roles / source.name).write_bytes(source.read_bytes())
+            supplied = (taffy_card if source.stem == "ace_taffy" else None) or source
+            if source.stem == "ace_taffy" and taffy_card:
+                persona_data = json.loads(supplied.read_bytes())
+                persona_data["skill"]["dynamic"] = skill_dynamic
+                (roles / source.name).write_text(json.dumps(persona_data, ensure_ascii=False))
+            else:
+                (roles / source.name).write_bytes(supplied.read_bytes())
         vault = vaults / CARD_FILES["vera"].name
         vault.write_text(
             json.dumps(

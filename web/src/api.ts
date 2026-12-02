@@ -39,11 +39,13 @@ export interface EngineProfile {
 }
 export interface EngineStatus {
   requested: string; effective: string; available: string[]
-  version: { engine: string; persona: number; runtime: string } | null
+  version: { engine: string; persona: number; runtime: string; model?: string; skill?: string } | null
+  health?: { state: string; usable: boolean; compile_failures: number; probe_failures: number; last_stage: string } | null
   profile: EngineProfile | null; errors: Record<string, number>
 }
 export interface Persona {
   id: string; name: string; version: number; visibility: string; enabled: boolean; granted: number; conversation_engine: EngineStatus; engine_pilots: number
+  skill_version?: string | null; model_configured?: string
 }
 export interface Task {
   id: string; channel: string; user: string; batch: string | null

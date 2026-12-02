@@ -322,6 +322,12 @@ class ToolPolicy(Config):
     fiction_topics: list[Name] = Field(default_factory=list, max_length=40)
 
 
+class SkillBinding(Config):
+    name: Literal["ace-taffy"]
+    version: Literal["0.2.10"]
+    dynamic: bool = True
+
+
 class Persona(Config):
     schema_version: Literal[1] = 1
     id: Identifier
@@ -339,6 +345,7 @@ class Persona(Config):
     core: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3600)] = ""
     voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1800)] = ""
     roleplay: RoleplayLayout | None = None
+    skill: SkillBinding | None = None
     profile: dict[Section, Annotated[dict[str, Fact], Field(max_length=64)]] = Field(
         default_factory=dict
     )
@@ -369,6 +376,8 @@ class Persona(Config):
 
     @model_validator(mode="after")
     def validate_id(self):
+        if self.skill and (self.id != "ace_taffy" or self.version < 2 or not self.roleplay):
+            raise ValueError("原版 Skill 只可绑定至 TAFFY v2 或后续版本")
         if self.id in RESERVED_IDS:
             raise ValueError("角色 ID 与命令保留字冲突")
         if self.id == DEFAULT_ID and (not self.enabled or self.test_only):

@@ -28,6 +28,8 @@ class PersonaSnapshot:
     principles: tuple[str, ...]
     examples: tuple[ExampleSnapshot, ...]
     knowledge: tuple[KnowledgeSnapshot, ...]
+    skill: str = ""
+    scene_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class ConversationContext:
     prompt: str = ""
     world_info: bool = True
     dynamic_examples: bool = True
+    context_tokens: int = 16_000
 
 
 @dataclass(frozen=True)
@@ -88,7 +91,7 @@ def snapshot(persona, text, history, protected):
         and (name == "boundaries" or fact.priority == "core")
         and not protected(fact.text)
     )
-    return PersonaSnapshot(
+    shaped = PersonaSnapshot(
         persona.name,
         persona.core,
         persona.voice,
@@ -99,3 +102,8 @@ def snapshot(persona, text, history, protected):
         tuple(examples),
         tuple(knowledge),
     )
+    if persona.skill:
+        from .persona.taffy_skill import project
+
+        return project(shaped, persona.skill, text, history)
+    return shaped

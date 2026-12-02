@@ -48,6 +48,10 @@ const errorCount = (persona: Persona) =>
   Object.values(persona.conversation_engine?.errors || {}).reduce((a, b) => a + b, 0)
 const engineLabels: Record<string, string> = { legacy: 'Legacy', sillytavern: 'SillyTavern' }
 const engineName = (key: string) => engineLabels[key] || key
+const engineHealthLabels: Record<string, string> = {
+  ready: '正常', open: '已熔断', recovering: '待验证恢复', unreachable: '不可达', closed: '已停止', unknown: '待探测',
+}
+const engineHealth = (status: string) => engineHealthLabels[status] || status
 let requestSequence = 0
 const successful = computed(() => overview.value?.tasks.filter(row => row[1] === 'completed').reduce((a, b) => a + b[2], 0) ?? 0)
 const total = computed(() => overview.value?.tasks.reduce((a, b) => a + b[2], 0) ?? 0)
@@ -306,7 +310,15 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
             {{ engineName(row.conversation_engine?.effective || 'legacy') }}
             <small v-if="row.conversation_engine?.profile?.pilot_only"> · {{ row.engine_pilots }} 人试用</small>
             <small v-if="errorCount(row)"> · {{ errorCount(row) }} 次错误</small>
-            <div v-if="lastEngine(row)" class="engine-version">最近运行 v{{ lastEngine(row)?.persona }} / {{ lastEngine(row)?.runtime.slice(0, 8) }}</div>
+            <div v-if="row.conversation_engine?.health" class="engine-version">
+              原生运行时 {{ engineHealth(row.conversation_engine.health.state) }}
+            </div>
+            <div v-if="row.skill_version" class="engine-version">{{ row.skill_version }}</div>
+            <div v-if="lastEngine(row)" class="engine-version">
+              最近生成 {{ engineName(lastEngine(row)?.engine || 'legacy') }} / v{{ lastEngine(row)?.persona }}
+              / {{ lastEngine(row)?.model || row.model_configured }}
+            </div>
+            <div v-else-if="row.model_configured" class="engine-version">配置模型 {{ row.model_configured }}</div>
           </template></el-table-column>
           <el-table-column label="操作" min-width="155"><template #default="{row}">
             <el-button v-if="row.id !== 'default'" link @click="operation(row.enabled ? 'disable' : 'enable', '', row.id)">{{ row.enabled ? '停用' : '启用' }}</el-button>

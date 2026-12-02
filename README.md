@@ -247,3 +247,5 @@ D11 第二轮已完成真实四组对照和定向消融。用量、失败样本�
 D11 第三轮完成 12 题人工偏好盲评。现阶段保留 Legacy，SillyTavern 优先进入后续独立留出验收。独立实验使用私有预算台账。按人格选择引擎、超时、统一额度及管理回退的接口已加入候选，当前默认注册 Legacy。 [第三轮结果](docs/validation/D11-dialogue-round3.md) · [留出与长对话计划](docs/validation/D11-holdout-and-long.md)
 
 D11 第四轮新增 SillyTavern 双人格候选。运行时为可选依赖，Default 保持 Legacy。候选支持每人格参数、作者注、世界书与受控试用。 [隔离部署与回退](docs/design/D11-sillytavern-integration.md) · [第四轮真实实验](docs/validation/D11-dialogue-round4.md)
+
+D12 的 TAFFY v2 候选在 `characters/taffy/v2/ace_taffy.json`，与 v1 共用人格 ID。新版本直接加载已固定的上游 Skill，微信与 QQ 默认同步开发、测试和发布，继续使用各自的授权、数据库和记忆。 [原版 Skill 适配和双端回退](docs/design/D12-taffy-skill.md) · [候选验收](docs/validation/TAFFY-v2-skill.md)

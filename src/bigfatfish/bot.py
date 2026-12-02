@@ -107,6 +107,8 @@ class Bot:
                 factories={"sillytavern": lambda _role, _version: SillyTavernEngine(runtime)},
                 timeout=settings.conversation_engine_timeout or 80,
                 shutdown=runtime.close,
+                native_status=runtime.status,
+                probe=runtime.probe,
             )
         self.engines = engines or EngineManager(
             settings.conversation_engine_by_persona,
@@ -134,6 +136,11 @@ class Bot:
     def check_role(self, persona: Persona) -> None:
         metadata = {"persona_id": persona.id, "persona_version": persona.version}
         try:
+            if persona.skill:
+                from .persona.taffy_skill import load_skill
+
+                load_skill()
+                snapshot(persona, "", [], lambda _: False)
             private = self.plot.load(persona)
             if persona.roleplay and not self.prompt_builder.input_limit(persona):
                 raise ValueError("角色扮演固定设定超出 CONTEXT_CHARS，请缩短配置或增加预算")
@@ -840,8 +847,8 @@ class Bot:
                 pilot = await self.store.conversation_pilot(user, persona.id)
                 selection = self.engines.selection(persona.id, pilot=pilot)
                 profile = self.engines.profiles.get(persona.id)
-                if selection["effective"] != "legacy":
-                    if profile:
+                if selection["effective"] != "legacy" or persona.skill:
+                    if profile and selection["effective"] != "legacy":
                         for key in ("temperature", "top_p"):
                             value = getattr(profile, key)
                             if value is not None:
@@ -870,6 +877,7 @@ class Bot:
                         ),
                         world_info=not profile or profile.world_info,
                         dynamic_examples=not profile or profile.dynamic_examples,
+                        context_tokens=20_000 if persona.skill else 16_000,
                     )
                 watcher = asyncio.create_task(watch_permissions())
                 generated = await self.engines.generate(
@@ -941,14 +949,17 @@ class Bot:
                     )
                 }
             )
-        if style.model_fields_set:
+        if style.model_fields_set and not persona.skill:
             reply = shape_reply(reply, style, text, history)
         reply = self.plot.safe(vault, reply, revealed)
         if not reply.replace(REDACTED, "").strip(" 。！!？?") and REDACTED in reply:
             reply = "目前没有足够的线索确认这件事。"
         reply = evidence.finish(reply, persona.tool_policy.show_sources)
+        used = generated.context_used
         prior_tool_expiry = (
-            assembled.prior_tool_expiry
+            used.tool_expiry
+            if used
+            else assembled.prior_tool_expiry
             if assembled
             else min((row[2] for row in context.prior_tool_dialogue), default=None)
             if context
@@ -967,7 +978,9 @@ class Bot:
             memory_inputs=tuple(
                 dict.fromkeys(
                     (
-                        assembled.memory_inputs
+                        used.memory
+                        if used
+                        else assembled.memory_inputs
                         if assembled
                         else tuple(row[0] for row in context.memory)
                         if context
@@ -976,7 +989,9 @@ class Bot:
                     + evidence.memory_inputs
                 )
             ),
-            history_inputs=assembled.history_inputs
+            history_inputs=used.history
+            if used
+            else assembled.history_inputs
             if assembled
             else tuple(row[0] for row in context.history)
             if context

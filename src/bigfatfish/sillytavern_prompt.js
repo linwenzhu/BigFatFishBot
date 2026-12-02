@@ -1,4 +1,4 @@
-async ({ card, history, input, structured, data, note, maxTokens }) => {
+async ({ card, history, input, structured, data, note, maxTokens, maxContext }) => {
     const app = await import('/script.js');
     const api = await import('/scripts/openai.js');
     const wi = await import('/scripts/world-info.js');
@@ -9,7 +9,7 @@ async ({ card, history, input, structured, data, note, maxTokens }) => {
     app.setCharacterName(card.name);
     power_user.prefer_character_prompt = true;
     power_user.prefer_character_jailbreak = true;
-    api.oai_settings.openai_max_context = 16000;
+    api.oai_settings.openai_max_context = maxContext;
     api.oai_settings.openai_max_tokens = maxTokens;
     api.oai_settings.chat_completion_source = 'custom';
     api.oai_settings.custom_model = 'deepseek-flash';
@@ -45,7 +45,7 @@ async ({ card, history, input, structured, data, note, maxTokens }) => {
         world_info_depth: 3, world_info_budget: 12, world_info_budget_cap: 1200,
     }, { world_names: [] });
     const lore = await wi.getWorldInfoPrompt(
-        app.chat.map(turn => turn.mes).reverse(), 16000, true, {},
+        app.chat.map(turn => turn.mes).reverse(), maxContext, true, {},
     );
     const examples = card.mes_example
         .replaceAll('{{user}}:', () => app.name1 + ':')
@@ -70,7 +70,7 @@ async ({ card, history, input, structured, data, note, maxTokens }) => {
     const result = messages.map(({ role, content, name }) => name ? { role, content, name } : { role, content });
     // The privacy-scoped data is appended after macro expansion, before the actual current user turn.
     const cursor = result.findLastIndex(row => row.role === 'user');
-    if (cursor === -1 || !result[cursor].content.includes(input)) {
+    if (cursor === -1 || !result[cursor].content.includes(input.replaceAll("\r", ""))) {
         throw new Error('Current user message was not preserved by the native compositor');
     }
     if (data) result.splice(cursor, 0, { role: 'user', content: data });

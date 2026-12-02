@@ -284,3 +284,10 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - 发布程序 `f7b6e9e`。原生固定 Prompt Manager 文件核对通过，QQ 鉴权渠道健康在线，管理页 200、未登录管理 API 401。微信三个现有绑定首轮轮询连接通过。
 - QQ 的 39 张旧表及微信的 35 张旧表在迁移副本中逐表一致。两库完整性与外键检查正常。备份分别保留旧 v10 和 v9。
 - 发布仅做运行核查，应作者要求暂停付费补测与真人聊天测试。 [正式切换记录](docs/validation/D11-dual-channel-release.md)
+
+## D12 TAFFY v2 Skill 双渠道候选（2026-12-02）
+
+- `uv run --locked --extra sillytavern pytest -q tests research/taffy/tests` 共收集及通过 281 项，失败 0，跳过 0。D12 定向覆盖 Skill 完整性、微信和 QQ 用户记忆隔离、自然分段、上下文预算、健康检查、熔断和后续消息回退。Ruff 与格式检查通过。
+- TypeScript、Vite 构建以及 2 项 Chromium 管理后台端到端测试通过。离线构建的 wheel 包含全部 14 项原版 Skill 归档文件。
+- SillyTavern 原生 Prompt Manager 完成 A/B/C 各 8 组终稿捕获。并发冒烟覆盖三个作用域和两个人格。同轮不自动重试已失败的原生组装，后续消息保留对应角色关系。
+- 真实 DeepSeek 请求为 0，真人微信和 QQ 消息测试尚未执行。生产服务和数据库未切换。 [分组证据与待验收项](docs/validation/TAFFY-v2-skill.md)

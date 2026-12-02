@@ -235,6 +235,8 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 "granted": grants.get(item.id, 0),
                 "conversation_engine": bot.engines.selection(item.id),
                 "engine_pilots": pilot_counts.get(item.id, 0),
+                "skill_version": f"{item.skill.name}@{item.skill.version}" if item.skill else None,
+                "model_configured": bot.model.name,
             }
             for item in entries
         ]

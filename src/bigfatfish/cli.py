@@ -52,6 +52,8 @@ class JSONLog(logging.Formatter):
             "output_tokens",
             "database_version",
             "engine",
+            "engine_stage",
+            "engine_health",
             "persona_id",
             "persona_version",
             "private_config",
@@ -166,6 +168,15 @@ async def maintain_quality(store: Store, stop: asyncio.Event) -> None:
             continue
 
 
+async def maintain_engines(bot: Bot, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        await bot.engines.maintain()
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=10)
+        except TimeoutError:
+            continue
+
+
 async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alias: str) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -220,6 +231,8 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
                 tasks = []
                 if not verify:
                     tasks.append(group.create_task(maintain_quality(store, stop)))
+                    if bot and bot.engines.probe:
+                        tasks.append(group.create_task(maintain_engines(bot, stop)))
                 if channel in {"ilink", "both"}:
                     tasks.append(
                         group.create_task(

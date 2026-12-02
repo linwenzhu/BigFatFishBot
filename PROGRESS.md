@@ -254,3 +254,9 @@
 - 原生 SillyTavern 由独立回环 LaunchAgent 托管。QQ 和微信运行 `f7b6e9e`，两端 VERA v6 与 TAFFY v1 使用 SillyTavern，Default v1 使用 Legacy。
 - QQ 平台在线，微信三个既有绑定确认轮询连接。QQ v10 与微信 v9 已分别通过一致性备份和逐表核对迁至各自 v11 副本。
 - 作者要求暂停补测。此次没有额外付费实验和主动真人聊天。 [正式切换记录](docs/validation/D11-dual-channel-release.md)
+
+### D12 TAFFY v2 原版 Skill 双渠道候选（2026-12-02）
+
+- 固定上游 `ace-taffy@0.2.10`，完整归档指定原文件和摘要。TAFFY v2 共同使用主播与观众关系，旧版文件独立保留。
+- 原生三组完成 24 条最终请求离线核对。新增共享运行时健康探测、熔断、预算裁剪、后台状态和双渠道隔离回归。
+- 候选未切换生产。下一步是单独批准真实 Flash 对照、人工体验及正式双端发布。 [验收](docs/validation/TAFFY-v2-skill.md)

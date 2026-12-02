@@ -1,4 +1,5 @@
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -22,6 +23,7 @@ class Completion:
     tool_calls: tuple[ToolCall, ...] = ()
     provider_web_steps: tuple[dict, ...] = ()
     cached_input_tokens: int | None = None
+    model_version: str | None = None
 
 
 class ModelUnavailable(Exception):
@@ -124,4 +126,5 @@ class DeepSeek:
             calls,
             steps,
             cache if type(cache) is int and 0 <= cache <= usage.prompt_tokens else None,
+            result.model if re.fullmatch(r"[a-zA-Z0-9._/-]{1,96}", result.model or "") else None,
         )

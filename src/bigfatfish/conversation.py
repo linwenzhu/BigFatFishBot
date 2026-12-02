@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Protocol
 
@@ -12,6 +12,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from .budget import BudgetExceeded, ModelBudget, model_input_bound
+from .conversation_budget import PromptUse
 from .conversation_context import ConversationContext, TurnLimits
 from .model import Completion, ModelUnavailable
 from .persona.dialogue import Interaction, generate
@@ -51,6 +52,7 @@ class GenerationResult:
     belief: Belief | None = None
     intent: IntentProposal | None = None
     story: StoryProposal | None = None
+    context_used: PromptUse | None = None
 
 
 class EngineProfile(BaseModel):
@@ -111,13 +113,23 @@ class ConversationEngine(Protocol):
 
 class LegacyEngine:
     async def generate(self, request: GenerationRequest, budget: TurnBudget) -> GenerationResult:
-        return GenerationResult(
+        used = None
+        compose = request.make_prompt
+        if request.context and request.context.persona.skill:
+            from .sillytavern import skill_legacy
+
+            def compose(structured):
+                nonlocal used
+                messages, used = skill_legacy(request, structured)
+                return messages
+
+        reply = GenerationResult(
             *await generate(
                 budget,
                 request.user,
                 request.text,
                 request.events,
-                request.make_prompt,
+                compose,
                 max_tokens=request.max_tokens,
                 model_options=dict(request.model_options),
                 narrative=request.narrative,
@@ -126,6 +138,7 @@ class LegacyEngine:
                 purpose=request.purpose,
             )
         )
+        return replace(reply, context_used=used)
 
     async def close(self) -> None:
         pass
@@ -143,6 +156,8 @@ class EngineManager:
         timeout: float | None = None,
         idle_seconds: float = 600,
         shutdown: Callable[[], Awaitable[None]] | None = None,
+        native_status: Callable[[], dict] | None = None,
+        probe: Callable[[], Awaitable[None]] | None = None,
     ):
         self.configured = dict(configured)
         self.factories: dict[str, EngineFactory] = dict(factories or {})
@@ -152,6 +167,8 @@ class EngineManager:
         self.timeout = timeout
         self.idle_seconds = idle_seconds
         self.shutdown = shutdown
+        self.native_status = native_status
+        self.probe = probe
         self.closed = False
         self.active = Counter()
         self.last_used = {}
@@ -168,10 +185,16 @@ class EngineManager:
             else self.runtime_overrides.get(persona, self.configured.get(persona, "legacy"))
         )
         permitted = not profile or not profile.pilot_only or pilot
-        effective = requested if requested in self.factories and permitted else "legacy"
+        status = self.native_status() if requested == "sillytavern" and self.native_status else None
+        effective = (
+            requested
+            if requested in self.factories and permitted and (not status or status["usable"])
+            else "legacy"
+        )
         return {
             "requested": requested,
             "effective": effective,
+            "health": status,
             "version": self.versions.get(persona) if permitted else None,
             "profile": profile.model_dump() if profile else None,
             "errors": dict(self.errors.get(persona, {})),
@@ -226,6 +249,8 @@ class EngineManager:
             "engine": engine,
             "persona": request.version,
             "runtime": getattr(instance, "engine_version", "builtin"),
+            "model": result.completion.model_version or budget.model.name,
+            "skill": request.context.persona.skill if request.context else "",
         }
         log.info(
             "conversation_generation_completed",
@@ -254,6 +279,11 @@ class EngineManager:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(generation, signal, return_exceptions=True)
+
+    async def maintain(self) -> None:
+        if self.probe:
+            await self.probe()
+        await self.reap()
 
     async def reap(self) -> None:
         now = monotonic()

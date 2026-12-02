@@ -1,0 +1,21 @@
+{
+  "upstream": "https://github.com/ly-xxx/ace-taffy-skill",
+  "version": "0.2.10",
+  "revision": "b29cfec9c576d24ed7e77283996fde8eb99c0f13",
+  "license": "MIT",
+  "sha256": {
+    "LICENSE": "43d333c990c690892752023424709e057f15e421ace90cf9a54d1fa8e1d3b755",
+    "meta.json": "d42df419d5d1c3e6dc49eb26e4edc7557363d9a7f09d8f338aa95ee64bbfade9",
+    "SKILL.md": "9d36d1b7715d8fc5a959d51ca2f9dd441ce2a59b42121a3747d5bebd69c7e08e",
+    "persona.md": "51b11fba50f42f72b802d1b1bc6891219eeccb2f16bf4cc6f5e88f83515c5d8f",
+    "references/profile.md": "cff7d691d867bf9baa7d2f67732decf87b4870b9c59843055fdaeea2059073e2",
+    "references/distillation.md": "b07ad9d85044dfd1c281875acfcfb7dd5e7573145ca1746e009a30ec81f7efcd",
+    "references/expression-dna.md": "19baf6ddde158faf3ac803b2b312b5aff256346c590fe752eccf0ed0d038fa08",
+    "references/self-reference.md": "a1c0e02ec60b965cc7b7b844a4e6f9e4ef08385f53c743a44d4e86096217699e",
+    "references/meow-pattern.md": "e820d546509c2ae29227ac3df3390d33bb27ee0ffa65242ec8f7de44e4ec07ec",
+    "references/style-bank.md": "0e8c128f65e81a68d5585eed9c3bb135c78471a19f6125adc1dd2c3bf79b7be8",
+    "references/boundaries.md": "580eb7d575304b3e42a3082443eb040e7ca7d8f90f8670eefceb2fbca7bf5c35",
+    "references/sources.md": "834756de7d0e2bc72a10fcbdc4be73387b53e7e4ccf7ed17537254cd428958c7",
+    "prompts/correction_handler.md": "efcd3df77420169eb1fc48a77aa24efb98eaddde33e424f91eeffd02cdaefbaf"
+  }
+}

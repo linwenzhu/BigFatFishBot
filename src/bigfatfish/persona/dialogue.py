@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import Field, ValidationError
@@ -134,7 +135,7 @@ async def generate(
                     except ValidationError:
                         pass
                 return (
-                    Completion(reply, response.prompt_tokens, response.completion_tokens),
+                    replace(response, text=reply),
                     hint,
                     belief,
                     _proposal(response.text, "intention", IntentProposal) if director else None,
@@ -147,10 +148,10 @@ async def generate(
         user, await prompt(False), max_tokens=max_tokens, purpose=purpose, **model_options
     )
     return (
-        Completion(
-            response.text,
-            response.prompt_tokens + measured_input,
-            response.completion_tokens + measured_output,
+        replace(
+            response,
+            prompt_tokens=response.prompt_tokens + measured_input,
+            completion_tokens=response.completion_tokens + measured_output,
         ),
         None,
         None,
