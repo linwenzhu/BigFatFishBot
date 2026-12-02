@@ -248,3 +248,9 @@
 - 原生 Prompt Manager、World Info、示例及 Author’s Note 已接入共享无界面运行时。管理设置、受控试用和回退持久化至 SQLite v11。
 - 三组真实对照完成 88 次，费用估算 0.016896 美元。原生实际请求审查发现关系、口吻和示例展开缺陷，已修复并在实际原生模块离线复测。首批候选只作诊断。
 - 综合评分 Excel 及导入功能已验证。修正候选等待补跑预算及正式人工评分。上线门槛继续分别适用于两个角色。 [实验结果](docs/validation/D11-dialogue-round4.md)
+
+### D11 QQ 与微信直接上线（2026-12-02）
+
+- 原生 SillyTavern 由独立回环 LaunchAgent 托管。QQ 和微信运行 `f7b6e9e`，两端 VERA v6 与 TAFFY v1 使用 SillyTavern，Default v1 使用 Legacy。
+- QQ 平台在线，微信三个既有绑定确认轮询连接。QQ v10 与微信 v9 已分别通过一致性备份和逐表核对迁至各自 v11 副本。
+- 作者要求暂停补测。此次没有额外付费实验和主动真人聊天。 [正式切换记录](docs/validation/D11-dual-channel-release.md)
