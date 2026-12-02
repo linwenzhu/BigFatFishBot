@@ -56,6 +56,7 @@ class JSONLog(logging.Formatter):
             "engine_health",
             "persona_id",
             "persona_version",
+            "reply_layout",
             "private_config",
             "module_token_estimates",
             "pending_turns",

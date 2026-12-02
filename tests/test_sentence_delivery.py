@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 
 import httpx
 import pytest
@@ -8,6 +9,7 @@ from test_unified_core_v2 import QQ, client
 
 import bigfatfish.bot as bot_module
 from bigfatfish.bot import Bot
+from bigfatfish.cli import JSONLog
 from bigfatfish.dispatcher import Dispatcher
 from bigfatfish.messages import Message, sentence_chunks
 from bigfatfish.model import Completion
@@ -86,6 +88,16 @@ def test_published_vera_delivery_preset_preserves_the_role_card(tmp_path):
     assert "一到三个自然短句" in chat_length_instruction(style, "今天过得怎么样")
     assert not chat_length_instruction(style, "详细解释原理和代码")
     assert persona.reply_style.layout == "single" and persona.core == "示例"
+
+
+def test_startup_layout_is_visible_in_the_production_formatter(caplog):
+    logging.getLogger("release").warning(
+        "conversation_engine_configured",
+        extra={"reply_layout": "sentence", "unapproved_payload": "private"},
+    )
+    info = json.loads(JSONLog().format(caplog.records[0]))
+    assert info["reply_layout"] == "sentence"
+    assert "unapproved_payload" not in info
 
 
 class ScriptedModel:
