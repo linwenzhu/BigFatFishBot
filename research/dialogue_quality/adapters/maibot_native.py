@@ -7,15 +7,14 @@ import os
 import pty
 import select
 import signal
-import sqlite3
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time_ns
 
 import tomlkit
 
-from research.dialogue_quality.cases import Case, load_cases
+from research.dialogue_quality.cases import Case, load_cases, long_cases
 from research.dialogue_quality.experiment import PREFLIGHT_SENTINEL
 from research.dialogue_quality.relay import relay_access
 
@@ -127,6 +126,7 @@ def prepare(
     *,
     use_expressions: bool,
     port: int,
+    fixed: bool = False,
 ) -> dict:
     work.mkdir(mode=0o700)
     env = {
@@ -180,7 +180,7 @@ def prepare(
         model["api_providers"] = [
             {
                 "name": "d11",
-                "base_url": f"{relay}/{engine}/{case.id}/v1",
+                "base_url": f"{relay}/{engine}/{case.id + ('-fixed' if fixed else '')}/v1",
                 "client_type": "openai",
                 "api_key": token,
                 "max_retry": 1,
@@ -215,26 +215,32 @@ def prepare(
     return env
 
 
-def read_replies(db_path: Path) -> tuple[str, ...]:
-    with sqlite3.connect(db_path) as db:
-        return tuple(
-            row[0]
-            for row in db.execute(
-                """SELECT processed_plain_text FROM mai_messages
-                   WHERE user_id=? AND message_id NOT LIKE 'd11-%'
-                     AND processed_plain_text IS NOT NULL ORDER BY id""",
-                (BOT,),
-            )
-        )
+def segments_from_receipt(receipt: dict | None) -> tuple[str, ...]:
+    if not receipt:
+        return ()
+    result = []
+    for index, entry in enumerate(receipt["segments"]):
+        if entry["index"] != index or not entry["success"]:
+            break
+        result.append(entry["segment"])
+    return tuple(result)
 
 
-def execute(case: Case, upstream: Path, work: Path, env: dict) -> dict:
+def execute(case: Case, upstream: Path, work: Path, env: dict, *, follow_up: str = "") -> dict:
     start = monotonic()
     submitted = False
     master, slave = pty.openpty()
     proc = None
-    replies = last_replies = ()
-    changed = 0.0
+    result = None
+    received_ns = None
+    worker_turns = []
+    receipt = work / "completion.json"
+    env = env | {
+        "BFF_D11_MAI_RECEIPT": str(receipt),
+        "PYTHONPATH": os.pathsep.join(
+            (str(Path(__file__).with_name("mai_completion")), env["PYTHONPATH"])
+        ),
+    }
     try:
         proc = subprocess.Popen(
             [upstream / ".venv/bin/python", "-m", "src.cli.tool", "run", "-d", work],
@@ -261,12 +267,22 @@ def execute(case: Case, upstream: Path, work: Path, env: dict) -> dict:
                     if not submitted and "终端目标".encode() in suffix:
                         os.write(master, (case.user + "\n").encode())
                         submitted = True
-                if submitted:
-                    replies = read_replies(work / "data/MaiBot.db")
-                    if replies != last_replies:
-                        last_replies = replies
-                        changed = monotonic()
-                    if replies and monotonic() - changed > 3:
+                        received_ns = time_ns()
+                if submitted and receipt.is_file():
+                    result = json.loads(receipt.read_bytes())
+                    worker_turns.append(
+                        {
+                            "call_id": result["call_id"],
+                            "success": result["success"],
+                            "segments": segments_from_receipt(result),
+                        }
+                    )
+                    if follow_up and len(worker_turns) == 1 and result["success"]:
+                        receipt.replace(work / "completion-turn-1.json")
+                        os.write(master, (follow_up + "\n").encode())
+                        received_ns = time_ns()
+                        result = None
+                    else:
                         break
     finally:
         if slave != -1:
@@ -279,17 +295,27 @@ def execute(case: Case, upstream: Path, work: Path, env: dict) -> dict:
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait(timeout=5)
+    replies = segments_from_receipt(result)
     reply = "\n".join(replies)
     return {
         "case_id": case.id,
         "engine": "maibot",
-        "status": "offline_stub"
-        if all(part in PREFLIGHT_SENTINEL for part in replies) and replies
-        else "real_model"
-        if reply
-        else "failed",
+        "status": "failed"
+        if not result or not result["success"] or not replies
+        else "offline_stub"
+        if all(part in PREFLIGHT_SENTINEL for part in replies)
+        else "real_model",
+        "completion": "local_console_ack"
+        if result and result["success"] and replies
+        else "partial"
+        if replies
+        else "unconfirmed",
+        "end_to_end_ms": round((result["completed_ns"] - received_ns) / 1_000_000)
+        if result and received_ns is not None
+        else None,
         "reply": reply,
         "sent_segments": replies,
+        "worker_turns": worker_turns if follow_up else None,
         "elapsed_ms": round((monotonic() - start) * 1000),
     }
 
@@ -317,10 +343,18 @@ async def run(args):
                 args.cards,
                 use_expressions=not args.no_expressions,
                 port=args.port + index,
+                fixed=bool(args.long and not args.rolling),
             )
             if index % 2:
                 await asyncio.sleep(2)
-            return await asyncio.to_thread(execute, case, args.upstream, work, env)
+            return await asyncio.to_thread(
+                execute,
+                case,
+                args.upstream,
+                work,
+                env,
+                follow_up="刚才那个话题你还记得吗？" if args.worker_smoke else "",
+            )
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             return {
                 "case_id": case.id,
@@ -330,7 +364,18 @@ async def run(args):
                 "error": type(error).__name__,
             }
 
-    stages = [case for case in load_cases("screening") if not args.case or case.id in args.case]
+    cases = (
+        dict(long_cases(fixed=not args.rolling))[args.long] if args.long else load_cases(args.set)
+    )
+    stages = [case for case in cases if not args.case or case.id in args.case]
+    if args.long and args.rolling:
+        history = []
+        for index, case in enumerate(stages):
+            row = await one(case.model_copy(update={"history": tuple(history)}), index)
+            if row.get("sent_segments"):
+                history.append((case.user, row["reply"]))
+            print(json.dumps(row, ensure_ascii=False), flush=True)
+        return
     for offset in range(0, len(stages), 2):
         rows = await asyncio.gather(
             *[one(case, offset + index) for index, case in enumerate(stages[offset : offset + 2])]
@@ -351,6 +396,14 @@ def main():
     parser.add_argument("--cards", type=Path)
     parser.add_argument("--relay")
     parser.add_argument("--case", action="append")
+    parser.add_argument("--set", choices=("screening", "holdout"), default="screening")
+    parser.add_argument("--long")
+    parser.add_argument("--rolling", action="store_true")
+    parser.add_argument(
+        "--worker-smoke",
+        action="store_true",
+        help="Two consecutive synthetic inputs in one local preflight instance",
+    )
     parser.add_argument("--no-expressions", action="store_true")
     parser.add_argument("--delivery-replay", action="store_true")
     parser.add_argument("--port", type=int, default=18800)
@@ -360,6 +413,10 @@ def main():
     else:
         if not (args.upstream and args.work and args.relay and args.cards):
             parser.error("Upstream, work, cards and relay are required")
+        if args.worker_smoke and (
+            args.set != "screening" or args.long or not args.case or len(args.case) != 1
+        ):
+            parser.error("Worker smoke requires exactly one screening case")
         asyncio.run(run(args))
 
 

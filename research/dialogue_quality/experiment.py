@@ -17,7 +17,8 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .cases import load_cases
+from .cases import load_cases, long_cases
+from .study_budget import Authorization, Registry
 
 MODEL = "deepseek-flash"
 PROVIDER = "https://api.deepseek.com/chat/completions"
@@ -48,6 +49,12 @@ ALLOWED_FIELDS = {
     "max_tokens",
 }
 SCOPES = frozenset(case.id for case in load_cases("screening"))
+OFFLINE_SCOPES = (
+    SCOPES
+    | {case.id for case in load_cases("holdout")}
+    | {case.id for _, cases in long_cases() for case in cases}
+    | {case.id + "-fixed" for _, cases in long_cases(fixed=True) for case in cases}
+)
 
 
 @dataclass(frozen=True)
@@ -169,16 +176,27 @@ def normalize(body: dict, engine: str) -> tuple[dict, int]:
 
 
 class Ledger:
-    def __init__(self, path: Path, *, max_micros: int = MAX_MICROS):
-        if not 0 < max_micros <= MAX_MICROS:
+    def __init__(
+        self, path: Path, *, max_micros: int = MAX_MICROS, approval: Authorization | None = None
+    ):
+        self.approval = approval
+        if approval and (path != approval.ledger or max_micros != approval.max_micros):
+            raise ValueError("Paid ledger must match the registered approval")
+        if not 0 < max_micros <= (approval.plan.peak_micros if approval else MAX_MICROS):
             raise ValueError("Invalid cash ceiling")
         self.path = path
         self.max_micros = max_micros
         if not path.exists():
+            if approval:
+                raise ValueError("Approved wallet cannot be reset or recreated")
             path.touch(mode=0o600, exist_ok=False)
         if path.stat().st_mode & 0o077 or path.is_symlink():
             raise ValueError("Ledger requires a private regular file")
         with self.connection() as db:
+            if approval and db.execute("SELECT identity FROM binding").fetchall() != [
+                (approval.identity,)
+            ]:
+                raise ValueError("Approved wallet identity mismatch")
             db.execute("""CREATE TABLE IF NOT EXISTS calls(
               id INTEGER PRIMARY KEY, engine TEXT NOT NULL, case_id TEXT NOT NULL,
               digest TEXT NOT NULL, status TEXT NOT NULL, input_cap INTEGER NOT NULL,
@@ -191,6 +209,9 @@ class Ledger:
         return closing(sqlite3.connect(self.path, isolation_level=None))
 
     def reserve(self, engine: str, case_id: str, body: dict, prompt: int) -> int:
+        plan = self.approval.plan if self.approval else None
+        if plan and (engine not in plan.engines or case_id not in plan.cases):
+            raise HTTPException(404, "Job is outside the approved experiment")
         cap = body["max_tokens"]
         quote = cost_micros(prompt, cap)
         rendered = json_text(body)
@@ -209,10 +230,10 @@ class Ledger:
             ).fetchone()
             if (
                 exceeded
-                or used >= MAX_ATTEMPTS
+                or used >= (plan.attempts if plan else MAX_ATTEMPTS)
                 or attempts >= lane_for(engine).attempts
-                or prompt_sum + prompt > MAX_INPUT
-                or output_sum + cap > MAX_OUTPUT
+                or prompt_sum + prompt > (plan.input_tokens if plan else MAX_INPUT)
+                or output_sum + cap > (plan.output_tokens if plan else MAX_OUTPUT)
                 or cash + quote > self.max_micros
             ):
                 raise HTTPException(429, "Experiment budget exhausted")
@@ -288,9 +309,14 @@ def application(
     async def complete(engine: str, case_id: str, request: Request):
         if not hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {lab_token}"):
             raise HTTPException(401, "Unauthorized experiment adapter")
-        core_scope = engine in LANES and case_id in SCOPES
-        ablation_scope = allow_ablations and engine in ABLATIONS and case_id in ABLATIONS[engine][1]
-        if not (core_scope or ablation_scope):
+        approved = ledger.approval
+        if approved:
+            eligible = engine in approved.plan.engines and case_id in approved.plan.cases
+        else:
+            eligible = (engine in LANES and case_id in OFFLINE_SCOPES) or (
+                allow_ablations and engine in ABLATIONS and case_id in ABLATIONS[engine][1]
+            )
+        if not eligible:
             raise HTTPException(404, "Unknown frozen synthetic case")
         raw = bytearray()
         async for chunk in request.stream():
@@ -417,19 +443,34 @@ def preflight_provider(request: httpx.Request) -> httpx.Response:
 NATIVE_MESSAGE = re.compile(r'^<message msg_id="([^"]+)"[^>]*>\n(.*)$', re.DOTALL)
 
 
-def replay_tool_targets(original: dict, current: dict, result: list[dict]) -> list[dict]:
-    def aliases(wire):
-        return {
-            content: key
-            for message in wire["messages"]
-            if (match := NATIVE_MESSAGE.fullmatch(message.get("content") or ""))
-            for key, content in [match.groups()]
-        }
+def normalized_request(body: dict) -> tuple[str, dict[str, str]]:
+    """Keep all fields except native message aliases in their recognized header position."""
+    # JSON round-trip avoids mutating the original journal row or its nested children.
+    snapshot = json.loads(json_text(body))
+    aliases = {}
+    for index, msg in enumerate(snapshot["messages"]):
+        match = NATIVE_MESSAGE.fullmatch(msg.get("content") or "")
+        if match:
+            old = match.group(1)
+            if old in aliases:
+                raise ValueError("Ambiguous native message alias")
+            marker = f"d11-message-{index}"
+            aliases[old] = marker
+            msg["content"] = (
+                msg["content"][: match.start(1)] + marker + msg["content"][match.end(1) :]
+            )
+    canonical = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return sha256(canonical.encode()).hexdigest(), aliases
 
-    current_ids = aliases(current)
+
+def replay_tool_targets(original: dict, current: dict, result: list[dict]) -> list[dict]:
+    _, old = normalized_request(original)
+    _, new = normalized_request(current)
+    by_marker = {alias: identifier for identifier, alias in new.items()}
     replacements = {
-        alias: current_ids[text] for text, alias in aliases(original).items() if text in current_ids
+        identifier: by_marker[alias] for identifier, alias in old.items() if alias in by_marker
     }
+
     streamed = [tool for delta in result for tool in delta.get("tool_calls", [])]
     if not streamed:
         return result
@@ -464,12 +505,14 @@ def replay_model_rows(path: Path):
         candidates = jobs.get(job, [])
         if not candidates:
             return httpx.Response(409)
-        original, result, prompt, output, cached = candidates.pop(0)
+        original, result, prompt, output, cached = candidates[0]
         body = json.loads(request.content)
-        if any(body.get(field) != original.get(field) for field in ("model", "stream", "thinking")):
-            return httpx.Response(409)
-        if bool(body.get("tools")) != bool(original.get("tools")):
-            return httpx.Response(409)
+        try:
+            if normalized_request(body)[0] != normalized_request(original)[0]:
+                return httpx.Response(409, json={"error": "replay_fingerprint_mismatch"})
+        except (KeyError, ValueError, TypeError):
+            return httpx.Response(409, json={"error": "invalid_replay_request"})
+        candidates.pop(0)
         packet = {"id": "d11-paid-delivery-replay", "created": 0, "model": MODEL}
         usage = {
             "prompt_tokens": prompt,
@@ -517,17 +560,21 @@ def main() -> None:
     modes.add_argument("--offline-preflight", action="store_true")
     modes.add_argument("--delivery-replay", type=Path)
     parser.add_argument("--ledger", type=Path)
+    parser.add_argument("--study-id")
     parser.add_argument("--approved-ablations", action="store_true")
     parser.add_argument("--port", type=int, default=18744)
     args = parser.parse_args()
     if args.matrix:
         print(json_text(matrix()))
         return
-    if (
-        not (args.approved_live or args.offline_preflight or args.delivery_replay)
-        or not args.ledger
-    ):
-        parser.error("Live mode needs separate author approval and a private ledger path")
+    approval = None
+    if args.approved_live:
+        if not args.study_id or args.ledger or args.approved_ablations:
+            parser.error("Paid dispatch requires a registered study ID and its existing wallet")
+        approval = Registry().open(args.study_id)
+        args.ledger = approval.ledger
+    elif not args.ledger or not (args.offline_preflight or args.delivery_replay):
+        parser.error("Offline mode requires a separate ledger")
     key = (
         "offline-preflight"
         if args.offline_preflight or args.delivery_replay
@@ -553,7 +600,11 @@ def main() -> None:
             yield
 
     app = application(
-        Ledger(args.ledger),
+        Ledger(
+            args.ledger,
+            max_micros=approval.max_micros if approval else MAX_MICROS,
+            approval=approval,
+        ),
         client,
         upstream_key=key,
         lab_token=token,

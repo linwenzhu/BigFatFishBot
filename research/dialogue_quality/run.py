@@ -41,6 +41,7 @@ async def run(
     relay: str | None = None,
     strategies: dict[str, str] | None = None,
     rolling: bool = False,
+    fixed: bool = False,
     json_only: bool = False,
 ) -> list[dict]:
     records = []
@@ -71,7 +72,7 @@ async def run(
             )
         if relay:
             response = await relay_client.post(
-                f"{relay_origin}/{engine}/{scope}/v1/chat/completions",
+                f"{relay_origin}/{engine}/{scope + ('-fixed' if fixed else '')}/v1/chat/completions",
                 headers={"Authorization": f"Bearer {relay_token}"},
                 json=body,
             )
@@ -235,8 +236,6 @@ def main() -> None:
         if args.long:
             from .cases import long_cases
 
-            if args.relay:
-                parser.error("Rolling and long fixtures require a separately authorized matrix")
             cases = dict(long_cases(fixed=not args.rolling)).get(args.long)
             if not cases:
                 parser.error("Unknown long-conversation fixture")
@@ -248,8 +247,8 @@ def main() -> None:
             parser.error("Case selection is empty")
         if args.json_only and (not args.director_off or args.spark_packets or not args.relay):
             parser.error("JSON-only ablation requires a real relay and Director off")
-        if args.relay and args.set != "screening":
-            parser.error("Gateway is limited to the approved screening manifest")
+        if args.relay and args.set not in {"screening", "holdout"}:
+            parser.error("Select cases from a registered experiment matrix")
         strategies = None
         if args.spark_packets:
             packets = [
@@ -264,6 +263,7 @@ def main() -> None:
                 relay=args.relay,
                 strategies=strategies,
                 rolling=args.rolling,
+                fixed=bool(args.long and not args.rolling),
                 json_only=args.json_only,
             )
         )

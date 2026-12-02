@@ -32,6 +32,7 @@ Action = Literal[
     "rollback",
     "cancel",
     "validate",
+    "conversation_engine",
 ]
 
 
@@ -48,6 +49,7 @@ class Operation(BaseModel):
     version: int | None = Field(None, ge=1, le=10000)
     task: str = Field("", max_length=32, pattern=r"^[a-f0-9]*$")
     confirmation: str = Field("", max_length=64)
+    engine: str = Field("", max_length=48, pattern=r"^[a-z0-9_-]*$")
 
 
 def install_admin(app, service: CoreService, key: str, dist: Path | None) -> None:
@@ -214,6 +216,7 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 "visibility": item.visibility,
                 "enabled": bot.personas.available(item, overrides),
                 "granted": grants.get(item.id, 0),
+                "conversation_engine": bot.engines.selection(item.id),
             }
             for item in bot.personas.registry.entries()
         ]
@@ -325,6 +328,13 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 ok = True
             except (ValueError, OSError):
                 ok = False
+        elif body.action == "conversation_engine":
+            ok = bot.personas.registry.get(body.persona) is not None
+            if ok:
+                try:
+                    bot.engines.select(body.persona, body.engine)
+                except ValueError:
+                    ok = False
         elif body.action == "cancel":
             ok = bool(
                 await store._write(

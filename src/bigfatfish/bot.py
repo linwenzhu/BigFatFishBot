@@ -6,6 +6,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
@@ -20,11 +21,12 @@ from .agent.runtime import (
     route,
 )
 from .budget import BudgetExceeded, ModelBudget
+from .conversation import EngineManager, GenerationRequest
 from .messages import Message
 from .model import ChatModel, ModelUnavailable
 from .persona.archive import plan_window
 from .persona.config import Persona
-from .persona.dialogue import Interaction, configured_events, generate, state_instruction
+from .persona.dialogue import Interaction, configured_events, state_instruction
 from .persona.director import INSTRUCTION as DIRECTOR_INSTRUCTION
 from .persona.director import StoryDirector
 from .persona.evidence import EVIDENCE_INSTRUCTION, SELF, SELF_FAMILY, EvidenceResponse, Match
@@ -73,7 +75,13 @@ HELP = (
 
 class Bot:
     def __init__(
-        self, settings: Settings, store: Store, model: ChatModel, *, durable: bool = False
+        self,
+        settings: Settings,
+        store: Store,
+        model: ChatModel,
+        *,
+        durable: bool = False,
+        engines: EngineManager | None = None,
     ) -> None:
         self.privacy = (
             PRIVACY
@@ -85,6 +93,10 @@ class Bot:
         self.store = store
         self.model = model
         self.budget = ModelBudget(store, model, settings)
+        self.engines = engines or EngineManager(
+            settings.conversation_engine_by_persona,
+            timeout=settings.conversation_engine_timeout or None,
+        )
         self.model_slots = asyncio.Semaphore(settings.model_concurrency)
         self.memories = MemoryBook(store)
         self.agent = AgentRuntime(store, self.budget, self.memories, settings, self.model_slots)
@@ -776,18 +788,30 @@ class Bot:
             async with self.model_slots:
                 if not await authorized():
                     return ""
-                result, hint, belief, intent, story = await generate(
+                generated = await self.engines.generate(
+                    GenerationRequest(
+                        user=user,
+                        persona=persona.id,
+                        version=persona.version,
+                        turn_id=origin or uuid4().hex,
+                        text=text,
+                        events=frozenset(events),
+                        make_prompt=make_prompt,
+                        max_tokens=max_tokens,
+                        model_options=model_options,
+                        narrative=narrative_attempt,
+                        plot=bool(clues),
+                        director=director,
+                        purpose="final_reply" if evidence.results else "chat",
+                    ),
                     self.budget,
-                    user,
-                    text,
-                    events,
-                    make_prompt,
-                    max_tokens=max_tokens,
-                    model_options=model_options,
-                    narrative=narrative_attempt,
-                    plot=bool(clues),
-                    director=director,
-                    purpose="final_reply" if evidence.results else "chat",
+                )
+                result = generated.completion
+                hint, belief, intent, story = (
+                    generated.interaction,
+                    generated.belief,
+                    generated.intent,
+                    generated.story,
                 )
         except BudgetExceeded:
             return LIMIT_ERROR

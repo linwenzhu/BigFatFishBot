@@ -4,11 +4,12 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+from time import monotonic
 
 from playwright.async_api import async_playwright
 
 from research.dialogue_quality.cards import convert, original
-from research.dialogue_quality.cases import load_cases
+from research.dialogue_quality.cases import load_cases, long_cases
 from research.dialogue_quality.experiment import PREFLIGHT_SENTINEL
 from research.dialogue_quality.relay import relay_access
 
@@ -41,19 +42,26 @@ async def capture(
     full_card: bool = False,
     all_cases: bool = False,
     scope_ids: tuple[str, ...] = (),
+    dataset: str = "screening",
+    long_group: str | None = None,
+    rolling: bool = False,
 ) -> None:
     origin = f"http://127.0.0.1:{port}"
     relay_origin, token = relay_access(relay) if relay else ("", "")
-    cases = load_cases("screening")
+    cases = dict(long_cases(fixed=not rolling))[long_group] if long_group else load_cases(dataset)
+    previous = []
     engine = "sillytavern-full" if full_card else "sillytavern"
     if scope_ids:
         cases = [case for case in cases if case.id in scope_ids]
-    elif not all_cases:
+    elif not all_cases and dataset == "screening" and not long_group:
         cases = cases[:2]
     rows = []
     async with async_playwright() as browser_engine:
         browser = await browser_engine.chromium.launch(executable_path=str(chromium), headless=True)
         for case in cases:
+            if long_group and rolling:
+                case = case.model_copy(update={"history": tuple(previous)})
+            scope = case.id + ("-fixed" if long_group and not rolling else "")
             page = await browser.new_page()
             try:
                 await page.route(
@@ -133,7 +141,7 @@ async def capture(
                         "avatar": avatar,
                         "history": case.history,
                         "input": case.user,
-                        "relayUrl": f"{relay_origin}/{engine}/{case.id}/v1" if relay else "",
+                        "relayUrl": f"{relay_origin}/{engine}/{scope}/v1" if relay else "",
                         "token": token,
                     },
                 )
@@ -142,6 +150,7 @@ async def capture(
                 respond = handler(requests, forwarded=bool(relay))
                 pattern = "**/api/backends/chat-completions/generate"
                 await page.route(pattern, respond)
+                started = monotonic()
                 async with asyncio.timeout(80 if relay else 25):
                     returned = await page.evaluate(
                         """async () => {
@@ -191,6 +200,7 @@ async def capture(
                             return completion.choices[0].message.content;
                         }"""
                     )
+                end_to_end_ms = round((monotonic() - started) * 1000)
                 await page.unroute(pattern, respond)
                 assert len(requests) == 1, (case.id, len(requests))
                 assert case.user in json.dumps(requests, ensure_ascii=False), (
@@ -216,6 +226,8 @@ async def capture(
                 assert not requests[0].get("tools")
                 if not relay:
                     assert returned == STUB, (case.id, returned)
+                if long_group and rolling and returned:
+                    previous.append((case.user, returned))
                 rows.append(
                     {
                         "id": case.id,
@@ -231,6 +243,7 @@ async def capture(
                         "wire": requests[0],
                         "reply": returned,
                         "returned": returned,
+                        "end_to_end_ms": end_to_end_ms,
                     }
                 )
             except Exception as error:
@@ -268,6 +281,9 @@ def main() -> None:
     parser.add_argument("--full-card", action="store_true")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--set", choices=("screening", "holdout"), default="screening")
+    parser.add_argument("--long")
+    parser.add_argument("--rolling", action="store_true")
     args = parser.parse_args()
     asyncio.run(
         capture(
@@ -279,6 +295,9 @@ def main() -> None:
             full_card=args.full_card,
             all_cases=args.all,
             scope_ids=tuple(args.case),
+            dataset=args.set,
+            long_group=args.long,
+            rolling=args.rolling,
         )
     )
 

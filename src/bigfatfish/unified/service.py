@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..bot import Bot
+from ..conversation import EngineManager
 from ..dispatcher import Dispatcher
 from ..messages import Message
 from ..model import ChatModel
@@ -109,8 +110,9 @@ class CoreService:
         *,
         receipt_seconds: float = 45,
         retention_seconds: float = 300,
+        engines: EngineManager | None = None,
     ) -> None:
-        self.bot = Bot(settings, store, model, durable=True)
+        self.bot = Bot(settings, store, model, durable=True, engines=engines)
         self.journal = Journal(store)
         self.dispatcher = Dispatcher(
             self._handle_batch, settings.queue_size, settings.merge_seconds
@@ -482,3 +484,4 @@ class CoreService:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
+        await self.bot.engines.close()

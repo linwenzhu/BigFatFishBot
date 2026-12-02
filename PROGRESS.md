@@ -236,3 +236,9 @@
 - 实验模型出口、现金台账、VERA 全卡隔离、冻结历史、原生 MaiBot 表达及 SillyTavern 服务端已验证。SparkCore Strategy Hybrid 单独标记。
 - 12 个案例四组主对照产生 44 条可盲评回复和 4 条失败。额外 12 次定向消融已执行。总计 72 次 DeepSeek，供应商实报 115,946 输入 Token 和 3,729 输出 Token，估算 0.017848 美元。
 - MaiBot 完整分段使用原付费响应完成交付复核，原始实验和重放证据分开保留。当前待人工盲评及独立留出，未进入 S120–S127。 [验收报告](docs/validation/D11-dialogue-round2.md)
+
+### D11 第三轮人工盲评及接入准备（2026-12-02）
+
+- 12 题单选盲评已完成。对 Legacy 的明确胜负，SillyTavern 为 4 胜 3 负，MaiBot 为 3 胜 3 负，另各有 2 平。SillyTavern 在 VERA 为 3 胜 1 负，在 TAFFY 为 1 胜 2 负。六维和严重失误率缺少可评分数据。
+- 保留 Legacy。SillyTavern 是优先的独立留出候选。真实留出、滚动长聊和最终选型待独立预算和审核。
+- 修复 MaiBot 原生完成回执和请求指纹。新增冻结实验钱包、引擎契约、超时取消、按角色选择和后台回退候选。未改动 QQ 与微信运行环境。 [验收](docs/validation/D11-dialogue-round3.md)

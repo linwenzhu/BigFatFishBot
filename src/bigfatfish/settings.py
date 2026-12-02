@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     plot_dir: Path | None = None
     persona_test_mode: bool = False
     experimental_director: bool = False
+    conversation_engine_by_persona: dict[str, str] = Field(default_factory=dict)
+    conversation_engine_timeout: float = Field(0, ge=0, le=300)
     agent_tools_enabled: bool = True
     agent_web_enabled: bool = False
     agent_search_provider: Literal["deepseek_rest", "deepseek_native", "auto"] = "deepseek_native"

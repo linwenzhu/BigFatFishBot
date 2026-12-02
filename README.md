@@ -243,3 +243,5 @@ uv run --locked pytest
 D11 在独立分支比较现有对话引擎、SillyTavern、MaiBot 和 SparkCore。合成用例、角色转换及捕获脚本位于 [研究目录](research/dialogue_quality/README.md)。当前证据和后续门槛见 [D11 验收](docs/validation/D11-conversation-engine.md)。
 
 D11 第二轮已完成真实四组对照和定向消融。用量、失败样本口径和人工选型门槛汇总在 [D11 第二轮验收](docs/validation/D11-dialogue-round2.md)。
+
+D11 第三轮完成 12 题人工偏好盲评。现阶段保留 Legacy，SillyTavern 优先进入后续独立留出验收。独立实验使用私有预算台账。按人格选择引擎、超时、统一额度及管理回退的接口已加入候选，当前默认注册 Legacy。 [第三轮结果](docs/validation/D11-dialogue-round3.md) · [留出与长对话计划](docs/validation/D11-holdout-and-long.md)

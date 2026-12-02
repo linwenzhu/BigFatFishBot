@@ -41,3 +41,9 @@ uv run python -m research.dialogue_quality.ratings score --baseline legacy \
 Legacy 和 SparkCore Strategy Hybrid 使用 `run capture --relay`。后者另传 `--spark-packets`，只增加实际 SparkCore 策略段。SillyTavern 使用 `sillytavern_native --relay --all`，对照使用 `--full-card`。MaiBot 用固定版虚拟环境执行 `research.dialogue_quality.adapters.maibot_native`，传入隔离根目录、上游程序及转换卡。VERA 完整对照须在导出时显式传入 `--vera-peer lin_zhaowan`。
 
 盲评由 `round2_report --directory DIR --replayed` 生成。保存独立映射，人工评分完成后以 `--ratings FILE` 读取每位评分者的结果。同一份真实回复的分段复核使用 `experiment --delivery-replay`，该模式需要单独本地台账并复用真实响应，不出网。 [实测记录](../../docs/validation/D11-dialogue-round2.md)
+
+## 简版盲评与后续矩阵
+
+`blind_review --source PRIVATE_ROUND2 --output PAGE --key PRIVATE_KEY` 从第二轮归档生成独立 HTML。归档保留原始和完整分段回复。页面提供单选、平局、进度与可选详细评分。保存并封存同份匿名映射，避免中途重新洗牌。评分导出后用 `review_analyze --key PRIVATE_KEY --review EXPORTED_JSON --output STATS` 汇总。采用多个 `--review` 可统计评价者分歧。各轮数据独立，源响应及真实评价文件保留在本机。
+
+使用 `study_budget plan` 查看下一轮固定费用上限，见 [留出和长对话计划](../../docs/validation/D11-holdout-and-long.md)。经独立批准并登记后，付费出口使用 `--approved-live --study-id` 打开现有实验钱包。离线桩和严格重放用单独的 `--ledger`；不能使用试运行或生产钱包。未来留出结果以 `legacy.json` 与候选文件归档，SillyTavern 使用 JSON，MaiBot 使用 JSONL。用 `blind_review --holdout-candidate` 生成双选页，失败位置保留。

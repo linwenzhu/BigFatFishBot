@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>D11 · 对话盲评</title>
+<style>
+:root {color-scheme:light;--paper:#f6f4ef;--white:#fff;--ink:#1d2926;--muted:#566660;--line:#dedfd7;--accent:#175848;--tint:#e6f0ea}
+*{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+header,main{max-width:1220px;margin:auto;padding:24px clamp(16px,4vw,50px)}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--line)}
+h1,h2,h3,p{margin:0} h1{font-size:28px;line-height:1.2;letter-spacing:-.04em} h2{font-size:22px} h3{font-size:16px}
+small,.muted{color:var(--muted)} button,select,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--white);border-radius:8px;padding:8px 14px;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}.primary,button[aria-current=true]{background:var(--accent);color:white;border-color:var(--accent)}
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.layout{display:grid;grid-template-columns:minmax(170px,220px) minmax(0,1fr);gap:28px;align-items:start}
+aside{position:sticky;top:18px} nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+nav button[data-saved=true]:not([aria-current=true]){background:var(--tint)} progress{width:100%;accent-color:var(--accent)}
+.panel,article{background:var(--white);border:1px solid var(--line);border-radius:12px;padding:18px}
+.panel{margin:14px 0}.context p{margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere} .question{margin-top:12px;background:var(--tint);padding:11px 14px;border-radius:8px}
+.replies{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:12px}
+article .reply{white-space:pre-wrap;overflow-wrap:anywhere;border-bottom:1px solid var(--line);margin:8px 0 12px;padding-bottom:12px}
+article label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:5px 0} article label.check{justify-content:flex-start;margin-top:11px}
+select,textarea{border:1px solid #b9c3bc;background:white;border-radius:6px;padding:5px 8px} textarea{width:100%;min-height:75px;resize:vertical}
+.rank{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}.rank label{display:grid;gap:4px;flex:1;min-width:130px}
+.pick{width:100%;margin-top:8px}.pick[aria-pressed=true]{background:var(--accent);color:white;border-color:var(--accent)} details{margin-top:12px} summary{cursor:pointer;color:var(--muted)} .actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:16px 0}.status{min-height:24px;color:var(--accent)}.error{color:#a13d26}
+@media(max-width:720px){header{align-items:flex-start} .layout{grid-template-columns:1fr;gap:12px}aside{position:static}nav{grid-template-columns:repeat(6,1fr)}nav button{padding:6px 3px}}
+</style>
+</head>
+<body>
+<header><div><h1>D11 对话盲评</h1><p class="muted">每题选一条你最喜欢的回复。</p></div><button type="button" id="export" class="primary" disabled>导出评分</button></header>
+<main class="layout"><aside><h2>评审进度</h2><p id="progressText"></p><progress id="progress" value="0" aria-label="已完成题数"></progress><nav id="nav" aria-label="题目"></nav><p class="muted">选择会自动保存在本机。</p></aside>
+<section><div id="case"></div><div class="actions"><button type="button" id="previous">上一题</button><button type="button" id="tie">差不多</button><button type="button" id="next">下一题</button></div><p id="status" class="status" role="status" aria-live="polite"></p></section></main>
+<script type="application/json" id="fixture">__D11_FIXTURE__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("fixture").textContent);
+const key="d11-review:"+data.id;
+const dims={social:"社交理解",relationship:"关系适配",persona:"人格一致",repair:"礼貌与修复",naturalness:"表达自然",practicality:"实用"};
+const labels=["0 · 明显失当","1 · 有明显问题","2 · 基本可用","3 · 自然贴合","4 · 非常贴合"];
+const roles={vera:"沈见微 VERA",taffy:"永雏塔菲 TAFFY",default:"默认助手"};
+const $=id=>document.getElementById(id);
+const elem=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
+let stored={},index=0;
+try {const saved=JSON.parse(localStorage.getItem(key)||"{}");stored=saved.reviews||{};index=Number.isInteger(saved.index)&&saved.index>=0&&saved.index<data.cases.length?saved.index:0;} catch {}
+let ratings={}, best="", worst="", comment="";
+function status(text,error=false){$("status").textContent=text;$("status").classList.toggle("error",error);}
+function cache(){try{localStorage.setItem(key,JSON.stringify({reviews:stored,index}));return true;}catch{return false;}}
+function update(){
+ const count=data.cases.filter(c=>stored[c.id]?.complete).length;
+ $("progress").max=data.cases.length;$("progress").value=count;
+ $("progressText").textContent=count+" / "+data.cases.length+" 题已完成";
+ $("export").disabled=count!==data.cases.length;
+ $("nav").replaceChildren(...data.cases.map((c,i)=>{const b=elem("button",String(i+1).padStart(2,"0"));b.type="button";b.dataset.saved=!!stored[c.id]?.complete;b.setAttribute("aria-current",i===index?"true":"false");b.setAttribute("aria-label","第 "+(i+1)+" 题");b.onclick=()=>go(i);return b;}));
+ $("previous").disabled=index===0;$("next").disabled=index===data.cases.length-1;
+ $("tie").setAttribute("aria-pressed",best==="tie");
+}
+function snapshot(force=false){
+ const c=data.cases[index], codes=c.responses.filter(r=>r.status==="delivered").map(r=>r.code);
+ const ranked=!codes.length||best==="tie"||codes.includes(best);
+ stored[c.id]={ratings,best,worst:worst===best?"":worst,comment,complete:ranked};
+ const persisted=cache();update();
+ if(!persisted)status("当前浏览器未保存到磁盘。请保持本页打开，完成后立即导出。",true);
+ else if(force)status(ranked?"已保存。":"请选择一条回复，或点「差不多」。",!ranked);
+}
+function field(label,options,value,onchange){
+ const wrap=elem("label",label),sel=elem("select");
+ sel.append(new Option("请选择","",false,!value));
+ for(const [id,title] of options)sel.append(new Option(title,id,false,id===value));
+ sel.onchange=()=>{onchange(sel.value);snapshot();};wrap.append(sel);return wrap;
+}
+function render(){
+ const c=data.cases[index],saved=stored[c.id]||{};
+ ratings=structuredClone(saved.ratings||{});best=saved.best||"";worst=saved.worst||"";comment=saved.comment||"";
+ const root=$("case");root.replaceChildren(elem("p","第 "+(index+1)+" 题","muted"),elem("h2",roles[c.role]||c.role));
+ const context=elem("div",undefined,"panel context");context.append(elem("h3","前文"));
+ c.history.forEach(pair=>{context.append(elem("p","用户  "+pair[0]),elem("p","角色  "+pair[1]));});
+ if(!c.history.length)context.append(elem("p","本题从新对话开始。","muted"));
+ context.append(elem("p","用户这次说  "+c.user,"question"));root.append(context);
+ const cards=elem("div",undefined,"replies"),options=[];
+ c.responses.forEach((r,i)=>{
+  const title="回复 "+String.fromCharCode(65+i),card=elem("article");
+  card.append(elem("h3",title),elem("p",r.reply||"本轮生成失败。","reply"));
+  if(r.status==="delivered"){
+   options.push([r.code,title]);
+   const pick=elem("button","选这条","pick");pick.type="button";
+   pick.setAttribute("aria-pressed",r.code===best);pick.onclick=()=>choose(r.code);
+   card.append(pick);
+   const details=elem("details");details.append(elem("summary","详细评分（选填）"));
+   const score=ratings[r.code]||={scores:{},flags:[]};
+   for(const [id,label] of Object.entries(dims))details.append(field(label,labels.map((v,j)=>[String(j),v]),score.scores[id]===undefined?"":String(score.scores[id]),v=>{if(v==="")delete score.scores[id];else score.scores[id]=Number(v);}));
+   const check=elem("label",undefined,"check"),input=elem("input");input.type="checkbox";input.checked=score.flags.includes("severe");input.onchange=()=>{score.flags=input.checked?["severe"]:[];snapshot();};
+   check.append(input,document.createTextNode("严重社交失误"));details.append(check);card.append(details);
+  }
+  cards.append(card);
+ });
+ root.append(cards);
+ const notes=elem("details",undefined,"panel"),rank=elem("div",undefined,"rank");
+ notes.append(elem("summary","最不喜欢和备注（选填）"));
+ rank.append(field("最不喜欢",options,worst,v=>worst=v));notes.append(rank);
+ const wrap=elem("label","自定义评价"),textarea=elem("textarea");textarea.value=comment;textarea.maxLength=4000;textarea.oninput=()=>{comment=textarea.value;snapshot();};wrap.append(textarea);notes.append(wrap);root.append(notes);
+ update();
+}
+function go(i){snapshot();index=i;cache();status("");render();window.scrollTo(0,0);}
+function choose(code){
+ best=code;snapshot(true);
+ if(index<data.cases.length-1)go(index+1);
+ else{render();status("已保存。可导出评分，或返回修改。");}
+}
+$("previous").onclick=()=>go(index-1);$("next").onclick=()=>go(index+1);$("tie").onclick=()=>choose("tie");
+$("export").onclick=()=>{
+ snapshot(true);if($("export").disabled)return;
+ const ratings={},cases={};
+ for(const [id,row] of Object.entries(stored)){if(!row.complete)continue;for(const [code,rating] of Object.entries(row.ratings)){
+  if(Object.keys(dims).every(dim=>Number.isInteger(rating.scores[dim])))ratings[code]=rating;
+ }
+ cases[id]={best:row.best,worst:row.worst,comment:row.comment,
+  severe:Object.entries(row.ratings).filter(([,rating])=>rating.flags.includes("severe")).map(([code])=>code)};}
+ const url=URL.createObjectURL(new Blob([JSON.stringify({sheet_id:data.id,ratings,cases},null,2)],{type:"application/json"}));
+ const a=elem("a");a.href=url;a.download="d11-盲评评分.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+render();
+</script>
+</body>
+</html>
