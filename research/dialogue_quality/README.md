@@ -1,0 +1,35 @@
+# D11 对话实验
+
+合成案例及研究脚本独立于运行程序。不要以真实账户、线上环境变量或生产数据库启动这些命令。
+
+## 固定材料和现有链路
+
+在项目根目录运行。
+
+```sh
+uv run python -m research.dialogue_quality.run cards --output-dir /tmp/d11-cards
+uv run python -m research.dialogue_quality.run capture --output /tmp/d11-screening.json
+uv run python -m research.dialogue_quality.run capture --director-off --output /tmp/d11-no-director.json
+```
+
+不同案例使用独立作用域，SQLite 在内存中。模型 MockTransport 仅接收 `d11.invalid` 的 Chat Completions 请求。回放输出包含经过实际 SDK 组装的合成 Prompt、固定替身回复、分层估算、分段预览和落库正文。输出目录保留在本机。
+
+## 上游原生检查
+
+- 在 [R11 固定版本](../../docs/research/R11-upstream-runtime-analysis.md) 检出上游。依赖、程序和运行目录置于项目之外。
+- SparkCore 在 `apps/web` 安装仓库锁定依赖。复制 `adapters/sparkcore-native.ts` 到实验副本的应用根目录，运行 `node --import tsx d11-native.ts /绝对路径/到/datasets/screening.json`。12 条 JSONL 为上游实际意图及表达姿态，并含提示片段。
+- MaiBot 使用 `maibot init` 创建每个人格的隔离目录。将转换出的 `personality`、`chat.reply_style.private_chat_prompts` 写入各自本地配置。禁用遥测、记忆、表达学习和渠道后，在模型目录建立单一 OpenAI 提供商 `http://127.0.0.1:18744/v1`，模型固定 `deepseek-flash`，Planner、Replyer、Utils 使用此模型。运行 `uv run python -m research.dialogue_quality.adapters.model_stub --output /tmp/d11-mai-wire.jsonl`，通过 MaiBot 原生终端输入筛查样本。脚本捕获非流式和 SSE 工具请求。避免将模型桩暴露给其他进程或账户。
+- SillyTavern 使用隔离数据目录在回环地址启动，给两个案例分别新建浏览器上下文。以安装 Playwright 的解释器执行 `python -m research.dialogue_quality.adapters.sillytavern_native --chromium /路径/到/chromium --cards /tmp/d11-cards --output /tmp/d11-st-wire.json`。脚本导入 v2 卡、调用原生前端组装和模型请求，并用浏览器拦截取代真实模型。卡片/用户历史断言可检测从提示词中省略角色或对话的情况。
+
+## 正式盲评
+
+付费执行需要单独预算授权和四组同条件验证。收集 `case_id`、`engine`、`reply`、`status`，每组与每个案例恰好一条记录。实际模型响应标为 `real_model`，固定替身及失败不能进入盲评。
+
+```sh
+uv run python -m research.dialogue_quality.ratings blind --set screening --seed 11 \
+  --input /tmp/d11-paid.json --output /tmp/d11-blind.json --key /tmp/d11-private-key.json
+uv run python -m research.dialogue_quality.ratings score --baseline legacy \
+  --key /tmp/d11-private-key.json --ratings /tmp/d11-human-scores.json --output /tmp/d11-scores.json
+```
+
+评分文件以匿名回复编号索引，每项含六维 `scores` 及严重失误、机械回复、重复、漂移、虚构或隔离错误等 `flags`。引擎映射只在评分完成后使用。社交上下文、回复原始文本及不同引擎的实际送达结果分别记录。

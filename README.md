@@ -237,3 +237,7 @@ uv run --locked pytest
 ### TAFFY V1 Hybrid 候选
 
 `ace_taffy` 是以永雏塔菲公开角色为原型的非官方 AI 演绎，使用常规形态和熟悉网友的私聊设定。私有人格由管理员按账号授权，角色分层记忆和近期对话沿用现有隔离机制。候选可通过独立终端或经批准的试聊账号验证。 [设计与来源](docs/design/D03-taffy-v1-hybrid.md) · [实测及试聊](docs/validation/TAFFY-v1-hybrid.md)
+
+## D11 对话引擎研究
+
+D11 在独立分支比较现有对话引擎、SillyTavern、MaiBot 和 SparkCore。合成用例、角色转换及捕获脚本位于 [研究目录](research/dialogue_quality/README.md)。当前证据和后续门槛见 [D11 验收](docs/validation/D11-conversation-engine.md)。

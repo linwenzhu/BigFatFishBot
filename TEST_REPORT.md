@@ -252,3 +252,9 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - QQ v9 一致性备份及迁移保留两位用户、两份同意及四条人格授权，v10 完整性正常、外键违规 0。
 - LLBot 正常续登后 OneBot 实际恢复，Core 和 Adapter 各自异常退出后由 LaunchAgent 自动拉起，另一个进程保持运行。管理台和环回健康检查通过。
 - 3 次真实 DeepSeek、3,228 Token，模型延迟中位 1.667 秒，估算 0.001131 美元，无联网花费。8 段平台发送受理。本轮完整真人手机清单待回报。 [实机结果](docs/validation/D09-qq-pilot-deployment.md)
+
+## D11 隔离对话研究（2026-12-02）
+
+- Ruff 检查及格式通过，pytest 234 项通过，其中 D11 专项 4 项。
+- MaiBot 上游 Planner 49 项通过。MaiBot 与 SillyTavern 分别验证两个原生角色链路，模型为本地替身。SparkCore 验证 12 条原生策略及固定模型路由。
+- D11 未调用真实 DeepSeek、Gemini 或其他付费模型，未进行真人微信或 QQ 验收。 [详情](docs/validation/D11-conversation-engine.md)

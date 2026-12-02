@@ -224,3 +224,9 @@
 - 固定运行 `0d815d1`，在独立 SQLite v10 和两个 macOS LaunchAgent 上上线 QQ 试运行。保存 v9 一致性备份。两个服务的异常退出恢复已实测。
 - 带鉴权 OneBot 及本机 Web 管理台已在线。确认仅有一个 QQ Adapter。模型每日 24 次及 0.10 美元，关闭联网费用。保留微信生产。
 - TAFFY 已有 3 次真实模型请求和持久化会话记录。双手机及 Default、VERA、记忆和工具的当前人工清单待回报。 [部署与回滚记录](docs/validation/D09-qq-pilot-deployment.md)
+
+### D11 对话引擎隔离实验（2026-12-02）
+
+- 新建 `codex/dialogue-engine-v3`，归档 R11 原文，建立合成数据、基线请求捕获、角色转换、上游验证与盲评工具。
+- MaiBot 两角色完成原生 Planner 和 Replyer 离线链路。SillyTavern 两张卡与冻结历史进入原生请求。SparkCore 原生策略 12 例，固定 Gemini 与同模型方案冲突；实验 Supabase 已停止。
+- 付费模型与人工盲评未执行，正式引擎尚未选定。 [D11 实验结果](docs/validation/D11-conversation-engine.md)
