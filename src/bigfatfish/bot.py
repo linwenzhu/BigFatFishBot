@@ -473,6 +473,18 @@ class Bot:
             and await self.store.generation(user) == revision
         )
 
+    async def load_engine_profiles(self) -> None:
+        for persona in self.personas.registry.entries():
+            await self.engine_profile(persona.id)
+            log.info(
+                "conversation_engine_configured",
+                extra={
+                    "engine": self.engines.selection(persona.id)["effective"],
+                    "persona_id": persona.id,
+                    "persona_version": persona.version,
+                },
+            )
+
     async def engine_profile(self, persona_id: str) -> None:
         raw = await self.store.conversation_profile(persona_id)
         if raw:

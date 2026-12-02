@@ -57,6 +57,7 @@ async def core(args) -> None:
         ):
             model = DemoModel() if args.demo else build_model(settings, http)
             service = CoreService(settings, store, model)
+            await service.bot.load_engine_profiles()
             app = create_app(
                 service,
                 tokens,

@@ -51,6 +51,7 @@ class JSONLog(logging.Formatter):
             "input_tokens",
             "output_tokens",
             "database_version",
+            "engine",
             "persona_id",
             "persona_version",
             "private_config",
@@ -199,11 +200,14 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
         httpx.AsyncClient(follow_redirects=False) as http,
         Store.open(":memory:" if verify else settings.data_dir / "bot.sqlite3") as store,
     ):
+        bot = None
         if verify:
             callback = probe
         else:
             model = DemoModel() if demo else build_model(settings, http)
-            callback = Bot(settings, store, model).handle
+            bot = Bot(settings, store, model)
+            await bot.load_engine_profiles()
+            callback = bot.handle
         dispatcher = Dispatcher(callback, settings.queue_size, settings.merge_seconds)
 
         if verify:
@@ -238,7 +242,11 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
                 for task in unfinished:
                     task.cancel()
         finally:
-            await dispatcher.close(timeout=20)
+            try:
+                await dispatcher.close(timeout=20)
+            finally:
+                if bot:
+                    await bot.engines.close()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.remove_signal_handler(sig)
             log.info("service_stopped", extra={"channel": channel})
