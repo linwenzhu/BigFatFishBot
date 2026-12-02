@@ -1,8 +1,16 @@
+import asyncio
+import logging
 import re
+from pathlib import Path
+from random import uniform
 
-from ..messages import split_text
-from .config import ReplyStyle, SourceField
+from pydantic import Field, RootModel
 
+from ..files import atomic_write, private_dir, read_private
+from ..messages import sentence_chunks, split_text
+from .config import DeliveryStyle, Persona, ReplyStyle, SourceField
+
+log = logging.getLogger(__name__)
 EMOJI = re.compile(
     r"[\U0001f1e6-\U0001f1ff\U0001f300-\U0001faff\u2600-\u26ff\u2700-\u27bf][\ufe0f\u200d]?"
 )
@@ -12,6 +20,50 @@ PLAY_SCENE = re.compile(
     r"(?:一起|开始|来|继续).{0,6}(?:演一段|扮演|演戏|演场景|写剧本)|(?:进入|切换到).{0,5}(?:演绎|角色扮演|虚构场景)"
 )
 LEADING_DIRECTION = re.compile(r"(?m)^[ \t]*(?:（[^（）\n]{1,180}）|\([^()\n]{1,180}\))[ \t]*")
+
+
+class DeliveryOverrides(RootModel):
+    root: dict[str, DeliveryStyle] = Field(default_factory=dict, max_length=64)
+
+
+def delivery_overrides(path: Path, *, strict: bool = False) -> DeliveryOverrides:
+    try:
+        return DeliveryOverrides.model_validate_json(read_private(path, limit=16_385))
+    except FileNotFoundError:
+        return DeliveryOverrides()
+    except (ValueError, OSError):
+        if strict:
+            raise
+        log.warning("reply_delivery_config_invalid")
+        return DeliveryOverrides()
+
+
+def save_delivery_override(path: Path, persona: str, preferences: DeliveryStyle) -> None:
+    entries = delivery_overrides(path, strict=True).root | {persona: preferences}
+    private_dir(path.parent)
+    atomic_write(path, DeliveryOverrides(entries).model_dump_json())
+
+
+def effective_style(persona: Persona, path: Path) -> ReplyStyle:
+    style = persona.reply_style
+    override = delivery_overrides(path).root.get(persona.id) if persona.id != "default" else None
+    return style.model_copy(update=override.model_dump()) if override is not None else style
+
+
+def chat_length_instruction(style: ReplyStyle, text: str) -> str:
+    if style.length == "detailed" or SUBSTANTIAL.search(text) or EXACT_REPLY.search(text):
+        return ""
+    if style.layout != "sentence" and style.length != "brief":
+        return ""
+    return (
+        "私人聊天优先用一到三个自然短句，一句能说清就一句。普通闲聊通常约二十到八十字，"
+        "按语境浮动。别复述对方，也无需每次解释、总结或提问。技术、严肃话题或明确要求时可以展开。"
+    )
+
+
+async def wait_for_bubble(style: DeliveryStyle) -> None:
+    if style.layout == "sentence" and style.delay_max:
+        await asyncio.sleep(uniform(style.delay_min, style.delay_max))
 
 
 def compile_style(fields: list[SourceField]) -> ReplyStyle:
@@ -64,7 +116,7 @@ def style_instruction(style: ReplyStyle, text: str, history: list[tuple[int, str
     if style.cadence in cadence:
         instructions.append(cadence[style.cadence])
     adaptive = style.length != "detailed" and not SUBSTANTIAL.search(text)
-    if adaptive and (style.length == "brief" or style.length == "adaptive"):
+    if adaptive and style.layout != "sentence":
         instructions.append("日常话题先直接回应，用一到三句。复杂问题可按需要展开。")
     if style.layout == "natural":
         instructions.append("在话题转折处用空行自然分段，避免逐句拆段。")
@@ -119,6 +171,8 @@ def shape_reply(
 
 
 def bubbles(reply: str, style: ReplyStyle | None, byte_limit: int, part_limit: int) -> list[str]:
+    if style and style.layout == "sentence":
+        return sentence_chunks(reply, byte_limit, min(part_limit, style.max_bubbles))
     if style and style.layout == "natural" and "```" not in reply:
         paragraphs = [part.strip() for part in re.split(r"\n\s*\n", reply) if part.strip()]
         maximum = min(part_limit, style.max_bubbles)

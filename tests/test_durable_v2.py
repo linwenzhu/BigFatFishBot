@@ -244,7 +244,8 @@ def test_process_exit_after_claim_never_resends(tmp_path):
         process = subprocess.Popen(
             command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
-        for _ in range(200):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
             if process.poll() is not None:
                 pytest.fail("demo server exited before readiness")
             try:

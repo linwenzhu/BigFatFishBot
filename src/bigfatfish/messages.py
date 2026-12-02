@@ -1,3 +1,4 @@
+import re
 from collections.abc import Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -5,6 +6,26 @@ from pydantic import BaseModel, ConfigDict, Field
 from .store import fingerprint
 
 Reply = Callable[[str, int], Awaitable[None]]
+TRUNCATION_NOTICE = "…（回复过长，已截断）"
+STRUCTURED = re.compile(
+    r"(?m)^(?:[ \t]*(?:`{3,}|~{3,}|> |\||#{1,6} )|[ \t]*(?:[-+*]|\d+[.)]) +|(?: {4}|\t)\S)"
+)
+PROTECTED = re.compile(
+    r"(?i:https?://|www\.)[^\s<>\x00-\x1f\u3000-\u303f\uff00-\uffef\u3400-\u9fff\"“”]+"
+    r"|`[^`\n]+`|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|（[^）]*）"
+    r"""|(?<!\w)"[^"\n]+"|(?<!\w)'[^'\n]+'(?!\w)"""
+)
+STOP = re.compile(r"[。！？!?]+[。！？!?….]*|\.{2,}[。！？!?….]*|\n+|\.")
+ABBREVIATION = re.compile(
+    r"\b(?:(?i:mr|ms|mrs|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|fig|no|approx)|(?:[A-Z]\.)*[A-Z])\.$"
+)
+EMOJI_SUFFIX = (
+    r"(?:(?:[ \t]*\n)?[ \t]*(?:[\u2190-\u21ff\u2300-\u23ff\u2600-\u27bf\U0001f1e6-\U0001faff"
+    r"\ufe0f\u200d\u20e3\U000e0020-\U000e007f]+|[0-9#*]\ufe0f?\u20e3))*"
+)
+BUBBLE_SUFFIX = re.compile(
+    EMOJI_SUFFIX + r"(?:[ \t]*喵{1,4}(?:[。！？!?~～…]+|(?=$|\s)))?" + EMOJI_SUFFIX
+)
 
 
 class Message(BaseModel):
@@ -34,7 +55,7 @@ class Message(BaseModel):
         return fingerprint(self.channel, self.account, self.sender, self.message_id)
 
 
-def split_text(text: str, limit: int, parts: int) -> list[str]:
+def split_text(text: str, limit: int, parts: int, *, preserve_capacity: bool = False) -> list[str]:
     chunks = []
     while text and len(chunks) < parts:
         encoded = text.encode()
@@ -42,15 +63,67 @@ def split_text(text: str, limit: int, parts: int) -> list[str]:
             chunks.append(text)
             break
         if len(chunks) == parts - 1:
-            suffix = "…（回复过长，已截断）"
+            suffix = TRUNCATION_NOTICE
             if len(suffix.encode()) > limit:
                 suffix = "…"
             chunks.append(encoded[: limit - len(suffix.encode())].decode(errors="ignore") + suffix)
             break
         chunk = encoded[:limit].decode(errors="ignore")
         boundary = max(chunk.rfind("\n"), chunk.rfind("。") + 1, chunk.rfind(" ") + 1)
-        if boundary > len(chunk) // 2:
+        remaining = (parts - len(chunks) - 1) * limit
+        if boundary > len(chunk) // 2 and (
+            not preserve_capacity or len(text[boundary:].lstrip().encode()) <= remaining
+        ):
             chunk = chunk[:boundary]
         chunks.append(chunk)
         text = text[len(chunk) :].lstrip()
     return chunks
+
+
+def sentence_chunks(text: str, limit: int, parts: int) -> list[str]:
+    """Use sentence boundaries for chat, then enforce the existing channel limits."""
+    body = text.strip()
+    if not body:
+        return []
+    if STRUCTURED.search(body) or body.startswith(("{", "[")):
+        return split_text(text, limit, parts, preserve_capacity=True)
+    protected = iter(PROTECTED.finditer(body))
+    span = next(protected, None)
+    start = 0
+    ends = []
+    for mark in STOP.finditer(body):
+        if mark.start() < start:
+            continue
+        while span and span.end() <= mark.start():
+            span = next(protected, None)
+        if span and span.start() <= mark.start() < span.end():
+            continue
+        if mark[0] == "." and (
+            ABBREVIATION.search(body[max(start, mark.start() - 24) : mark.end()])
+            or not re.match(r"(?:$|[ \t]+[A-Z\u3400-\u9fff]|\n)", body[mark.end() :])
+        ):
+            continue
+        end = BUBBLE_SUFFIX.match(body, mark.end()).end()
+        if re.search(r"\w", body[start : mark.start()]):
+            ends.append(end)
+            start = end
+    if ends and not re.search(r"\w", body[ends[-1] :]):
+        ends[-1] = len(body)
+    elif not ends or ends[-1] < len(body):
+        ends.append(len(body))
+    # Pack adjacent tail sentences into the remaining slots.
+    chunks = []
+    start = 0
+    for end in ends[: parts - 1]:
+        chunk = body[start:end].strip()
+        if len(chunk.encode()) > limit:
+            break
+        available = (parts - len(chunks) - 1) * limit
+        if len(body[end:].strip().encode()) > available:
+            break
+        chunks.append(chunk)
+        start = end
+    chunks.extend(
+        split_text(body[start:].strip(), limit, parts - len(chunks), preserve_capacity=True)
+    )
+    return [re.sub(r"(?<![。？！!?…])。$", "", chunk) or chunk for chunk in chunks]

@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElNotification } from 'element-plus'
 import { ApiError, request } from './api'
-import type { EngineProfile, Event, Overview, Persona, Task, Usage, User } from './api'
+import type { EngineProfile, Event, Overview, Persona, ReplyDelivery, Task, Usage, User } from './api'
 
 const nav = [
   ['overview', '运行总览', '◫'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
@@ -42,6 +42,9 @@ const engineDraft = ref<EngineProfile>()
 const engineUsers = ref<User[]>([])
 const selectedPilot = ref('')
 const engineBusy = ref(false)
+const deliveryPersona = ref<Persona>()
+const deliveryDraft = ref<ReplyDelivery>()
+const deliveryBusy = ref(false)
 const enginePanel = computed(() => Boolean(enginePersona.value && engineDraft.value))
 const lastEngine = (persona: Persona) => persona.conversation_engine?.version
 const errorCount = (persona: Persona) =>
@@ -163,6 +166,35 @@ async function engineWrite(body: object, description: string) {
   } catch (e) {
     if (e instanceof Error) ElNotification.error(e.message)
   } finally { engineBusy.value = false }
+}
+
+function editDelivery(persona: Persona) {
+  deliveryPersona.value = persona
+  deliveryDraft.value = { ...persona.reply_delivery }
+}
+
+async function saveDelivery() {
+  const persona = deliveryPersona.value
+  const draft = deliveryDraft.value
+  if (!persona || !draft) return
+  if ([draft.max_bubbles, draft.delay_min, draft.delay_max].some(x => !Number.isFinite(x)) || draft.delay_min > draft.delay_max) {
+    ElNotification.warning('请填写有效的条数及发送间隔')
+    return
+  }
+  try {
+    await ElMessageBox.confirm('此更改将应用于之后的聊天。', '确认消息样式', {
+      confirmButtonText: '保存', cancelButtonText: '取消',
+    })
+    deliveryBusy.value = true
+    const body = { action: 'reply_delivery', persona: persona.id, reply_delivery: draft }
+    const { confirmation } = await request<{ confirmation: string }>('confirmation', body)
+    await request('operations', { ...body, confirmation })
+    deliveryPersona.value = undefined
+    ElNotification.success('消息样式已保存')
+    await load()
+  } catch (e) {
+    if (e instanceof Error) ElNotification.error(e.message)
+  } finally { deliveryBusy.value = false }
 }
 
 function saveEngine() {
@@ -323,6 +355,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
           <el-table-column label="操作" min-width="155"><template #default="{row}">
             <el-button v-if="row.id !== 'default'" link @click="operation(row.enabled ? 'disable' : 'enable', '', row.id)">{{ row.enabled ? '停用' : '启用' }}</el-button>
             <el-button v-if="row.id !== 'default'" link @click="editEngine(row)">引擎设置</el-button>
+            <el-button v-if="row.id !== 'default'" link @click="editDelivery(row)">消息样式</el-button>
             <el-button v-if="row.conversation_engine?.requested !== 'legacy' && row.id !== 'default'" link type="danger" @click="fallbackEngine(row)">恢复 Legacy</el-button>
             <el-button link @click="versions(row.id)">版本</el-button>
             <el-button v-if="row.id !== 'default'" link @click="rollback(row.id)">回滚</el-button>
@@ -358,6 +391,29 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
           <el-button :disabled="!selectedPilot" @click="setPilot(false)">撤销试用</el-button>
         </el-form>
         <template #footer><el-button type="primary" :loading="engineBusy" @click="saveEngine">保存引擎设置</el-button></template>
+      </el-dialog>
+      <el-dialog :model-value="Boolean(deliveryPersona)" @close="deliveryPersona = undefined"
+        :title="deliveryPersona ? deliveryPersona.name + ' 消息样式' : '消息样式'" width="min(94vw, 520px)">
+        <el-form v-if="deliveryDraft" label-position="top">
+          <el-form-item label="消息布局">
+            <el-select v-model="deliveryDraft.layout" aria-label="消息布局">
+              <el-option label="单条优先" value="single" /><el-option label="自然段落" value="natural" />
+              <el-option label="自然短句" value="sentence" />
+            </el-select>
+          </el-form-item>
+          <div class="engine-fields">
+            <el-form-item label="最多消息数"><el-input-number v-model="deliveryDraft.max_bubbles" :min="1" :max="5" :step="1" /></el-form-item>
+            <el-form-item label="最短间隔（秒）"><el-input-number v-model="deliveryDraft.delay_min" :min="0" :max="5" :step="0.1" /></el-form-item>
+            <el-form-item label="最长间隔（秒）"><el-input-number v-model="deliveryDraft.delay_max" :min="0" :max="5" :step="0.1" /></el-form-item>
+          </div>
+          <el-form-item label="日常回复长度">
+            <el-select v-model="deliveryDraft.length" aria-label="日常回复长度">
+              <el-option label="按内容调整" value="adaptive" /><el-option label="简短优先" value="brief" />
+              <el-option label="允许展开" value="detailed" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <template #footer><el-button type="primary" :loading="deliveryBusy" @click="saveDelivery">保存消息样式</el-button></template>
       </el-dialog>
       <section v-if="page === 'tasks'" class="sheet details">
         <el-table :data="taskRows" empty-text="暂无消息任务">

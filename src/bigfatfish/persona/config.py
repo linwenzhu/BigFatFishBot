@@ -241,15 +241,26 @@ class StoryRules(Config):
         return self
 
 
-class ReplyStyle(Config):
-    cadence: Literal["balanced", "short", "flowing"] = "balanced"
-    layout: Literal["single", "natural"] = "single"
+class DeliveryStyle(Config):
+    layout: Literal["single", "natural", "sentence"] = "single"
     max_bubbles: int = Field(3, ge=1, le=5)
+    delay_min: float = Field(0.4, ge=0, le=5)
+    delay_max: float = Field(1.2, ge=0, le=5)
+    length: Literal["adaptive", "brief", "detailed"] = "adaptive"
+
+    @model_validator(mode="after")
+    def ordered_delay(self):
+        if self.delay_min > self.delay_max:
+            raise ValueError("最短发送间隔不能大于最长发送间隔")
+        return self
+
+
+class ReplyStyle(DeliveryStyle):
+    cadence: Literal["balanced", "short", "flowing"] = "balanced"
     catchphrases: list[Name] = Field(default_factory=list, max_length=10)
     catchphrase_interval: int = Field(6, ge=1, le=30)
     emojis: Literal["free", "sparse", "none"] = "free"
     punctuation: Annotated[str, StringConstraints(max_length=200)] = ""
-    length: Literal["adaptive", "brief", "detailed"] = "adaptive"
     followup: Literal["automatic", "useful", "avoid"] = "automatic"
     light_markdown: bool = True
     avoid_repetition: bool = True

@@ -32,7 +32,8 @@
     "reminder": "角色属于非官方 AI 演绎。按当前观众的弹幕或 SC 接话，安全、事实与权限由 BigFatFishBot 的系统规则控制。"
   },
   "reply_style": {
-    "layout": "natural",
-    "max_bubbles": 3
+    "layout": "sentence",
+    "max_bubbles": 5,
+    "length": "brief"
   }
 }

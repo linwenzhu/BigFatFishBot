@@ -15,6 +15,8 @@ from ..conversation import EngineManager
 from ..dispatcher import Dispatcher
 from ..messages import Message
 from ..model import ChatModel
+from ..persona.config import DeliveryStyle
+from ..persona.style import wait_for_bubble
 from ..settings import Settings
 from ..store import Store, fingerprint
 from .journal import Journal
@@ -261,12 +263,18 @@ class CoreService:
         finally:
             job.delivery = None
 
-    async def _authorized(self, job: Task) -> bool:
+    async def _authorized(self, job: Task, *, current_selection: bool = True) -> bool:
         if await self.bot.store.generation(job.user) != job.generation:
             return False
         plan = await self.journal.proposal(job.id)
         if not plan:
             return True
+        if current_selection:
+            if "selection" in plan:
+                if await self.bot.store.selected_persona(job.user) != plan["selection"]:
+                    return False
+            elif (await self.bot.personas.resolve(job.user))[0].id != job.persona_id:
+                return False
         role = self.bot.personas.registry.get(job.persona_id)
         return bool(
             role
@@ -277,7 +285,7 @@ class CoreService:
 
     async def _commit_accepted(self, job: Task, parts) -> bool:
         plan = await self.journal.proposal(job.id)
-        if not plan or not await self._authorized(job):
+        if not plan or not await self._authorized(job, current_selection=False):
             return False
         accepted = []
         for _, _, body, state in parts:
@@ -319,18 +327,31 @@ class CoreService:
     async def _recover(self, job: Task, parts) -> None:
         try:
             phase = "completed"
-            allowed = await self._authorized(job)
+            plan = await self.journal.proposal(job.id)
+            pace = (
+                DeliveryStyle.model_validate(plan["delivery"])
+                if plan and "delivery" in plan
+                else None
+            )
+            has_accepted = False
             for identifier, index, body, state in parts:
                 if state in {"sending", "unknown"}:
                     phase = "unknown"
                     break
                 if state == "accepted":
+                    has_accepted = True
                     continue
-                if state != "ready" or body is None or not allowed:
-                    phase = "failed" if allowed else "cancelled"
+                if state != "ready" or body is None:
+                    phase = "failed" if await self._authorized(job) else "cancelled"
+                    break
+                if has_accepted and pace is not None:
+                    await wait_for_bubble(pace)
+                if not await self._authorized(job):
+                    phase = "cancelled"
                     break
                 try:
                     await self._deliver(job, identifier, index, body)
+                    has_accepted = True
                 except (DeliveryFailed, TimeoutError):
                     phase = "unknown" if job.outcomes.get(index) == "unknown" else "failed"
                     break
@@ -375,6 +396,7 @@ class CoreService:
         was_authorized = demands_chat and await self.bot.chat_allowed(
             anchor.user, anchor.generation
         )
+        selection_at_start = await self.bot.store.selected_persona(anchor.user)
         try:
             for attempt in range(2):
                 try:
@@ -409,6 +431,7 @@ class CoreService:
                 and (
                     not await self.bot.chat_allowed(anchor.user, anchor.generation)
                     or not await self.bot.personas.permitted(anchor.user, role)
+                    or await self.bot.store.selected_persona(anchor.user) != selection_at_start
                 )
             ):
                 state = "cancelled"
@@ -457,9 +480,13 @@ class CoreService:
         # Set before awaiting so concurrent claim attempts cannot both expose the reply.
         delivery.claimed = True
         if not await self._authorized(job):
+            if not delivery.done.done():
+                delivery.done.set_result("rejected")
             return None
         if await self.journal.transition(delivery.reply.id, "ready", "sending"):
             return delivery.reply
+        if not delivery.done.done():
+            delivery.done.set_result("rejected")
         return None
 
     async def receipt(self, job: Task, receipt: Receipt) -> None:

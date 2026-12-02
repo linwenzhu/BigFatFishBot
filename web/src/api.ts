@@ -37,6 +37,10 @@ export interface EngineProfile {
   engine: string; pilot_only: boolean; temperature: number | null; top_p: number | null;
   max_tokens: number | null; prompt: string; world_info: boolean; dynamic_examples: boolean
 }
+export interface ReplyDelivery {
+  layout: 'single' | 'natural' | 'sentence'; max_bubbles: number;
+  delay_min: number; delay_max: number; length: 'adaptive' | 'brief' | 'detailed'
+}
 export interface EngineStatus {
   requested: string; effective: string; available: string[]
   version: { engine: string; persona: number; runtime: string; model?: string; skill?: string } | null
@@ -45,7 +49,7 @@ export interface EngineStatus {
 }
 export interface Persona {
   id: string; name: string; version: number; visibility: string; enabled: boolean; granted: number; conversation_engine: EngineStatus; engine_pilots: number
-  skill_version?: string | null; model_configured?: string
+  skill_version?: string | null; model_configured?: string; reply_delivery: ReplyDelivery
 }
 export interface Task {
   id: string; channel: string; user: string; batch: string | null

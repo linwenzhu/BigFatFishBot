@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
 from ..conversation import EngineProfile
+from ..persona.config import DeliveryStyle
 from ..persona.registry import MAX_CONFIG_BYTES, load_persona
+from ..persona.style import delivery_overrides, save_delivery_override
 from .service import CoreService
 
 COOKIE = "bff_admin"
@@ -35,6 +37,7 @@ Action = Literal[
     "validate",
     "conversation_engine",
     "conversation_pilot",
+    "reply_delivery",
 ]
 
 
@@ -54,6 +57,7 @@ class Operation(BaseModel):
     engine: str = Field("", max_length=48, pattern=r"^[a-z0-9_-]*$")
     engine_profile: EngineProfile | None = None
     pilot: bool = False
+    reply_delivery: DeliveryStyle | None = None
 
 
 def install_admin(app, service: CoreService, key: str, dist: Path | None) -> None:
@@ -220,6 +224,7 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
             await store._rows("SELECT persona_id,count(*) FROM persona_grants GROUP BY 1")
         )
         entries = bot.personas.registry.entries()
+        delivery = delivery_overrides(bot.delivery_file).root
         for item in entries:
             await bot.engine_profile(item.id)
         pilot_counts = dict(
@@ -237,6 +242,9 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 "engine_pilots": pilot_counts.get(item.id, 0),
                 "skill_version": f"{item.skill.name}@{item.skill.version}" if item.skill else None,
                 "model_configured": bot.model.name,
+                "reply_delivery": delivery.get(item.id, item.reply_style).model_dump(
+                    include=set(DeliveryStyle.model_fields)
+                ),
             }
             for item in entries
         ]
@@ -376,6 +384,18 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                     user, role.id, body.pilot, f"{role.id}:{body.user}:{int(body.pilot)}"
                 )
             return {"ok": True}
+        elif body.action == "reply_delivery":
+            if (
+                body.reply_delivery is None
+                or body.persona == "default"
+                or not bot.personas.registry.get(body.persona)
+            ):
+                raise HTTPException(422, "该人格不支持修改消息样式")
+            try:
+                save_delivery_override(bot.delivery_file, body.persona, body.reply_delivery)
+                ok = True
+            except (OSError, ValueError):
+                ok = False
         elif body.action == "cancel":
             ok = bool(
                 await store._write(

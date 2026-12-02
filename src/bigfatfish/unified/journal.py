@@ -163,6 +163,12 @@ class Journal:
                 AND t.generation=coalesce((SELECT revision FROM data_generation WHERE user_id=t.user_scope),'')
                 AND (NOT EXISTS(SELECT 1 FROM task_commits c WHERE c.task_id=t.id AND c.proposal IS NOT NULL)
                      OR NOT EXISTS(SELECT 1 FROM persona_availability a WHERE a.persona_id=t.persona_id AND a.enabled=0))
+                AND NOT EXISTS (
+                    SELECT 1 FROM task_commits c WHERE c.task_id=t.id
+                    AND json_extract(c.proposal,'$.selection') != coalesce(
+                        (SELECT persona_id FROM persona_selection WHERE user_id=t.user_scope),'default'
+                    )
+                )
               )"""
         return bool(
             await self.store._write(

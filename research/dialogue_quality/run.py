@@ -193,10 +193,12 @@ async def run(
                 before = len(requests)
                 observed = {}
 
-                async def deliver(text, observed=observed, style=persona.reply_style):
+                async def deliver(text, authorized, observed=observed, style=persona.reply_style):
+                    if not await authorized():
+                        return "", False
                     observed["preview"] = text
                     observed["bubbles"] = bubbles(text, style, 1700, 8)
-                    return text
+                    return text, True
 
                 start = perf_counter()
                 reply = await bot.chat(scope, case.user, origin=f"test:{scope}", deliver=deliver)

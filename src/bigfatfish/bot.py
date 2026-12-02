@@ -23,10 +23,10 @@ from .agent.runtime import (
 from .budget import BudgetExceeded, ModelBudget
 from .conversation import EngineManager, EngineProfile, GenerationRequest
 from .conversation_context import ConversationContext, TurnLimits, snapshot
-from .messages import Message
+from .messages import TRUNCATION_NOTICE, Message
 from .model import ChatModel, ModelUnavailable
 from .persona.archive import plan_window
-from .persona.config import Persona
+from .persona.config import DeliveryStyle, Persona, ReplyStyle
 from .persona.dialogue import Interaction, configured_events, state_instruction
 from .persona.director import INSTRUCTION as DIRECTOR_INSTRUCTION
 from .persona.director import StoryDirector
@@ -38,7 +38,14 @@ from .persona.plot import PLOT_JSON, PLOT_RULE, REDACTED, Plot
 from .persona.prompt import BASE_RULES, Prompt, PromptBuilder
 from .persona.registry import PersonaRegistry
 from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
-from .persona.style import bubbles, shape_reply, style_instruction
+from .persona.style import (
+    bubbles,
+    chat_length_instruction,
+    effective_style,
+    shape_reply,
+    style_instruction,
+    wait_for_bubble,
+)
 from .quality import Quality, config_revision
 from .settings import Settings
 from .store import Store
@@ -51,6 +58,7 @@ TOOL_FOLLOWUP = re.compile(
     r"刚才|刚刚|上一(?:条|轮|次)|你刚|上个回答|前面|上面|联网结果|搜索结果|那条"
 )
 NEW_TOPIC = re.compile(r"^(?:换个话题|换个问题|另外问|聊点别的|先不聊这个)")
+Authorization = Callable[[], Awaitable[bool]]
 
 PRIVACY = (
     "我是大肥鱼机器人，回复由 AI 生成。聊天开启后，你的文字和相关历史会发送给 "
@@ -91,6 +99,9 @@ class Bot:
             else PRIVACY
         )
         self.settings = settings
+        self.delivery_file = (
+            settings.reply_delivery_file or settings.data_dir / "reply-delivery.json"
+        )
         self.store = store
         self.model = model
         self.budget = ModelBudget(store, model, settings)
@@ -203,21 +214,26 @@ class Bot:
             if not text:
                 return
             persona, _ = await self.personas.resolve(user)
+            style = effective_style(persona, self.delivery_file)
 
             revision = await self.store.generation(user)
+            choice = await self.store.selected_persona(user)
 
             async def authorized() -> bool:
-                return await self.chat_allowed(user, revision) and await self.personas.permitted(
-                    user, persona
+                return (
+                    await self.chat_allowed(user, revision)
+                    and await self.store.selected_persona(user) == choice
+                    and await self.personas.permitted(user, persona)
                 )
 
-            async def deliver(content: str) -> str:
-                return await self.deliver(message, content, persona.reply_style, authorized)
+            async def deliver(content: str, check: Authorization = authorized) -> tuple[str, bool]:
+                return await self.deliver(message, content, style, check)
 
             reply = await self.chat(
                 user,
                 text,
                 persona=persona,
+                style=style,
                 deliver=deliver,
                 origin=message.dedup_key,
                 explicit_search=explicit_search,
@@ -228,15 +244,26 @@ class Bot:
             elif reply:
                 await self.compact(user, persona=persona)
             return
-        if await self.deliver(message, reply) == reply and self.privacy in reply:
+        delivered, _ = await self.deliver(message, reply)
+        if delivered == reply and self.privacy in reply:
             await self.store.mark_notice(user)
 
-    async def deliver(self, message: Message, text: str, style=None, authorized=None) -> str:
+    async def deliver(
+        self,
+        message: Message,
+        text: str,
+        style: ReplyStyle | None = None,
+        authorized: Authorization | None = None,
+    ) -> tuple[str, bool]:
         chunks = bubbles(text, style, message.chunk_bytes, message.max_parts)
         delivered = []
+        if authorized is not None and not await authorized():
+            return "", False
         if message.prepare is not None:
             await message.prepare(chunks)
         for index, chunk in enumerate(chunks):
+            if index and style is not None:
+                await wait_for_bubble(style)
             if authorized is not None and not await authorized():
                 break
             try:
@@ -246,9 +273,12 @@ class Bot:
                     "reply_failed",
                     extra={"channel": message.channel, "error_type": type(error).__name__},
                 )
-                return "\n".join(delivered)
+                break
             delivered.append(chunk)
-        return text if chunks == [text] else "\n".join(delivered)
+        complete = len(delivered) == len(chunks) and not (
+            delivered and delivered[-1].endswith(TRUNCATION_NOTICE)
+        )
+        return "\n".join(delivered), complete
 
     async def command(
         self,
@@ -489,6 +519,7 @@ class Bot:
                     "engine": self.engines.selection(persona.id)["effective"],
                     "persona_id": persona.id,
                     "persona_version": persona.version,
+                    "reply_layout": effective_style(persona, self.delivery_file).layout,
                 },
             )
 
@@ -505,17 +536,31 @@ class Bot:
         text: str,
         *,
         persona: Persona | None = None,
-        deliver: Callable[[str], Awaitable[str]] | None = None,
+        style: ReplyStyle | None = None,
+        deliver: Callable[[str, Authorization], Awaitable[tuple[str, bool]]] | None = None,
         origin: str = "",
         explicit_search: bool = False,
         persist: Callable[[dict], Awaitable[None]] | None = None,
     ) -> str:
         if persona is None:
             persona, _ = await self.personas.resolve(user)
+        style = style if style is not None else effective_style(persona, self.delivery_file)
         revision = await self.store.generation(user)
         if not await self.personas.permitted(user, persona):
             return ""
         selection_at_start = await self.store.selected_persona(user)
+
+        async def still_permitted():
+            return await self.chat_allowed(user, revision) and await self.personas.permitted(
+                user, persona
+            )
+
+        async def authorized():
+            return (
+                await still_permitted()
+                and await self.store.selected_persona(user) == selection_at_start
+            )
+
         original_text = text
         vault = self.plot.load(persona)
         if len(text) > self.settings.max_input_chars:
@@ -543,7 +588,9 @@ class Bot:
                     if not await self.chat_allowed(user, revision):
                         return ""
                     clarification = "你想查哪个公开产品或项目？告诉我名称就能继续查。"
-                    return await deliver(clarification) if deliver else clarification
+                    return (
+                        (await deliver(clarification, authorized))[0] if deliver else clarification
+                    )
                 qualifier = re.sub(
                     r"^(?:(?:那么|接着|那)[，, ]*)?(?:(?:它|这个|那个|这款|该产品)的?)?",
                     "",
@@ -566,18 +613,11 @@ class Bot:
         external = target is not None and target.kind in EXTERNAL
         uses_real_time = target is not None and target.kind == "time"
 
-        async def authorized():
-            return (
-                await self.chat_allowed(user, revision)
-                and await self.store.selected_persona(user) == selection_at_start
-                and await self.personas.permitted(user, persona)
-            )
-
         async def tool_reply(content: str, *, remember=False) -> str:
             if not await authorized():
                 return ""
-            delivered = await deliver(content) if deliver else content
-            if remember and delivered and await authorized():
+            delivered = (await deliver(content, authorized))[0] if deliver else content
+            if remember and delivered and await still_permitted():
                 accepted = await self.store.record_chat(
                     user,
                     persona.id,
@@ -631,7 +671,6 @@ class Bot:
                 user, persona.id, revision, drop_dialogue=new_topic
             )
         keep = self.settings.history_turns
-        style = persona.reply_style
         history = await self.store.history(
             user,
             max(keep, style.catchphrase_interval if style.catchphrases else keep),
@@ -764,7 +803,15 @@ class Bot:
             prompt_data["角色意图与剧情"] = current
             tracks = {k: v for k, v in persona.story_tracks.items() if not protected(v)}
             instruction += "\n" + DIRECTOR_INSTRUCTION + json.dumps(tracks, ensure_ascii=False)
-        style_note = "" if persona.roleplay else style_instruction(style, text, history)
+        style_note = "\n".join(
+            filter(
+                None,
+                (
+                    chat_length_instruction(style, text),
+                    "" if persona.roleplay else style_instruction(style, text, history),
+                ),
+            )
+        )
         fixed_instruction = PLOT_RULE if vault else ""
         if offline_public:
             fixed_instruction += "\n本轮未联网。回答时不可声称搜索过，无法确定的近况请直接说明。"
@@ -1032,12 +1079,18 @@ class Bot:
                         "question": stored_text,
                         "usage": usage,
                         "version": persona.version,
+                        "selection": selection_at_start,
+                        "delivery": style.model_dump(include=set(DeliveryStyle.model_fields)),
                         "params": params | {"director_updates": proposed},
                     }
                 )
-            reply = await deliver(reply)
-            if not await authorized():
+            reply, complete = await deliver(reply, authorized)
+            if not await still_permitted():
                 return ""
+            if not complete:
+                for key in ("plot_belief", "state_json", "note"):
+                    params.pop(key, None)
+                director_enabled = False
         stored_reply = self.plot.safe(vault, reply)
         accepted = await self.store.record_chat(
             user,

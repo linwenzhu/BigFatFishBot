@@ -1,0 +1,9 @@
+{
+  "shen_jianwei": {
+    "layout": "sentence",
+    "max_bubbles": 5,
+    "delay_min": 0.4,
+    "delay_max": 1.2,
+    "length": "brief"
+  }
+}
