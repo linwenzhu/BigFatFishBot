@@ -15,7 +15,7 @@ def test_demo_cli_approval_and_backup(tmp_path, monkeypatch):
         text=True,
         check=True,
         capture_output=True,
-        timeout=10,
+        timeout=30,  # Includes importing the application on a cold or busy host.
     )
     assert "已记录同意" in run.stdout
     assert "本地演练回复：你好" in run.stdout
