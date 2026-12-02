@@ -83,7 +83,16 @@ for _table in (
     CONFLICT[_table] = "ON CONFLICT DO NOTHING"
 
 
-V2_OPERATION_TABLES = frozenset({"inbound_tasks", "outbound_parts", "task_commits", "admin_audit"})
+V2_OPERATION_TABLES = frozenset(
+    {
+        "inbound_tasks",
+        "outbound_parts",
+        "task_commits",
+        "admin_audit",
+        "conversation_profiles",
+        "conversation_pilots",
+    }
+)
 
 
 def counts(connection):

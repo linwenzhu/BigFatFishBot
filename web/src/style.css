@@ -61,3 +61,6 @@ small, .metric span { color: var(--muted); }
   .service { padding: 14px; }
   .details { padding: 12px; }
 }
+
+.engine-version { font-size: 0.8rem; color: var(--el-text-color-secondary); }
+.engine-fields { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 12px; }

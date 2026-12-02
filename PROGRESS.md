@@ -242,3 +242,9 @@
 - 12 题单选盲评已完成。对 Legacy 的明确胜负，SillyTavern 为 4 胜 3 负，MaiBot 为 3 胜 3 负，另各有 2 平。SillyTavern 在 VERA 为 3 胜 1 负，在 TAFFY 为 1 胜 2 负。六维和严重失误率缺少可评分数据。
 - 保留 Legacy。SillyTavern 是优先的独立留出候选。真实留出、滚动长聊和最终选型待独立预算和审核。
 - 修复 MaiBot 原生完成回执和请求指纹。新增冻结实验钱包、引擎契约、超时取消、按角色选择和后台回退候选。未改动 QQ 与微信运行环境。 [验收](docs/validation/D11-dialogue-round3.md)
+
+### D11 第四轮双人格 SillyTavern 候选（2026-12-02）
+
+- 原生 Prompt Manager、World Info、示例及 Author’s Note 已接入共享无界面运行时。管理设置、受控试用和回退持久化至 SQLite v11。
+- 三组真实对照完成 88 次，费用估算 0.016896 美元。原生实际请求审查发现关系、口吻和示例展开缺陷，已修复并在实际原生模块离线复测。首批候选只作诊断。
+- 综合评分 Excel 及导入功能已验证。修正候选等待补跑预算及正式人工评分。上线门槛继续分别适用于两个角色。 [实验结果](docs/validation/D11-dialogue-round4.md)

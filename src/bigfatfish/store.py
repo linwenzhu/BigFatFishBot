@@ -385,7 +385,16 @@ class Store:
         return (rows[0][0], bool(rows[0][1])) if rows else ("pending", False)
 
     async def set_state(self, user: str, state: str) -> bool:
-        return bool(await self._write("UPDATE users SET state=? WHERE id=?", (state, user)))
+        async with self.transaction():
+            async with self.db.execute("SELECT state FROM users WHERE id=?", (user,)) as cursor:
+                old = await cursor.fetchone()
+            if not old:
+                return False
+            if old[0] != state:
+                await self.db.execute("UPDATE users SET state=? WHERE id=?", (state, user))
+                if "blocked" in (old[0], state):
+                    await self.bump_generation(user)
+            return True
 
     async def notice_seen(self, user: str) -> bool:
         rows = await self._rows("SELECT notice FROM users WHERE id=?", (user,))
@@ -412,6 +421,51 @@ class Store:
             "ON CONFLICT (user_id) DO UPDATE SET persona_id=excluded.persona_id",
             (user, persona_id),
         )
+
+    async def conversation_profile(self, persona: str) -> str | None:
+        rows = await self._rows(
+            "SELECT configuration FROM conversation_profiles WHERE persona_id=?", (persona,)
+        )
+        return rows[0][0] if rows else None
+
+    async def conversation_pilot(self, user: str, persona: str) -> bool:
+        return bool(
+            await self._rows(
+                "SELECT 1 FROM conversation_pilots WHERE persona_id=? AND user_id=?",
+                (persona, user),
+            )
+        )
+
+    async def set_conversation_profile(self, persona: str, config: str, audit: str = "") -> None:
+        async with self.transaction():
+            await self.db.execute(
+                "INSERT INTO conversation_profiles VALUES (?,?,?) ON CONFLICT(persona_id) "
+                "DO UPDATE SET configuration=excluded.configuration,updated=excluded.updated",
+                (persona, config, int(time.time())),
+            )
+            if audit:
+                await self.db.execute(
+                    "INSERT INTO admin_audit (action,target,ok,created) VALUES (?,?,1,?)",
+                    ("conversation_engine", audit, int(time.time())),
+                )
+
+    async def set_conversation_pilot(
+        self, user: str, persona: str, enabled: bool, audit: str = ""
+    ) -> None:
+        async with self.transaction():
+            await self.db.execute(
+                "INSERT OR IGNORE INTO conversation_pilots VALUES (?,?)"
+                if enabled
+                else "DELETE FROM conversation_pilots WHERE persona_id=? AND user_id=?",
+                (persona, user),
+            )
+            if not enabled:
+                await self.bump_generation(user)
+            if audit:
+                await self.db.execute(
+                    "INSERT INTO admin_audit (action,target,ok,created) VALUES (?,?,1,?)",
+                    ("conversation_pilot", audit, int(time.time())),
+                )
 
     async def persona_availability(self) -> dict[str, bool]:
         rows = await self._rows("SELECT persona_id, enabled FROM persona_availability")
@@ -817,6 +871,7 @@ class Store:
                 return
             for table in (
                 "quality_permission",
+                "conversation_pilots",
                 "tool_preferences",
                 "search_sessions",
                 "director_state",

@@ -7,7 +7,7 @@ import aiosqlite
 from .files import backup_database
 from .unified.journal import SCHEMA as TASK_SCHEMA
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -68,6 +68,13 @@ TURNS_TABLE = """CREATE TABLE IF NOT EXISTS turns (
 )"""
 
 SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS conversation_profiles (
+        persona_id TEXT PRIMARY KEY, configuration TEXT NOT NULL, updated INTEGER NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS conversation_pilots (
+        persona_id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (persona_id,user_id)
+    )""",
     """CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
         state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','allowed','blocked')),

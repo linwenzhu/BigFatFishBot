@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElNotification } from 'element-plus'
 import { ApiError, request } from './api'
-import type { Event, Overview, Persona, Task, Usage, User } from './api'
+import type { EngineProfile, Event, Overview, Persona, Task, Usage, User } from './api'
 
 const nav = [
   ['overview', '运行总览', '◫'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
@@ -37,6 +37,17 @@ const channelFilter = ref('')
 const stateFilter = ref('')
 const userOffset = ref(0)
 const grantPersona = ref('')
+const enginePersona = ref<Persona>()
+const engineDraft = ref<EngineProfile>()
+const engineUsers = ref<User[]>([])
+const selectedPilot = ref('')
+const engineBusy = ref(false)
+const enginePanel = computed(() => Boolean(enginePersona.value && engineDraft.value))
+const lastEngine = (persona: Persona) => persona.conversation_engine?.version
+const errorCount = (persona: Persona) =>
+  Object.values(persona.conversation_engine?.errors || {}).reduce((a, b) => a + b, 0)
+const engineLabels: Record<string, string> = { legacy: 'Legacy', sillytavern: 'SillyTavern' }
+const engineName = (key: string) => engineLabels[key] || key
 let requestSequence = 0
 const successful = computed(() => overview.value?.tasks.filter(row => row[1] === 'completed').reduce((a, b) => a + b[2], 0) ?? 0)
 const total = computed(() => overview.value?.tasks.reduce((a, b) => a + b[2], 0) ?? 0)
@@ -112,6 +123,63 @@ async function operation(action: string, user = '', persona = '', version?: numb
   } catch (e) {
     if (e instanceof Error) ElNotification.error(e.message)
   }
+}
+
+async function editEngine(persona: Persona) {
+  const status = persona.conversation_engine
+  enginePersona.value = persona
+  engineDraft.value = status?.profile ? { ...status.profile } : {
+    engine: status?.requested || 'legacy', pilot_only: true, temperature: null, top_p: null,
+    max_tokens: null, prompt: '', world_info: true, dynamic_examples: true,
+  }
+  selectedPilot.value = ''
+  engineUsers.value = []
+  try {
+    engineUsers.value = (await request<User[]>('users?state=allowed')).filter(user =>
+      user.consent && (persona.visibility === 'public' || user.grants.includes(persona.id)))
+  } catch (e) {
+    if (e instanceof Error) ElNotification.error(e.message)
+  }
+}
+
+async function engineWrite(body: object, description: string) {
+  try {
+    await ElMessageBox.confirm(description, '确认引擎设置', {
+      confirmButtonText: '保存', cancelButtonText: '取消', type: 'warning',
+    })
+    engineBusy.value = true
+    const { confirmation } = await request<{ confirmation: string }>('confirmation', body)
+    await request('operations', { ...body, confirmation })
+    ElNotification.success('已保存并记录审计')
+    await load()
+    if (enginePersona.value) {
+      const current = personaRows.value.find(row => row.id === enginePersona.value?.id)
+      if (current) await editEngine(current)
+    }
+  } catch (e) {
+    if (e instanceof Error) ElNotification.error(e.message)
+  } finally { engineBusy.value = false }
+}
+
+function saveEngine() {
+  if (!enginePersona.value || !engineDraft.value) return
+  const description = engineDraft.value.pilot_only ? '仅对已授权试用用户应用。' : '修改此人格后续对话的生效引擎。'
+  return engineWrite({
+    action: 'conversation_engine', persona: enginePersona.value.id, engine_profile: engineDraft.value,
+  }, description)
+}
+
+function fallbackEngine(persona: Persona) {
+  return engineWrite({ action: 'conversation_engine', persona: persona.id,
+    engine_profile: { ...persona.conversation_engine?.profile, engine: 'legacy', pilot_only: false },
+  }, '后续对话将立即使用 Legacy。')
+}
+
+function setPilot(enabled: boolean) {
+  if (!enginePersona.value || !selectedPilot.value) return
+  return engineWrite({ action: 'conversation_pilot', user: selectedPilot.value,
+    persona: enginePersona.value.id, pilot: enabled,
+  }, enabled ? '为该用户授权此人格的引擎试用。' : '移除该用户的引擎试用。')
 }
 
 async function versions(persona: string) {
@@ -234,13 +302,51 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
           <el-table-column label="访问" width="100"><template #default="{row}">{{ row.visibility === 'public' ? '公开' : '私有' }}</template></el-table-column>
           <el-table-column prop="granted" label="授权人数" width="110" />
           <el-table-column label="状态" width="100"><template #default="{row}">{{ row.enabled ? '已启用' : '已停用' }}</template></el-table-column>
+          <el-table-column label="引擎" min-width="155"><template #default="{row}">
+            {{ engineName(row.conversation_engine?.effective || 'legacy') }}
+            <small v-if="row.conversation_engine?.profile?.pilot_only"> · {{ row.engine_pilots }} 人试用</small>
+            <small v-if="errorCount(row)"> · {{ errorCount(row) }} 次错误</small>
+            <div v-if="lastEngine(row)" class="engine-version">最近运行 v{{ lastEngine(row)?.persona }} / {{ lastEngine(row)?.runtime.slice(0, 8) }}</div>
+          </template></el-table-column>
           <el-table-column label="操作" min-width="155"><template #default="{row}">
             <el-button v-if="row.id !== 'default'" link @click="operation(row.enabled ? 'disable' : 'enable', '', row.id)">{{ row.enabled ? '停用' : '启用' }}</el-button>
+            <el-button v-if="row.id !== 'default'" link @click="editEngine(row)">引擎设置</el-button>
+            <el-button v-if="row.conversation_engine?.requested !== 'legacy' && row.id !== 'default'" link type="danger" @click="fallbackEngine(row)">恢复 Legacy</el-button>
             <el-button link @click="versions(row.id)">版本</el-button>
             <el-button v-if="row.id !== 'default'" link @click="rollback(row.id)">回滚</el-button>
           </template></el-table-column>
         </el-table>
       </section>
+      <el-dialog :model-value="enginePanel" @close="enginePersona = undefined; engineDraft = undefined"
+        :title="enginePersona ? enginePersona.name + ' 引擎设置' : '引擎设置'" width="min(94vw, 560px)">
+        <el-form v-if="engineDraft && enginePersona" label-position="top">
+          <el-form-item label="后续对话引擎">
+            <el-select v-model="engineDraft.engine" data-testid="engine-choice" aria-label="后续对话引擎">
+              <el-option v-for="engine in enginePersona.conversation_engine.available" :key="engine" :label="engineName(engine)" :value="engine" />
+            </el-select>
+          </el-form-item>
+          <el-checkbox v-model="engineDraft.pilot_only">仅限试用用户</el-checkbox>
+          <div class="engine-fields">
+            <el-form-item label="Temperature"><el-input-number v-model="engineDraft.temperature" :min="0" :max="2" :step="0.1" /></el-form-item>
+            <el-form-item label="Top P"><el-input-number v-model="engineDraft.top_p" :min="0.01" :max="1" :step="0.05" /></el-form-item>
+            <el-form-item label="输出 Token 上限"><el-input-number v-model="engineDraft.max_tokens" :min="32" :max="8000" :step="32" /></el-form-item>
+          </div>
+          <el-form-item label="Author’s Note">
+            <el-input v-model="engineDraft.prompt" type="textarea" :maxlength="800" :rows="3" placeholder="仅填角色可见的表达指导" />
+          </el-form-item>
+          <el-checkbox v-model="engineDraft.world_info">启用角色世界书</el-checkbox>
+          <el-checkbox v-model="engineDraft.dynamic_examples">检索动态表达示例</el-checkbox>
+          <el-form-item label="试用用户">
+            <el-select v-model="selectedPilot" data-testid="engine-pilot" filterable aria-label="试用用户">
+              <el-option v-for="user in engineUsers" :key="user.id" :value="user.id"
+                :label="user.id + (user.engine_pilots?.includes(enginePersona.id) ? '（试用中）' : '')" />
+            </el-select>
+          </el-form-item>
+          <el-button :disabled="!selectedPilot" @click="setPilot(true)">授权试用</el-button>
+          <el-button :disabled="!selectedPilot" @click="setPilot(false)">撤销试用</el-button>
+        </el-form>
+        <template #footer><el-button type="primary" :loading="engineBusy" @click="saveEngine">保存引擎设置</el-button></template>
+      </el-dialog>
       <section v-if="page === 'tasks'" class="sheet details">
         <el-table :data="taskRows" empty-text="暂无消息任务">
           <el-table-column prop="id" label="任务 ID" min-width="145" show-overflow-tooltip />

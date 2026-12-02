@@ -12,14 +12,15 @@ from uuid import uuid4
 from .cases import load_cases, long_cases
 
 ROOT = Path(__file__).resolve().parents[3] / "d11-dialogue-private" / "approvals"
-KINDS = ("holdout", "long-fixed", "long-screen", "long-formal")
+MAIN_KINDS = ("holdout", "long-fixed", "long-screen", "long-formal")
+KINDS = MAIN_KINDS + tuple(f"{kind}-corrected" for kind in MAIN_KINDS[:3])
 
 
 @dataclass(frozen=True)
 class Plan:
     id: str
     kind: str
-    engines: tuple[str, str]
+    engines: tuple[str, ...]
     cases: tuple[str, ...]
     fixture_digest: str
     attempts: int
@@ -38,15 +39,19 @@ def plan(kind: str, candidate: str) -> Plan:
 
     if kind not in KINDS or candidate not in {"maibot", "sillytavern"}:
         raise ValueError("Invalid D11 study")
-    engines = ("legacy", candidate)
-    if kind == "holdout":
+    corrected = kind.endswith("-corrected")
+    mode = kind.removesuffix("-corrected")
+    if corrected and candidate != "sillytavern":
+        raise ValueError("Corrected rerun is restricted to SillyTavern")
+    engines = (candidate,) if corrected else ("legacy", candidate)
+    if mode == "holdout":
         cases = load_cases("holdout")
     else:
-        fixtures = list(long_cases(fixed=kind == "long-fixed"))
-        if kind == "long-screen":
+        fixtures = list(long_cases(fixed=mode == "long-fixed"))
+        if mode == "long-screen":
             fixtures = fixtures[:2]
         cases = [case for _, dialogue in fixtures for case in dialogue]
-    scopes = [case.id + ("-fixed" if kind == "long-fixed" else "") for case in cases]
+    scopes = [case.id + ("-fixed" if mode == "long-fixed" else "") for case in cases]
     fixture_digest = sha256(
         json.dumps(
             [case.model_dump(mode="json") for case in cases],
@@ -119,7 +124,7 @@ class Registry:
                 (
                     study.id,
                     study.kind,
-                    study.engines[1],
+                    study.engines[-1],
                     study.digest,
                     str(wallet),
                     identity,

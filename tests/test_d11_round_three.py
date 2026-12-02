@@ -280,7 +280,14 @@ async def test_engine_admin_requires_session_confirmation_and_registered_adapter
     origin = "http://127.0.0.1:8810"
     async with Store.open(":memory:") as store:
         engine = EngineManager({}, factories={"candidate": Candidate})
-        service = CoreService(Settings(_env_file=None), store, SyntheticModel(), engines=engine)
+        from shutil import copyfile
+
+        role_dir = tmp_path / "roles"
+        role_dir.mkdir()
+        copyfile(Path("characters/taffy/ace_taffy.json"), role_dir / "ace_taffy.json")
+        service = CoreService(
+            Settings(_env_file=None, persona_dir=role_dir), store, SyntheticModel(), engines=engine
+        )
         app = create_app(service, {"qq": QQ}, admin_key=key)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=origin
@@ -289,7 +296,7 @@ async def test_engine_admin_requires_session_confirmation_and_registered_adapter
                 "/v2/admin/login", json={"credential": key}, headers={"Origin": origin}
             )
             headers = {"Origin": origin, "X-CSRF-Token": reply.json()["csrf"]}
-            base = {"action": "conversation_engine", "persona": "default"}
+            base = {"action": "conversation_engine", "persona": "ace_taffy"}
             for name, expected in (("unregistered", 422), ("candidate", 200), ("legacy", 200)):
                 change = base | {"engine": name}
                 assert (
@@ -304,6 +311,6 @@ async def test_engine_admin_requires_session_confirmation_and_registered_adapter
                     )
                 ).status_code == expected
             rows = (await client.get("/v2/admin/personas")).json()
-            setting = next(row["conversation_engine"] for row in rows if row["id"] == "default")
+            setting = next(row["conversation_engine"] for row in rows if row["id"] == "ace_taffy")
             assert setting["effective"] == "legacy" and setting["overridden"]
         await service.close()

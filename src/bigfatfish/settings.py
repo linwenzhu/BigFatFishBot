@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     persona_test_mode: bool = False
     experimental_director: bool = False
     conversation_engine_by_persona: dict[str, str] = Field(default_factory=dict)
+    conversation_turn_requests: int = Field(2, ge=1, le=4)
+    conversation_turn_tokens: int = Field(80_000, ge=128, le=1_000_000)
+    conversation_turn_cost_micros: int = Field(50_000, ge=1, le=1_000_000)
+    sillytavern_url: str = ""
+    sillytavern_chromium: Path | None = None
+    sillytavern_parallel: int = Field(2, ge=1, le=8)
     conversation_engine_timeout: float = Field(0, ge=0, le=300)
     agent_tools_enabled: bool = True
     agent_web_enabled: bool = False
@@ -86,6 +92,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def cost_rates_required(self):
+        if self.conversation_engine_by_persona.get("default", "legacy") != "legacy":
+            raise ValueError("Default 人格必须使用 Legacy")
+        if (
+            self.sillytavern_url
+            and self.deepseek_api_key
+            and not (self.input_price_micros_per_million and self.output_price_micros_per_million)
+        ):
+            raise ValueError("SillyTavern 真实模型必须配置输入与输出单价以限制单轮费用")
         if self.global_daily_cost_micros and not (
             self.input_price_micros_per_million and self.output_price_micros_per_million
         ):

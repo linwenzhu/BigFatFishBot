@@ -10,10 +10,12 @@ from time import perf_counter
 import httpx
 
 from bigfatfish.bot import Bot
+from bigfatfish.conversation import EngineManager
 from bigfatfish.model import DeepSeek
 from bigfatfish.persona.prompt import PromptBuilder
 from bigfatfish.persona.style import bubbles
 from bigfatfish.settings import Settings
+from bigfatfish.sillytavern import SillyTavernEngine, SillyTavernRuntime
 from bigfatfish.store import Store
 
 from .cards import CARD_FILES, export
@@ -43,6 +45,7 @@ async def run(
     rolling: bool = False,
     fixed: bool = False,
     json_only: bool = False,
+    sillytavern: SillyTavernRuntime | None = None,
 ) -> list[dict]:
     records = []
     requests = []
@@ -53,6 +56,8 @@ async def run(
         engine = (
             "legacy-json-only" if json_only else "legacy" if director else "legacy-director-off"
         )
+    if sillytavern:
+        engine = "sillytavern"
     scope = ""
 
     async def respond(request: httpx.Request):
@@ -141,7 +146,15 @@ async def run(
             bot = Bot(
                 settings,
                 store,
-                DeepSeek("offline-stub", "https://d11.invalid", "deepseek-flash", 5, http=http),
+                DeepSeek("offline-stub", "https://d11.invalid", "deepseek-flash", 35, http=http),
+                engines=EngineManager(
+                    {path.stem: "sillytavern" for path in CARD_FILES.values()},
+                    factories={
+                        "sillytavern": lambda _role, _version: SillyTavernEngine(sillytavern)
+                    },
+                )
+                if sillytavern
+                else None,
             )
             recorder = Recorder(settings.context_chars)
             bot.prompt_builder = recorder
@@ -225,6 +238,8 @@ def main() -> None:
     capture.add_argument("--rolling", action="store_true")
     capture.add_argument("--case", action="append")
     capture.add_argument("--json-only", action="store_true")
+    capture.add_argument("--sillytavern-url")
+    capture.add_argument("--chromium", type=Path)
     capture.add_argument("--output", type=Path, required=True)
     cards = sub.add_parser("cards")
     cards.add_argument("--output-dir", type=Path, required=True)
@@ -256,17 +271,29 @@ def main() -> None:
                 for line in args.spark_packets.read_text(encoding="utf-8").splitlines()
             ]
             strategies = {packet["id"]: packet["promptSection"] for packet in packets}
-        results = asyncio.run(
-            run(
-                cases,
-                director=not args.director_off,
-                relay=args.relay,
-                strategies=strategies,
-                rolling=args.rolling,
-                fixed=bool(args.long and not args.rolling),
-                json_only=args.json_only,
+
+        async def selected_run():
+            runtime = (
+                SillyTavernRuntime(args.sillytavern_url, args.chromium)
+                if args.sillytavern_url
+                else None
             )
-        )
+            try:
+                return await run(
+                    cases,
+                    director=not args.director_off,
+                    relay=args.relay,
+                    strategies=strategies,
+                    rolling=args.rolling,
+                    fixed=bool(args.long and not args.rolling),
+                    json_only=args.json_only,
+                    sillytavern=runtime,
+                )
+            finally:
+                if runtime:
+                    await runtime.close()
+
+        results = asyncio.run(selected_run())
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(
                 {"mode": "live" if args.relay else "offline_stub", "records": results},

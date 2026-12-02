@@ -308,7 +308,7 @@ async def test_v8_and_initial_v9_upgrade_and_restore_backup(tmp_path, version):
 
     for _ in range(2):
         async with Store.open(path) as store:
-            assert await store._rows("PRAGMA user_version") == [(10,)]
+            assert await store._rows("PRAGMA user_version") == [(11,)]
             assert await store._rows("PRAGMA integrity_check") == [("ok",)]
             assert await store._rows("PRAGMA foreign_key_check") == []
             assert len(await store.history("alice", 1)) == 1

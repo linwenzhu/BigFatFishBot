@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
+from ..conversation import EngineProfile
 from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from .service import CoreService
 
@@ -33,6 +34,7 @@ Action = Literal[
     "cancel",
     "validate",
     "conversation_engine",
+    "conversation_pilot",
 ]
 
 
@@ -50,6 +52,8 @@ class Operation(BaseModel):
     task: str = Field("", max_length=32, pattern=r"^[a-f0-9]*$")
     confirmation: str = Field("", max_length=64)
     engine: str = Field("", max_length=48, pattern=r"^[a-z0-9_-]*$")
+    engine_profile: EngineProfile | None = None
+    pilot: bool = False
 
 
 def install_admin(app, service: CoreService, key: str, dist: Path | None) -> None:
@@ -198,6 +202,13 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 "channel": channel,
                 "admin": user in bot.settings.admin_ids,
                 "grants": sorted(await store.persona_grants(user)),
+                "engine_pilots": [
+                    row[0]
+                    for row in await store._rows(
+                        "SELECT persona_id FROM conversation_pilots WHERE user_id=? ORDER BY persona_id",
+                        (user,),
+                    )
+                ],
             }
             for user, state, consent, channel in rows
         ]
@@ -208,6 +219,12 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
         grants = dict(
             await store._rows("SELECT persona_id,count(*) FROM persona_grants GROUP BY 1")
         )
+        entries = bot.personas.registry.entries()
+        for item in entries:
+            await bot.engine_profile(item.id)
+        pilot_counts = dict(
+            await store._rows("SELECT persona_id,count(*) FROM conversation_pilots GROUP BY 1")
+        )
         return [
             {
                 "id": item.id,
@@ -217,8 +234,9 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 "enabled": bot.personas.available(item, overrides),
                 "granted": grants.get(item.id, 0),
                 "conversation_engine": bot.engines.selection(item.id),
+                "engine_pilots": pilot_counts.get(item.id, 0),
             }
-            for item in bot.personas.registry.entries()
+            for item in entries
         ]
 
     @route.get("/personas/{identifier}/versions", dependencies=[Depends(session)])
@@ -298,7 +316,7 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
         ):
             raise HTTPException(409, "请重新确认操作")
         user = None
-        if body.action in {"allow", "block", "unblock", "grant", "revoke"}:
+        if body.action in {"allow", "block", "unblock", "grant", "revoke", "conversation_pilot"}:
             for (identifier,) in await store._rows("SELECT id FROM users"):
                 if alias(identifier) == body.user:
                     user = identifier
@@ -328,13 +346,34 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 ok = True
             except (ValueError, OSError):
                 ok = False
-        elif body.action == "conversation_engine":
-            ok = bot.personas.registry.get(body.persona) is not None
-            if ok:
-                try:
-                    bot.engines.select(body.persona, body.engine)
-                except ValueError:
-                    ok = False
+        elif body.action in {"conversation_engine", "conversation_pilot"}:
+            role = bot.personas.registry.get(body.persona)
+            if not role or role.id == "default":
+                raise HTTPException(422, "该人格不支持修改引擎")
+            if body.action == "conversation_engine":
+                profile = body.engine_profile or EngineProfile(engine=body.engine or "legacy")
+                vault = bot.plot.load(role)
+                if profile.engine not in bot.engines.factories or (
+                    (body.engine and body.engine != profile.engine)
+                    or (vault and vault.protects(profile.prompt))
+                ):
+                    raise HTTPException(422, "引擎不可用或有受保护的配置")
+                await store.set_conversation_profile(
+                    role.id, profile.model_dump_json(), f"{role.id}:{profile.engine}"
+                )
+                await bot.engine_profile(role.id)
+            else:
+                state, consent = await store.user(user)
+                if body.pilot and (
+                    state != "allowed"
+                    or not consent
+                    or not await bot.personas.permitted(user, role)
+                ):
+                    raise HTTPException(422, "用户需要已批准、同意且可访问该人格")
+                await store.set_conversation_pilot(
+                    user, role.id, body.pilot, f"{role.id}:{body.user}:{int(body.pilot)}"
+                )
+            return {"ok": True}
         elif body.action == "cancel":
             ok = bool(
                 await store._write(

@@ -333,7 +333,7 @@ async def test_v7_upgrade_creates_backup_and_preserves_old_history(tmp_path):
         conn.commit()
     for _ in range(2):
         async with Store.open(path) as db:
-            assert await db._rows("PRAGMA user_version") == [(10,)]
+            assert await db._rows("PRAGMA user_version") == [(11,)]
             assert await db._rows("PRAGMA integrity_check") == [("ok",)]
             assert await db._rows("PRAGMA foreign_key_check") == []
             assert (await db.history("a", 1))[0][1:] == ("previous question", "previous answer")

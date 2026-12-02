@@ -47,3 +47,9 @@ Legacy 和 SparkCore Strategy Hybrid 使用 `run capture --relay`。后者另传
 `blind_review --source PRIVATE_ROUND2 --output PAGE --key PRIVATE_KEY` 从第二轮归档生成独立 HTML。归档保留原始和完整分段回复。页面提供单选、平局、进度与可选详细评分。保存并封存同份匿名映射，避免中途重新洗牌。评分导出后用 `review_analyze --key PRIVATE_KEY --review EXPORTED_JSON --output STATS` 汇总。采用多个 `--review` 可统计评价者分歧。各轮数据独立，源响应及真实评价文件保留在本机。
 
 使用 `study_budget plan` 查看下一轮固定费用上限，见 [留出和长对话计划](../../docs/validation/D11-holdout-and-long.md)。经独立批准并登记后，付费出口使用 `--approved-live --study-id` 打开现有实验钱包。离线桩和严格重放用单独的 `--ledger`；不能使用试运行或生产钱包。未来留出结果以 `legacy.json` 与候选文件归档，SillyTavern 使用 JSON，MaiBot 使用 JSONL。用 `blind_review --holdout-candidate` 生成双选页，失败位置保留。
+
+## 第四轮正式候选
+
+`sillytavern_smoke` 使用上游固定版本进行多作用域、双人格原生编译检查。真实付费矩阵通过 `round4_run` 执行。第一批 Legacy 与候选各 44 项分组封存；只补跑候选时，`--legacy-from` 需附独立授权，生成三本新台账，原始证据不覆盖。
+
+`aggregate_review prepare` 根据三个队列的实际结果生成匿名 JSON 和独立映射。工作簿通过 `review_workbook.mjs` 读取匿名 JSON 生成，使用桌面工作区提供的 Artifact Tool Node 环境。保存填好的表后，运行 `aggregate_review score --workbook ... --key ... --output ...`。只将程序及汇总纳入仓库，私有回答、参数追踪和匿名映射不提交。 [综合评分规范](../../docs/validation/D11-dialogue-round4.md)

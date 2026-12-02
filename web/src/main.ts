@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import {
-  ElAlert, ElButton, ElInput, ElLoading, ElOption, ElProgress, ElSelect, ElTable, ElTableColumn,
+  ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElLoading, ElOption, ElProgress, ElSelect, ElTable, ElTableColumn,
 } from 'element-plus'
 import 'element-plus/dist/index.css'
 import App from './App.vue'
@@ -14,7 +14,11 @@ const router = createRouter({
     .concat([{ path: '/', name: 'home', component: { template: '<span />' } }]),
 })
 const app = createApp(App).use(router).directive('loading', ElLoading.directive)
-for (const component of [ElAlert, ElButton, ElInput, ElOption, ElProgress, ElSelect, ElTable, ElTableColumn]) {
+const components = [
+  ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption,
+  ElProgress, ElSelect, ElTable, ElTableColumn,
+]
+for (const component of components) {
   app.component(component.name!, component)
 }
 app.mount('#app')

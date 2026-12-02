@@ -23,6 +23,13 @@ def conservative_input(messages: list[ChatCompletionMessageParam]) -> int:
     return 96 + sum(len(str(message.get("content", "")).encode()) + 24 for message in messages)
 
 
+def model_input_bound(messages, options, input_reserve=0):
+    wire_bytes = len(str(options.get("tools", "")).encode()) + sum(
+        len(str(message.get("tool_calls", "")).encode()) for message in messages
+    )
+    return max(input_reserve, conservative_input(messages) + wire_bytes)
+
+
 class ModelBudget:
     def __init__(self, store: Store, model: ChatModel, settings: Settings) -> None:
         self.store = store
@@ -49,10 +56,7 @@ class ModelBudget:
     ) -> Completion:
         date = datetime.now(BUSINESS_TZ).date()
         day = date.isoformat()
-        wire_bytes = len(str(options.get("tools", "")).encode()) + sum(
-            len(str(message.get("tool_calls", "")).encode()) for message in messages
-        )
-        input_bound = max(input_reserve, conservative_input(messages) + wire_bytes)
+        input_bound = model_input_bound(messages, options, input_reserve)
         tokens = input_bound + max_tokens
         cost = self.estimate_cost(input_bound, max_tokens)
         if not await self.store.reserve_model(

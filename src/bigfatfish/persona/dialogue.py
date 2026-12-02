@@ -1,6 +1,6 @@
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import Field, ValidationError
@@ -85,7 +85,9 @@ async def generate(
     user: str,
     user_text: str,
     events: set[str],
-    make_prompt: Callable[[bool], list[ChatCompletionMessageParam]],
+    make_prompt: Callable[
+        [bool], list[ChatCompletionMessageParam] | Awaitable[list[ChatCompletionMessageParam]]
+    ],
     *,
     max_tokens: int,
     model_options: dict,
@@ -100,12 +102,16 @@ async def generate(
     IntentProposal | None,
     StoryProposal | None,
 ]:
+    async def prompt(structured):
+        result = make_prompt(structured)
+        return await result if isinstance(result, Awaitable) else result
+
     measured_input = measured_output = 0
     if events or narrative or plot or director:
         try:
             response = await budget.complete(
                 user,
-                make_prompt(True),
+                await prompt(True),
                 max_tokens=max_tokens,
                 json_mode=True,
                 purpose=purpose,
@@ -138,7 +144,7 @@ async def generate(
             measured_output = response.completion_tokens
             log.info("persona_invalid_json_retry")
     response = await budget.complete(
-        user, make_prompt(False), max_tokens=max_tokens, purpose=purpose, **model_options
+        user, await prompt(False), max_tokens=max_tokens, purpose=purpose, **model_options
     )
     return (
         Completion(

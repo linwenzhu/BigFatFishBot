@@ -21,7 +21,8 @@ from .agent.runtime import (
     route,
 )
 from .budget import BudgetExceeded, ModelBudget
-from .conversation import EngineManager, GenerationRequest
+from .conversation import EngineManager, EngineProfile, GenerationRequest
+from .conversation_context import ConversationContext, TurnLimits, snapshot
 from .messages import Message
 from .model import ChatModel, ModelUnavailable
 from .persona.archive import plan_window
@@ -34,7 +35,7 @@ from .persona.manager import PersonaManager
 from .persona.memory import PAGE_SIZE, SOURCE_INSTRUCTION, Batch, MemoryBook, parse_archive_batch
 from .persona.narrative import NARRATIVE_INSTRUCTION, NARRATIVE_TTL, Note
 from .persona.plot import PLOT_JSON, PLOT_RULE, REDACTED, Plot
-from .persona.prompt import Prompt, PromptBuilder
+from .persona.prompt import BASE_RULES, Prompt, PromptBuilder
 from .persona.registry import PersonaRegistry
 from .persona.state import EmotionEngine, PersonaState, RelationshipEngine
 from .persona.style import bubbles, shape_reply, style_instruction
@@ -93,6 +94,20 @@ class Bot:
         self.store = store
         self.model = model
         self.budget = ModelBudget(store, model, settings)
+        if engines is None and settings.sillytavern_url:
+            from .sillytavern import SillyTavernEngine, SillyTavernRuntime
+
+            runtime = SillyTavernRuntime(
+                settings.sillytavern_url,
+                settings.sillytavern_chromium,
+                settings.sillytavern_parallel,
+            )
+            engines = EngineManager(
+                settings.conversation_engine_by_persona,
+                factories={"sillytavern": lambda _role, _version: SillyTavernEngine(runtime)},
+                timeout=settings.conversation_engine_timeout or 80,
+                shutdown=runtime.close,
+            )
         self.engines = engines or EngineManager(
             settings.conversation_engine_by_persona,
             timeout=settings.conversation_engine_timeout or None,
@@ -458,6 +473,13 @@ class Bot:
             and await self.store.generation(user) == revision
         )
 
+    async def engine_profile(self, persona_id: str) -> None:
+        raw = await self.store.conversation_profile(persona_id)
+        if raw:
+            self.engines.profiles[persona_id] = EngineProfile.model_validate_json(raw)
+        else:
+            self.engines.profiles.pop(persona_id, None)
+
     async def chat(
         self,
         user: str,
@@ -474,6 +496,7 @@ class Bot:
         revision = await self.store.generation(user)
         if not await self.personas.permitted(user, persona):
             return ""
+        selection_at_start = await self.store.selected_persona(user)
         original_text = text
         vault = self.plot.load(persona)
         if len(text) > self.settings.max_input_chars:
@@ -525,8 +548,10 @@ class Bot:
         uses_real_time = target is not None and target.kind == "time"
 
         async def authorized():
-            return await self.chat_allowed(user, revision) and await self.personas.permitted(
-                user, persona
+            return (
+                await self.chat_allowed(user, revision)
+                and await self.store.selected_persona(user) == selection_at_start
+                and await self.personas.permitted(user, persona)
             )
 
         async def tool_reply(content: str, *, remember=False) -> str:
@@ -784,10 +809,57 @@ class Bot:
             self.settings.max_output_tokens,
             900 if external else self.settings.max_output_tokens,
         )
+        cancellation = asyncio.Event()
+        watcher = None
+
+        async def watch_permissions():
+            while not cancellation.is_set():
+                if not await authorized():
+                    cancellation.set()
+                    return
+                await asyncio.sleep(0.15)
+
+        context = None
         try:
             async with self.model_slots:
                 if not await authorized():
                     return ""
+                await self.engine_profile(persona.id)
+                pilot = await self.store.conversation_pilot(user, persona.id)
+                selection = self.engines.selection(persona.id, pilot=pilot)
+                profile = self.engines.profiles.get(persona.id)
+                if selection["effective"] != "legacy":
+                    if profile:
+                        for key in ("temperature", "top_p"):
+                            value = getattr(profile, key)
+                            if value is not None:
+                                model_options[key] = value
+                        if profile.max_tokens is not None:
+                            max_tokens = min(max_tokens, profile.max_tokens)
+                    evidence_rows = evidence.prompt_entries()
+                    if external:
+                        evidence.admit(evidence_rows)
+                        if not evidence.admitted or not evidence.enough:
+                            raise EvidenceTooLarge()
+                    context = ConversationContext(
+                        persona=snapshot(persona, text, history, protected),
+                        history=tuple(history[-keep:]),
+                        memory=tuple(
+                            (item.id, item.provenance, item.key, item.content) for item in layered
+                        ),
+                        evidence=evidence_rows,
+                        state_json=json.dumps(prompt_data, ensure_ascii=False),
+                        prior_tool_dialogue=tuple(tool_dialogue),
+                        rules="\n".join(filter(None, (BASE_RULES, fixed_instruction, style_note))),
+                        state_instructions=instruction,
+                        tool_followup=bool(tool_dialogue),
+                        prompt=(
+                            profile.prompt if profile and not protected(profile.prompt) else ""
+                        ),
+                        world_info=not profile or profile.world_info,
+                        dynamic_examples=not profile or profile.dynamic_examples,
+                    )
+                watcher = asyncio.create_task(watch_permissions())
                 generated = await self.engines.generate(
                     GenerationRequest(
                         user=user,
@@ -803,8 +875,19 @@ class Bot:
                         plot=bool(clues),
                         director=director,
                         purpose="final_reply" if evidence.results else "chat",
+                        context=context,
+                        limits=TurnLimits(
+                            self.settings.conversation_turn_requests,
+                            self.settings.conversation_turn_tokens,
+                            self.settings.conversation_turn_cost_micros,
+                        ),
+                        cancel=cancellation,
+                        authorized=authorized,
+                        engine=selection["effective"],
                     ),
                     self.budget,
+                    cancel=cancellation,
+                    pilot=pilot,
                 )
                 result = generated.completion
                 hint, belief, intent, story = (
@@ -813,6 +896,10 @@ class Bot:
                     generated.intent,
                     generated.story,
                 )
+        except asyncio.CancelledError:
+            if cancellation.is_set():
+                return ""
+            raise
         except BudgetExceeded:
             return LIMIT_ERROR
         except EvidenceTooLarge:
@@ -823,6 +910,12 @@ class Bot:
         except ModelUnavailable:
             log.warning("model_unavailable")
             return MODEL_ERROR
+        finally:
+            if watcher:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+        if not await authorized():
+            return ""
         reply = result.text
         if isinstance(hint, Interaction) and state.emotion:
             state = state.model_copy(
@@ -842,7 +935,13 @@ class Bot:
         if not reply.replace(REDACTED, "").strip(" 。！!？?") and REDACTED in reply:
             reply = "目前没有足够的线索确认这件事。"
         reply = evidence.finish(reply, persona.tool_policy.show_sources)
-        prior_tool_expiry = assembled.prior_tool_expiry if assembled else None
+        prior_tool_expiry = (
+            assembled.prior_tool_expiry
+            if assembled
+            else min((row[2] for row in context.prior_tool_dialogue), default=None)
+            if context
+            else None
+        )
         if vault and isinstance(hint, Note) and vault.protects(hint.model_dump_json()):
             hint = None
         stored_text = self.plot.safe(vault, text)
@@ -855,10 +954,21 @@ class Bot:
             director_context=director and not external,
             memory_inputs=tuple(
                 dict.fromkeys(
-                    (assembled.memory_inputs if assembled else ()) + evidence.memory_inputs
+                    (
+                        assembled.memory_inputs
+                        if assembled
+                        else tuple(row[0] for row in context.memory)
+                        if context
+                        else ()
+                    )
+                    + evidence.memory_inputs
                 )
             ),
-            history_inputs=assembled.history_inputs if assembled else (),
+            history_inputs=assembled.history_inputs
+            if assembled
+            else tuple(row[0] for row in context.history)
+            if context
+            else (),
             plot_belief=self.plot.belief(vault, clues, belief)
             if vault and belief and not uses_real_time
             else None,

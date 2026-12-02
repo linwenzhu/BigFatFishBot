@@ -31,10 +31,19 @@ export interface Overview {
   counts: { memory_items: number; quality_feedback: number; archive_retry: number }
 }
 export interface User {
-  id: string; state: string; consent: boolean; channel: string; admin: boolean; grants: string[]
+  id: string; state: string; consent: boolean; channel: string; admin: boolean; grants: string[]; engine_pilots?: string[]
+}
+export interface EngineProfile {
+  engine: string; pilot_only: boolean; temperature: number | null; top_p: number | null;
+  max_tokens: number | null; prompt: string; world_info: boolean; dynamic_examples: boolean
+}
+export interface EngineStatus {
+  requested: string; effective: string; available: string[]
+  version: { engine: string; persona: number; runtime: string } | null
+  profile: EngineProfile | null; errors: Record<string, number>
 }
 export interface Persona {
-  id: string; name: string; version: number; visibility: string; enabled: boolean; granted: number
+  id: string; name: string; version: number; visibility: string; enabled: boolean; granted: number; conversation_engine: EngineStatus; engine_pilots: number
 }
 export interface Task {
   id: string; channel: string; user: string; batch: string | null

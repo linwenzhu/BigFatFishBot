@@ -2,13 +2,17 @@
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from time import monotonic
 from typing import Protocol
 
 from openai.types.chat import ChatCompletionMessageParam
+from pydantic import BaseModel, ConfigDict, Field
 
-from .budget import ModelBudget
+from .budget import BudgetExceeded, ModelBudget, model_input_bound
+from .conversation_context import ConversationContext, TurnLimits
 from .model import Completion, ModelUnavailable
 from .persona.dialogue import Interaction, generate
 from .persona.director import IntentProposal, StoryProposal
@@ -33,6 +37,11 @@ class GenerationRequest:
     plot: bool
     director: bool
     purpose: str
+    context: ConversationContext | None = None
+    limits: TurnLimits = TurnLimits()
+    cancel: asyncio.Event | None = None
+    authorized: Callable[[], Awaitable[bool]] | None = None
+    engine: str | None = None
 
 
 @dataclass(frozen=True)
@@ -44,17 +53,50 @@ class GenerationResult:
     story: StoryProposal | None = None
 
 
+class EngineProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    engine: str = Field("legacy", pattern=r"^[a-z][a-z0-9_-]{0,47}$")
+    pilot_only: bool = False
+    temperature: float | None = Field(None, ge=0, le=2)
+    top_p: float | None = Field(None, gt=0, le=1)
+    max_tokens: int | None = Field(None, ge=32, le=8000)
+    prompt: str = Field("", max_length=800)
+    world_info: bool = True
+    dynamic_examples: bool = True
+
+
 class TurnBudget:
     """Give an engine only the authorized user's budget, with a fixed request limit."""
 
     def __init__(self, budget: ModelBudget, request: GenerationRequest):
         self._budget = budget
         self._request = request
+        self.requests = self.tokens = self.cost = 0
 
     async def complete(self, user, messages, *, max_tokens, purpose="chat", **options):
         scope = self._request
         if user != scope.user or purpose != scope.purpose or not 0 < max_tokens <= scope.max_tokens:
             raise ValueError("Conversation engine exceeded its request scope")
+        if (scope.cancel and scope.cancel.is_set()) or (
+            scope.authorized and not await scope.authorized()
+        ):
+            if scope.cancel:
+                scope.cancel.set()
+            raise asyncio.CancelledError
+        input_tokens = model_input_bound(messages, options, options.get("input_reserve", 0))
+        tokens = input_tokens + max_tokens
+        cost = self._budget.estimate_cost(input_tokens, max_tokens)
+        limits = scope.limits
+        if (
+            self.requests >= limits.requests
+            or self.tokens + tokens > limits.tokens
+            or self.cost + cost > limits.cost_micros
+        ):
+            raise BudgetExceeded()
+        # Reserve before yielding to the provider, including failed attempts.
+        self.requests += 1
+        self.tokens += tokens
+        self.cost += cost
         return await self._budget.complete(
             user, messages, max_tokens=max_tokens, purpose=purpose, **options
         )
@@ -99,6 +141,8 @@ class EngineManager:
         *,
         factories: Mapping[str, EngineFactory] | None = None,
         timeout: float | None = None,
+        idle_seconds: float = 600,
+        shutdown: Callable[[], Awaitable[None]] | None = None,
     ):
         self.configured = dict(configured)
         self.factories: dict[str, EngineFactory] = dict(factories or {})
@@ -106,14 +150,33 @@ class EngineManager:
         self.runtime_overrides: dict[str, str] = {}
         self.instances: dict[tuple[str, str, int], ConversationEngine] = {}
         self.timeout = timeout
+        self.idle_seconds = idle_seconds
+        self.shutdown = shutdown
+        self.closed = False
+        self.active = Counter()
+        self.last_used = {}
+        self.inflight = set()
+        self.errors = defaultdict(Counter)
+        self.versions = {}
+        self.profiles: dict[str, EngineProfile] = {}
 
-    def selection(self, persona: str) -> dict:
-        requested = self.runtime_overrides.get(persona, self.configured.get(persona, "legacy"))
+    def selection(self, persona: str, *, pilot: bool = False) -> dict:
+        profile = self.profiles.get(persona)
+        requested = (
+            profile.engine
+            if profile
+            else self.runtime_overrides.get(persona, self.configured.get(persona, "legacy"))
+        )
+        permitted = not profile or not profile.pilot_only or pilot
+        effective = requested if requested in self.factories and permitted else "legacy"
         return {
             "requested": requested,
-            "effective": requested if requested in self.factories else "legacy",
+            "effective": effective,
+            "version": self.versions.get(persona) if permitted else None,
+            "profile": profile.model_dump() if profile else None,
+            "errors": dict(self.errors.get(persona, {})),
             "available": sorted(self.factories),
-            "overridden": persona in self.runtime_overrides,
+            "overridden": bool(profile) or persona in self.runtime_overrides,
         }
 
     def select(self, persona: str, engine: str) -> None:
@@ -127,24 +190,43 @@ class EngineManager:
         budget: ModelBudget,
         *,
         cancel: asyncio.Event | None = None,
+        pilot: bool = False,
     ) -> GenerationResult:
-        if cancel is not None and cancel.is_set():
+        cancel = cancel or request.cancel
+        if self.closed or (cancel and cancel.is_set()):
             raise asyncio.CancelledError
-        engine = self.selection(request.persona)["effective"]
+        await self.reap()
+        if self.closed or (cancel and cancel.is_set()):
+            raise asyncio.CancelledError
+        engine = request.engine or self.selection(request.persona, pilot=pilot)["effective"]
         key = (engine, request.persona, request.version)
         instance = self.instances.get(key)
         if instance is None:
             instance = self.factories[engine](request.persona, request.version)
             self.instances[key] = instance
+        active_task = asyncio.current_task()
+        self.inflight.add(active_task)
+        self.active[key] += 1
         try:
             async with asyncio.timeout(self.timeout):
                 result = await self._wait(instance, request, budget, cancel)
         except TimeoutError:
+            self.errors[request.persona]["timeout"] += 1
             raise ModelUnavailable("Conversation engine timed out") from None
-        except OSError:
-            if engine == "legacy":
+        except (OSError, ModelUnavailable) as exc:
+            self.errors[request.persona]["unavailable"] += 1
+            if engine == "legacy" or isinstance(exc, ModelUnavailable):
                 raise
             raise ModelUnavailable("Conversation engine unavailable") from None
+        finally:
+            self.active[key] -= 1
+            self.last_used[key] = monotonic()
+            self.inflight.discard(active_task)
+        self.versions[request.persona] = {
+            "engine": engine,
+            "persona": request.version,
+            "runtime": getattr(instance, "engine_version", "builtin"),
+        }
         log.info(
             "conversation_generation_completed",
             extra={
@@ -173,6 +255,31 @@ class EngineManager:
                     task.cancel()
             await asyncio.gather(generation, signal, return_exceptions=True)
 
+    async def reap(self) -> None:
+        now = monotonic()
+        expired = [
+            key
+            for key, last in self.last_used.items()
+            if not self.active[key] and now - last >= self.idle_seconds
+        ]
+        engines = []
+        for key in expired:
+            engines.append(self.instances.pop(key))
+            self.last_used.pop(key)
+            self.active.pop(key)
+        await asyncio.gather(*(engine.close() for engine in engines), return_exceptions=True)
+
     async def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        pending = self.inflight - {asyncio.current_task()}
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         instances, self.instances = self.instances, {}
-        await asyncio.gather(*(engine.close() for engine in instances.values()))
+        await asyncio.gather(
+            *(engine.close() for engine in instances.values()), return_exceptions=True
+        )
+        if self.shutdown:
+            await self.shutdown()

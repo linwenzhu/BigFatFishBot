@@ -12,3 +12,6 @@ backups/
 *.log
 .DS_Store
 dist/
+
+# Local experiment artifacts
+/outputs/

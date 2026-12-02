@@ -146,6 +146,7 @@ class CoreService:
 
     async def prune(self) -> None:
         await self.journal.expire()
+        await self.bot.engines.reap()
 
     @staticmethod
     def _view(row) -> Task:
