@@ -290,4 +290,9 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - `uv run --locked --extra sillytavern pytest -q tests research/taffy/tests` 共收集及通过 281 项，失败 0，跳过 0。D12 定向覆盖 Skill 完整性、微信和 QQ 用户记忆隔离、自然分段、上下文预算、健康检查、熔断和后续消息回退。Ruff 与格式检查通过。
 - TypeScript、Vite 构建以及 2 项 Chromium 管理后台端到端测试通过。离线构建的 wheel 包含全部 14 项原版 Skill 归档文件。
 - SillyTavern 原生 Prompt Manager 完成 A/B/C 各 8 组终稿捕获。并发冒烟覆盖三个作用域和两个人格。同轮不自动重试已失败的原生组装，后续消息保留对应角色关系。
-- 真实 DeepSeek 请求为 0，真人微信和 QQ 消息测试尚未执行。生产服务和数据库未切换。 [分组证据与待验收项](docs/validation/TAFFY-v2-skill.md)
+- 候选验证真实 DeepSeek 请求为 0，真人微信和 QQ 消息测试尚未执行。 [分组证据与待验收项](docs/validation/TAFFY-v2-skill.md)
+
+## D12 TAFFY v2 双端正式切换（2026-12-02）
+
+- 正式版本 `0abb6f3`。QQ Adapter 与 Core 均来自同一应用，原 LLBot 鉴权正常。微信三个 iLink 绑定重新连接。已安装的正式程序分别用两端角色文件完成原生提示词冒烟。
+- 两个既有 SQLite v11 的完整性及外键检查通过，各 41 张表与一致性备份逐表一致。无额外付费请求及主动真人测试消息。 [运行核验和回退](docs/validation/D12-dual-channel-release.md)
