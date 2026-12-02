@@ -6,12 +6,14 @@ from hmac import compare_digest
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .admin import install_admin
+from .directory import CoreDirectory
 from .service import (
+    AdapterReport,
     Busy,
     Channel,
     Conflict,
@@ -25,12 +27,13 @@ from .service import (
 
 
 def create_app(
-    service: CoreService,
+    service: CoreService | CoreDirectory,
     tokens: dict[Channel, str],
     *,
     admin_key: str = "",
     admin_dist: Path | None = None,
 ) -> FastAPI:
+    directory = service if isinstance(service, CoreDirectory) else CoreDirectory(service)
     if (
         not tokens
         or any(
@@ -38,6 +41,7 @@ def create_app(
             for token in tokens.values()
         )
         or len(set(tokens.values())) != len(tokens)
+        or (directory.isolated and tokens.keys() != directory.services.keys())
     ):
         raise ValueError("各渠道必须使用独立的至少 32 字符 ASCII 字母数字 Token")
 
@@ -46,7 +50,7 @@ def create_app(
         async def clean():
             while True:
                 await asyncio.sleep(10)
-                await service.prune()
+                await directory.prune()
 
         maintenance = asyncio.create_task(clean())
         try:
@@ -54,7 +58,7 @@ def create_app(
         finally:
             maintenance.cancel()
             await asyncio.gather(maintenance, return_exceptions=True)
-            await service.close()
+            await directory.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -72,35 +76,50 @@ def create_app(
         raise HTTPException(401, "invalid channel credential")
 
     async def lookup(job_id: str, channel: Annotated[Channel, Depends(authenticate)]) -> Task:
-        job = await service.lookup(channel, job_id)
+        job = await directory.route(channel).lookup(channel, job_id)
         if job is None:
             raise HTTPException(404, "task not found")
         return job
 
     @app.get("/health")
     async def health():
-        if not service.accepting:
+        if not directory.accepting:
             raise HTTPException(503, "draining")
         return {"status": "ready", "api": "v2"}
 
     @app.get("/v2/channel/health")
     async def channel_health(channel: Annotated[Channel, Depends(authenticate)]):
-        return service.channel_status()[channel]
+        status = directory.route(channel).channel_status()[channel]
+        return status if directory.isolated else {key: status[key] for key in ("online", "last")}
 
     @app.post("/v2/channel/heartbeat", status_code=204, response_class=Response)
-    async def channel_heartbeat(online: bool, channel: Annotated[Channel, Depends(authenticate)]):
-        service.heartbeat(channel, online)
+    async def channel_heartbeat(
+        online: bool,
+        channel: Annotated[Channel, Depends(authenticate)],
+        report: AdapterReport | None = None,
+    ):
+        restart = directory.route(channel).heartbeat(channel, online, report)
+        return Response(status_code=204, headers={"X-BFF-Adapter-Restart": "1"} if restart else {})
 
     @app.post("/v2/messages", status_code=202)
     async def submit(
         inbound: Inbound, channel: Annotated[Channel, Depends(authenticate)]
     ) -> TaskView:
         try:
-            return await service.submit(channel, inbound)
+            return await directory.route(channel).submit(channel, inbound)
         except Busy:
             raise HTTPException(503, "queue full") from None
         except Conflict:
             raise HTTPException(409, "message key conflict") from None
+
+    @app.get("/v2/channel/pending")
+    async def pending(
+        account: Annotated[str, Query(pattern=r"^[0-9]{1,20}$")],
+        channel: Annotated[Channel, Depends(authenticate)],
+    ):
+        if channel != "qq":
+            raise HTTPException(404, "not available")
+        return await directory.route(channel).restore_qq(account)
 
     @app.get("/v2/tasks/{job_id}")
     async def status(job: Annotated[Task, Depends(lookup)]) -> TaskView:
@@ -108,13 +127,13 @@ def create_app(
 
     @app.post("/v2/tasks/{job_id}/reply", response_model=ReplyTask)
     async def claim(job: Annotated[Task, Depends(lookup)]):
-        reply = await service.claim(job)
+        reply = await directory.route(job.channel).claim(job)
         return reply if reply else Response(status_code=204)
 
     @app.post("/v2/tasks/{job_id}/receipt", status_code=204, response_class=Response)
     async def receipt(confirmation: Receipt, job: Annotated[Task, Depends(lookup)]):
         try:
-            await service.receipt(job, confirmation)
+            await directory.route(job.channel).receipt(job, confirmation)
         except Conflict:
             raise HTTPException(409, "receipt conflict") from None
 
@@ -126,5 +145,5 @@ def create_app(
             or admin_key in tokens.values()
         ):
             raise ValueError("管理凭证必须使用独立的至少 40 字符 ASCII 字母数字")
-        install_admin(app, service, admin_key, admin_dist)
+        install_admin(app, directory, admin_key, admin_dist)
     return app

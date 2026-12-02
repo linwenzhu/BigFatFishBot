@@ -61,13 +61,13 @@ def test_sentence_boundaries(value, expected):
     assert sentence_chunks(value, 1800, 5) == expected
 
 
-def test_part_cap_merges_tail_and_uses_available_channel_bytes():
+def test_part_cap_balances_sentences_and_uses_available_channel_bytes():
     assert sentence_chunks("一。二。三。四。五。六。七。", 1800, 5) == [
-        "一",
-        "二",
-        "三",
-        "四",
-        "五。六。七",
+        "一。二",
+        "三。四",
+        "五",
+        "六",
+        "七",
     ]
     assert sentence_chunks("ABCDEFGH XYZabcdefghijklmno", 16, 2) == [
         "ABCDEFGH XYZabcd",

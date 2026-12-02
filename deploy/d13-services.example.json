@@ -1,0 +1,9 @@
+{
+  "core_url": "http://127.0.0.1:8810",
+  "onebot_url": "ws://127.0.0.1:33001/",
+  "qq_bot_id": 100000000,
+  "admin_dist": "/absolute/local/project/web/dist",
+  "dual_config": "/absolute/private/d13-state.json",
+  "ilink_state_root": "/absolute/private/wechat",
+  "release": "development"
+}

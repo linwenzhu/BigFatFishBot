@@ -64,6 +64,7 @@ def main():
             "RunAtLoad": True,
             "KeepAlive": {"SuccessfulExit": False},
             "ThrottleInterval": 10,
+            "ExitTimeOut": 90 if service == "ilink" else 60,
             "Umask": 0o077,
             "StandardOutPath": str(logfile),
             "StandardErrorPath": str(logfile),
@@ -97,8 +98,6 @@ def main():
             launch.extend(
                 [
                     "core",
-                    "--data-dir",
-                    str(data),
                     "--env-file",
                     str(env_file),
                     "--host",
@@ -107,10 +106,18 @@ def main():
                     str(url.port),
                 ]
             )
+            if config.get("dual_config"):
+                launch.extend(["--dual-config", str(config["dual_config"])])
+            else:
+                launch.extend(["--data-dir", str(data)])
             if config.get("admin_dist"):
                 launch.extend(["--admin-dist", config["admin_dist"]])
         else:
             launch.extend(["channel", service, "--data-dir", str(data), "--core-url", core_url])
+            if config.get("release"):
+                launch.extend(["--release", str(config["release"])])
+            if service == "ilink" and config.get("ilink_state_root"):
+                launch.extend(["--ilink-state-root", str(config["ilink_state_root"])])
             if service == "qq":
                 launch.extend(
                     [

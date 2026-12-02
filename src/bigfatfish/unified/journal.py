@@ -55,6 +55,7 @@ SELECT = """SELECT id, channel, user_scope, digest, payload, generation,
 class Journal:
     def __init__(self, store):
         self.store = store
+        self.qq_recovery = False
 
     async def by_key(self, key):
         rows = await self.store._rows(SELECT + " WHERE message_key=?", (key,))
@@ -64,7 +65,7 @@ class Journal:
         rows = await self.store._rows(SELECT + " WHERE channel=? AND id=?", (channel, identifier))
         return rows[0] if rows else None
 
-    async def insert(self, channel, user, key, digest, body):
+    async def insert(self, channel, user, key, digest, body, *, route=None):
         identifier, now = uuid4().hex, int(time.time())
         async with self.store.transaction():
             async with self.store.db.execute(
@@ -94,7 +95,23 @@ class Journal:
                     now,
                 ),
             )
+            if self.qq_recovery and route and row and row[0] and row[1] != "blocked" and not old:
+                await self.store.db.execute(
+                    "INSERT INTO d13_qq_routes VALUES (?,?,?,?,?,?)", (identifier, *route)
+                )
         return await self.by_id(channel, identifier)
+
+    async def routable(self, account, limit=32):
+        if not self.qq_recovery:
+            return []
+        return await self.store._rows(
+            """SELECT t.id,r.sender,r.message_id,t.payload,r.chunk_bytes,r.max_parts
+               FROM d13_qq_routes r JOIN inbound_tasks t ON t.id=r.task_id
+               WHERE r.account=? AND t.payload IS NOT NULL AND t.created>?
+                 AND t.phase IN ('received','processing')
+               ORDER BY t.created,t.id LIMIT ?""",
+            (account, int(time.time()) - BODY_TTL, limit),
+        )
 
     async def begin(self, identifiers, persona_id):
         placeholders = ",".join("?" for _ in identifiers)
@@ -153,7 +170,7 @@ class Journal:
             )
         return await self.parts(identifier)
 
-    async def transition(self, part, before, after):
+    async def transition(self, part, before, after, *, local_availability=True):
         guard = ""
         if after == "sending":
             guard = """
@@ -161,7 +178,7 @@ class Journal:
                 SELECT 1 FROM inbound_tasks t WHERE t.id=outbound_parts.task_id
                 AND t.phase='processing'
                 AND t.generation=coalesce((SELECT revision FROM data_generation WHERE user_id=t.user_scope),'')
-                AND (NOT EXISTS(SELECT 1 FROM task_commits c WHERE c.task_id=t.id AND c.proposal IS NOT NULL)
+                AND (?=0 OR NOT EXISTS(SELECT 1 FROM task_commits c WHERE c.task_id=t.id AND c.proposal IS NOT NULL)
                      OR NOT EXISTS(SELECT 1 FROM persona_availability a WHERE a.persona_id=t.persona_id AND a.enabled=0))
                 AND NOT EXISTS (
                     SELECT 1 FROM task_commits c WHERE c.task_id=t.id
@@ -173,12 +190,23 @@ class Journal:
         return bool(
             await self.store._write(
                 "UPDATE outbound_parts SET outcome=? WHERE id=? AND outcome=?" + guard,
-                (after, part, before),
+                (after, part, before, int(local_availability)) if guard else (after, part, before),
             )
         )
 
     async def finish(self, anchor, state):
         async with self.store.transaction():
+            await self.store.db.execute(
+                """INSERT OR IGNORE INTO seen SELECT message_key,? FROM inbound_tasks
+                   WHERE channel='ilink' AND (id=? OR batch_id=?)""",
+                (int(time.time()) + KEY_TTL, anchor, anchor),
+            )
+            if self.qq_recovery:
+                await self.store.db.execute(
+                    """DELETE FROM d13_qq_routes WHERE task_id IN
+                       (SELECT id FROM inbound_tasks WHERE id=? OR batch_id=?)""",
+                    (anchor, anchor),
+                )
             await self.store.db.execute(
                 """UPDATE inbound_tasks SET phase=?,payload=NULL,updated=?
                    WHERE (id=? OR batch_id=?) AND phase IN ('processing','received')""",
@@ -198,6 +226,13 @@ class Journal:
     async def expire(self):
         now = int(time.time())
         async with self.store.transaction():
+            if self.qq_recovery:
+                await self.store.db.execute(
+                    """DELETE FROM d13_qq_routes WHERE task_id IN
+                       (SELECT id FROM inbound_tasks WHERE created<=?
+                       OR phase NOT IN ('received','processing'))""",
+                    (now - BODY_TTL,),
+                )
             await self.store.db.execute(
                 """UPDATE task_commits SET proposal=NULL WHERE proposal IS NOT NULL
                    AND task_id IN (SELECT id FROM inbound_tasks WHERE created<=?)""",

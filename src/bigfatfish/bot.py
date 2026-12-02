@@ -524,7 +524,7 @@ class Bot:
             )
 
     async def engine_profile(self, persona_id: str) -> None:
-        raw = await self.store.conversation_profile(persona_id)
+        raw = await self.personas.controls.conversation_profile(persona_id)
         if raw:
             self.engines.profiles[persona_id] = EngineProfile.model_validate_json(raw)
         else:

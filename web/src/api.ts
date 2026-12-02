@@ -20,15 +20,24 @@ export async function request<T>(path: string, body?: object): Promise<T> {
 
 export interface Overview {
   ready: boolean
+  release?: string
+  scope?: string
+  global_model_limits?: number[]
   database: number
   model_latency: { p50: number | null; p95: number | null; samples: number }
   users: number
   approved: number
-  channels: Record<string, { online: boolean; last: number | null }>
+  channels: Record<string, ChannelStatus>
   tasks: [string, string, number][]
   model: { requests: number; tokens: number; micros: number }
   network: { requests: number; micros: number }
   counts: { memory_items: number; quality_feedback: number; archive_retry: number }
+}
+export interface ChannelStatus {
+  online: boolean; last: number | null; heartbeat?: number | null; accounts?: number; bindings?: number | null
+  error?: string; version?: string | null; can_restart?: boolean
+  users?: number; today?: number; backlog?: number; error_rate?: number
+  model?: { requests: number; tokens: number; micros: number }; model_limits?: number[]
 }
 export interface User {
   id: string; state: string; consent: boolean; channel: string; admin: boolean; grants: string[]; engine_pilots?: string[]
@@ -55,11 +64,14 @@ export interface Task {
   id: string; channel: string; user: string; batch: string | null
   phase: string; created: number; receipts: string[]; attempts: number
 }
-export interface Event { action: string; target: string; ok: boolean; created: number }
+export interface Event { action: string; target: string; ok: boolean; created: number; channel?: string | null }
 
 export interface Usage {
   days: number; requests: number; tokens: number; micros: number; network_requests: number; network_micros: number
   recorded_tokens: { input: number; output: number }
   users: { id: string; channel: string; requests: number; tokens: number; model_micros: number; web_micros: number }[]
-  channels: { channel: string; model_micros: number; web_micros: number }[]
+  channels: { channel: string; model_micros: number; web_micros: number; billed_micros?: number | null;
+    settled_estimated_micros?: number; reserved_micros?: number; historical_unclassified_micros?: number }[]
+  personas?: { channel: string; persona: string; requests: number; input: number; output: number;
+    estimated_micros: number; reserved_micros: number }[]
 }

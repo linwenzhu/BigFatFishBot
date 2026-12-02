@@ -8,7 +8,7 @@ from secrets import token_hex
 import aiohttp
 
 from ..messages import Message
-from ..unified.channel import ChannelAdapter, SendRejected, require_loopback
+from ..unified.channel import ChannelAdapter, CoreUnavailable, SendRejected, require_loopback
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ def text_event(packet: dict, bot_id: int) -> tuple[int, int, str] | None:
 
 class InboundBuffer:
     def __init__(self) -> None:
+        self.connection: OneBotConnection | None = None
         self.waiting: asyncio.Queue[tuple[int, int, str]] = asyncio.Queue(maxsize=64)
         self.submitting: tuple[int, int, str] | None = None
 
@@ -136,7 +137,12 @@ class OneBotConnection:
             if self.buffer.submitting is None:
                 self.buffer.submitting = await self.buffer.waiting.get()
             sender, event_id, text = self.buffer.submitting
-            receipt = await adapter.submit(self.message(sender, event_id, text))
+            try:
+                receipt = await adapter.submit(self.message(sender, event_id, text))
+            except CoreUnavailable:
+                # Keep the verified socket and in-order admission buffer while Core restarts.
+                await asyncio.sleep(0.5)
+                continue
             self.buffer.submitting = None
             receipt.add_done_callback(self.report_processing)
 
@@ -151,10 +157,7 @@ class OneBotConnection:
 
     def message(self, sender: int, event_id: int, text: str) -> Message:
         async def reply(content: str, _index: int) -> None:
-            await self.request(
-                "send_private_msg",
-                {"user_id": sender, "message": [{"type": "text", "data": {"text": content}}]},
-            )
+            await self.send(sender, content)
 
         return Message(
             channel="qq",
@@ -163,6 +166,15 @@ class OneBotConnection:
             message_id=str(event_id),
             text=text,
             reply=reply,
+        )
+
+    async def send(self, sender: int, content: str) -> None:
+        active = self.buffer.connection
+        if active is None:
+            raise Disconnected()
+        await active.request(
+            "send_private_msg",
+            {"user_id": sender, "message": [{"type": "text", "data": {"text": content}}]},
         )
 
 
@@ -199,6 +211,8 @@ async def run(
                     raise ProtocolError("OneBot authentication rejected") from None
                 log.warning("onebot_upgrade_failed", extra={"platform_code": error.status})
             except (Disconnected, TimeoutError, aiohttp.ClientError, SendRejected) as error:
+                if hasattr(adapter, "error"):
+                    adapter.error = "network"
                 log.warning("onebot_disconnected", extra={"error_type": type(error).__name__})
             with suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=reconnect_seconds)
@@ -218,16 +232,20 @@ async def _connection(client, url, token, bot_id, adapter, stop, timeout, buffer
         tasks = [reader]
         try:
             await connection.verify()
+            buffer.connection = connection
             log.info("onebot_connected")
             if hasattr(adapter, "connection"):
                 adapter.connection(True)
             tasks.extend(
                 [asyncio.create_task(connection.handle(adapter)), asyncio.create_task(stop.wait())]
             )
+            if hasattr(adapter, "restore_qq"):
+                tasks.append(asyncio.create_task(adapter.restore_qq(bot_id, connection.send)))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         finally:
+            buffer.connection = None
             if hasattr(adapter, "connection"):
                 adapter.connection(False)
             for task in tasks:

@@ -18,6 +18,7 @@ class PersonaManager:
     def __init__(self, registry: PersonaRegistry, store: Store, validate=None) -> None:
         self.registry = registry
         self.store = store
+        self.controls = store
         self.validate = validate
         self.lock = asyncio.Lock()
 
@@ -25,13 +26,13 @@ class PersonaManager:
         return persona.id == DEFAULT_ID or overrides.get(persona.id, persona.enabled)
 
     async def permitted(self, user: str, role: Persona) -> bool:
-        return self.available(role, await self.store.persona_availability()) and (
+        return self.available(role, await self.controls.persona_availability()) and (
             role.visibility == "public" or role.id in await self.store.persona_grants(user)
         )
 
     async def list(self, user: str = "") -> str:
         async with self.lock:
-            overrides = await self.store.persona_availability()
+            overrides = await self.controls.persona_availability()
             grants = await self.store.persona_grants(user)
             return "\n".join(
                 f"{role.id} · {role.name}"
@@ -44,11 +45,7 @@ class PersonaManager:
         async with self.lock:
             selected = await self.store.selected_persona(user)
             persona = self.registry.get(selected)
-            if (
-                persona
-                and self.available(persona, await self.store.persona_availability())
-                and await self.permitted(user, persona)
-            ):
+            if persona and await self.permitted(user, persona):
                 return persona, False
             default = self.registry.get(DEFAULT_ID)
             assert default is not None
@@ -57,11 +54,7 @@ class PersonaManager:
     async def select(self, user: str, persona_id: str) -> str:
         async with self.lock:
             role = self.registry.get(persona_id)
-            if (
-                role is None
-                or not self.available(role, await self.store.persona_availability())
-                or not await self.permitted(user, role)
-            ):
+            if role is None or not await self.permitted(user, role):
                 return "该人格当前不可用。输入 /personas 查看。"
             await self.store.select_persona(user, role.id)
             return f"已切换人格 {role.name}（{role.id}）。"
@@ -107,7 +100,7 @@ class PersonaManager:
                     return f"人格配置重载失败，继续使用原配置。\n{details}"
                 return "人格配置已重新加载。"
             if fields == ["list"]:
-                overrides = await self.store.persona_availability()
+                overrides = await self.controls.persona_availability()
                 return "\n".join(
                     f"{role.id} · v{role.version} · {role.visibility} · {'启用' if self.available(role, overrides) else '禁用'}"
                     for role in self.registry.entries()
@@ -130,5 +123,5 @@ class PersonaManager:
                 return "人格 ID 不存在。"
             if persona_id == DEFAULT_ID:
                 return "默认助手始终启用。"
-            await self.store.set_persona_availability(persona_id, command == "enable")
+            await self.controls.set_persona_availability(persona_id, command == "enable")
             return f"{persona_id} 已{'启用' if command == 'enable' else '禁用'}。"

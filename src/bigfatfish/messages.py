@@ -111,6 +111,10 @@ def sentence_chunks(text: str, limit: int, parts: int) -> list[str]:
         ends[-1] = len(body)
     elif not ends or ends[-1] < len(body):
         ends.append(len(body))
+    if len(ends) > parts:
+        balanced = balance_sentences(body, ends, limit, parts)
+        if balanced:
+            return [re.sub(r"(?<![。？！!?…])。$", "", chunk) or chunk for chunk in balanced]
     # Pack adjacent tail sentences into the remaining slots.
     chunks = []
     start = 0
@@ -127,3 +131,36 @@ def sentence_chunks(text: str, limit: int, parts: int) -> list[str]:
         split_text(body[start:].strip(), limit, parts - len(chunks), preserve_capacity=True)
     )
     return [re.sub(r"(?<![。？！!?…])。$", "", chunk) or chunk for chunk in chunks]
+
+
+def balance_sentences(body: str, ends: list[int], limit: int, parts: int) -> list[str]:
+    """Minimize the largest contiguous part while preserving each natural boundary."""
+
+    def partition(bound: int) -> list[str]:
+        cursor = 0
+        start = 0
+        result = []
+        for index in range(parts):
+            last = len(ends) - (parts - index - 1)
+            end = cursor
+            while end < last and len(body[start : ends[end]].strip().encode()) <= bound:
+                end += 1
+            if end == cursor:
+                return []
+            finish = ends[end - 1]
+            result.append(body[start:finish].strip())
+            start, cursor = finish, end
+        return result if cursor == len(ends) else []
+
+    best = partition(limit)
+    if not best:
+        return []
+    low, high = 1, limit
+    while low < high:
+        mid = (low + high) // 2
+        candidate = partition(mid)
+        if candidate:
+            best, high = candidate, mid
+        else:
+            low = mid + 1
+    return best

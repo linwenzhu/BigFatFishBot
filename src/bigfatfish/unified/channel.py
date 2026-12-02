@@ -4,11 +4,12 @@ import asyncio
 import logging
 from typing import Protocol
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
 from ..messages import Message
-from .service import Channel, Inbound, Outcome, Receipt, ReplyTask, TaskView
+from .service import AdapterReport, Channel, Inbound, Outcome, Receipt, ReplyTask, TaskView
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,10 @@ class SendRejected(Exception):
     """The protocol explicitly rejected the send."""
 
 
+class CoreUnavailable(ConnectionError):
+    """The QQ event has not yet been durably admitted."""
+
+
 class RemoteChannel:
     def __init__(
         self,
@@ -45,6 +50,7 @@ class RemoteChannel:
         capacity: int = 32,
         poll_seconds: float = 0.18,
         job_seconds: float = 240,
+        release: str = "development",
     ) -> None:
         self.client = client
         self.channel = channel
@@ -54,8 +60,15 @@ class RemoteChannel:
         self.workers: set[asyncio.Task[bool]] = set()
         self.jobs: dict[str, asyncio.Task[bool]] = {}
         self.connections: set[str] = set()
+        self.connection_managed = False
+        self.instance = uuid4().hex
+        self.release = release
+        self.bindings = 1 if channel == "qq" else 0
+        self.error = ""
+        self.restart_requested = asyncio.Event()
 
     def connection(self, ready: bool, scope: str = "gateway") -> None:
+        self.connection_managed = True
         if ready:
             self.connections.add(scope)
         else:
@@ -63,10 +76,24 @@ class RemoteChannel:
 
     async def heartbeat(self) -> None:
         while True:
+            report = AdapterReport(
+                instance=self.instance,
+                version=self.release,
+                accounts=len(self.connections),
+                bindings=self.bindings,
+                error=self.error,
+            )
             try:
-                await self.client.post(
-                    "/v2/channel/heartbeat", params={"online": bool(self.connections)}
+                response = await self.client.post(
+                    "/v2/channel/heartbeat",
+                    params={"online": bool(self.connections)},
+                    json=report.model_dump(),
                 )
+                if (
+                    response.status_code == 204
+                    and response.headers.get("X-BFF-Adapter-Restart") == "1"
+                ):
+                    self.restart_requested.set()
             except httpx.TransportError:
                 pass
             await asyncio.sleep(5)
@@ -98,6 +125,12 @@ class RemoteChannel:
         except (httpx.HTTPError, ValueError) as error:
             self.capacity.release()
             log.warning("core_submission_failed", extra={"error_type": type(error).__name__})
+            if self.channel == "qq" and (
+                isinstance(error, httpx.TransportError)
+                or (isinstance(error, httpx.HTTPStatusError) and error.response.status_code >= 500)
+            ):
+                self.error = "core_unavailable"
+                raise CoreUnavailable from None
             failed = asyncio.get_running_loop().create_future()
             failed.set_result(False)
             return failed
@@ -105,20 +138,56 @@ class RemoteChannel:
             self.capacity.release()
             raise
 
-        if (worker := self.jobs.get(view.id)) is not None:
+        return self._track(view.id, message)
+
+    def _track(self, identifier: str, message: Message) -> asyncio.Future[bool]:
+        if (worker := self.jobs.get(identifier)) is not None:
             self.capacity.release()
             return worker
-        task = asyncio.create_task(self._drive(view.id, message))
+        task = asyncio.create_task(self._drive(identifier, message))
         self.workers.add(task)
-        self.jobs[view.id] = task
+        self.jobs[identifier] = task
 
         def finished(worker):
             self.workers.discard(worker)
-            self.jobs.pop(view.id, None)
+            self.jobs.pop(identifier, None)
             self.capacity.release()
 
         task.add_done_callback(finished)
         return task
+
+    async def restore_qq(self, account: int, send) -> None:
+        while True:
+            try:
+                response = await self.client.get(
+                    "/v2/channel/pending", params={"account": str(account)}
+                )
+                response.raise_for_status()
+                for row in response.json():
+                    identifier, sender = row["id"], row["sender"]
+                    if identifier in self.jobs or not sender.isascii() or not sender.isdigit():
+                        continue
+                    if self.capacity.locked():
+                        break
+                    await self.capacity.acquire()
+
+                    async def reply(text, index, target=int(sender)):
+                        await send(target, text)
+
+                    self._track(
+                        identifier,
+                        Message(
+                            channel="qq",
+                            account=str(account),
+                            sender=sender,
+                            message_id=identifier,
+                            text="",
+                            reply=reply,
+                        ),
+                    )
+            except (httpx.HTTPError, ValueError, TypeError, KeyError):
+                pass
+            await asyncio.sleep(2)
 
     async def _drive(self, job_id: str, message: Message) -> bool:
         path = f"/v2/tasks/{job_id}"
@@ -135,6 +204,10 @@ class RemoteChannel:
                             return True
                         return status.state == "completed"
                     if status.needs_replay:
+                        if not message.text:
+                            # The Core retains the authorized envelope and owns replay.
+                            await asyncio.sleep(self.poll_seconds)
+                            continue
                         original = Inbound.model_validate(message.model_dump(exclude={"channel"}))
                         replay = await self._retry(
                             "POST", "/v2/messages", json=original.model_dump()
@@ -142,12 +215,14 @@ class RemoteChannel:
                         replay.raise_for_status()
                         if TaskView.model_validate_json(replay.content).id != job_id:
                             raise ValueError("core replay changed original task")
-                    elif status.reply_ready:
+                    elif status.reply_ready and (not self.connection_managed or self.connections):
                         claim = await self.client.post(path + "/reply")
                         claim.raise_for_status()
                         if claim.status_code != 204:
                             reply = ReplyTask.model_validate_json(claim.content)
                             outcome = await self._send(message, reply)
+                            if outcome == "unknown":
+                                self.error = "delivery_unknown"
                             receipt = Receipt(reply_id=reply.id, outcome=outcome)
                             saved = await self._retry(
                                 "POST", path + "/receipt", json=receipt.model_dump()

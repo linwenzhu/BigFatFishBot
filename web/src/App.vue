@@ -6,11 +6,11 @@ import { ApiError, request } from './api'
 import type { EngineProfile, Event, Overview, Persona, ReplyDelivery, Task, Usage, User } from './api'
 
 const nav = [
-  ['overview', '运行总览', '◫'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
+  ['overview', '运行总览', '◫'], ['channels', '渠道管理', '⇄'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
   ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['events', '操作日志', '☷'],
 ]
 const titles: Record<string, string> = {
-  overview: '运行总览', users: '用户管理', personas: '人格管理',
+  overview: '运行总览', channels: '渠道管理', users: '用户管理', personas: '人格管理',
   tasks: '消息任务', usage: '费用与记忆', events: '操作日志',
 }
 const channels: Record<string, string> = { qq: 'QQ', ilink: '微信 iLink', unknown: '未标记' }
@@ -34,6 +34,7 @@ const events = ref<Event[]>([])
 const usage = ref<Usage>()
 const days = ref('1')
 const channelFilter = ref('')
+const taskChannel = ref('')
 const stateFilter = ref('')
 const userOffset = ref(0)
 const grantPersona = ref('')
@@ -55,6 +56,10 @@ const engineHealthLabels: Record<string, string> = {
   ready: '正常', open: '已熔断', recovering: '待验证恢复', unreachable: '不可达', closed: '已停止', unknown: '待探测',
 }
 const engineHealth = (status: string) => engineHealthLabels[status] || status
+const adapterErrors: Record<string, string> = {
+  network: '连接错误', expired: '会话已过期', invalid: '绑定无效', core_unavailable: 'Core 暂不可用', delivery_unknown: '发送结果不明',
+}
+const channelRows = computed(() => Object.entries(overview.value?.channels || {}).map(([channel, status]) => ({ channel, ...status })))
 let requestSequence = 0
 const successful = computed(() => overview.value?.tasks.filter(row => row[1] === 'completed').reduce((a, b) => a + b[2], 0) ?? 0)
 const total = computed(() => overview.value?.tasks.reduce((a, b) => a + b[2], 0) ?? 0)
@@ -81,7 +86,7 @@ async function load() {
       personaRows.value = await request<Persona[]>('personas')
     }
     if (page.value === 'personas') personaRows.value = await request<Persona[]>('personas')
-    if (page.value === 'tasks') taskRows.value = await request<Task[]>('tasks')
+    if (page.value === 'tasks') taskRows.value = await request<Task[]>('tasks' + (taskChannel.value ? '?channel=' + taskChannel.value : ''))
     if (page.value === 'events') events.value = await request<Event[]>('events')
     if (page.value === 'usage') usage.value = await request<Usage>('usage?days=' + days.value)
   } catch (e) {
@@ -113,16 +118,16 @@ async function logout() {
   await router.replace('/login')
 }
 
-async function operation(action: string, user = '', persona = '', version?: number, task = '') {
+async function operation(action: string, user = '', persona = '', version?: number, task = '', channel?: string) {
   if ((['grant', 'revoke', 'enable', 'disable', 'rollback'].includes(action)) && !persona) {
     ElNotification.warning('请先选择人格')
     return
   }
   try {
-    await ElMessageBox.confirm('确认执行这项管理操作？', '确认操作', {
+    await ElMessageBox.confirm(action === 'restart_adapter' ? '确认请求此渠道断开并由守护进程恢复？' : '确认执行这项管理操作？', '确认操作', {
       confirmButtonText: '确认执行', cancelButtonText: '取消', type: 'warning',
     })
-    const body = { action, user, persona, version, task }
+    const body = { action, user, persona, version, task, channel }
     const token = await request<{ confirmation: string }>('confirmation', body)
     await request('operations', { ...body, confirmation: token.confirmation })
     ElNotification.success('操作已保存')
@@ -249,6 +254,7 @@ onMounted(async () => {
 })
 watch(() => route.name, () => { if (ready.value) void load() })
 watch(days, () => { void load() })
+watch(taskChannel, () => { void load() })
 watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
 </script>
 
@@ -299,9 +305,29 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
           </div>
         </section>
       </template>
+      <section v-if="(page === 'overview' || page === 'channels') && overview" class="sheet details">
+        <h2>{{ page === 'channels' ? '渠道状态' : '双渠道运行状态' }}</h2>
+        <p v-if="overview.release">Core {{ overview.release }} · SQLite v{{ overview.database }}</p>
+        <p v-if="overview.global_model_limits">跨渠道模型日预算 {{ overview.global_model_limits[0] || '不限' }} 次 · {{ overview.global_model_limits[1] || '不限' }} Token · {{ overview.global_model_limits[2] ? money(overview.global_model_limits[2]) : '不设金额阈值' }}</p>
+        <el-table :data="channelRows">
+          <el-table-column label="渠道" min-width="105"><template #default="{row}">{{ channels[row.channel] }}</template></el-table-column>
+          <el-table-column label="连接" width="85"><template #default="{row}">{{ row.online ? '在线' : '离线' }}</template></el-table-column>
+          <el-table-column label="在线账号 / 已绑定" min-width="135"><template #default="{row}">{{ row.accounts ?? '—' }} / {{ row.bindings ?? '—' }}</template></el-table-column>
+          <el-table-column label="用户" min-width="65" prop="users" />
+          <el-table-column label="今日任务 / 积压" min-width="130"><template #default="{row}">{{ row.today ?? '—' }} / {{ row.backlog ?? '—' }}</template></el-table-column>
+          <el-table-column label="今日错误率" min-width="100"><template #default="{row}">{{ row.error_rate == null ? '—' : (100 * row.error_rate).toFixed(1) + '%' }}</template></el-table-column>
+          <el-table-column label="今日模型估算" min-width="115"><template #default="{row}">{{ row.model ? money(row.model.micros) : '—' }}</template></el-table-column>
+          <el-table-column v-if="page === 'channels'" label="最近心跳" min-width="120"><template #default="{row}">{{ row.heartbeat ? time(row.heartbeat) : '—' }}</template></el-table-column>
+          <el-table-column v-if="page === 'channels'" label="最近错误" min-width="115"><template #default="{row}">{{ adapterErrors[row.error] || '—' }}</template></el-table-column>
+          <el-table-column v-if="page === 'channels'" label="Adapter 版本" min-width="125" prop="version" show-overflow-tooltip />
+          <el-table-column v-if="page === 'channels'" label="操作" width="110"><template #default="{row}">
+            <el-button link :disabled="!row.can_restart" @click="operation('restart_adapter', '', '', undefined, '', row.channel)">请求恢复</el-button>
+          </template></el-table-column>
+        </el-table>
+      </section>
       <section v-if="page === 'users'" class="sheet details">
         <div class="filters">
-          <el-select v-model="channelFilter" aria-label="筛选渠道" class="filter">
+          <el-select v-model="channelFilter" aria-label="筛选渠道" data-testid="user-channel-filter" class="filter">
             <el-option label="全部渠道" value="" /><el-option label="QQ" value="qq" /><el-option label="微信 iLink" value="ilink" /><el-option label="未标记" value="unknown" />
           </el-select>
           <el-select v-model="stateFilter" aria-label="筛选账号状态" class="filter">
@@ -416,6 +442,9 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
         <template #footer><el-button type="primary" :loading="deliveryBusy" @click="saveDelivery">保存消息样式</el-button></template>
       </el-dialog>
       <section v-if="page === 'tasks'" class="sheet details">
+        <div class="filters"><el-select v-model="taskChannel" aria-label="任务渠道" class="filter">
+          <el-option label="全部渠道" value="" /><el-option label="微信 iLink" value="ilink" /><el-option label="QQ" value="qq" />
+        </el-select></div>
         <el-table :data="taskRows" empty-text="暂无消息任务">
           <el-table-column prop="id" label="任务 ID" min-width="145" show-overflow-tooltip />
           <el-table-column prop="batch" label="批次" min-width="120" show-overflow-tooltip />
@@ -424,8 +453,8 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
           <el-table-column label="状态" width="110"><template #default="{row}">{{ states[row.phase] }}</template></el-table-column>
           <el-table-column label="创建" width="120"><template #default="{row}">{{ time(row.created) }}</template></el-table-column>
           <el-table-column prop="attempts" label="尝试" width="75" />
-          <el-table-column label="平台回执" min-width="120"><template #default="{row}">{{ row.receipts.map((s: string) => states[s] || s).join('、') || '—' }}</template></el-table-column>
-          <el-table-column label="操作" width="100"><template #default="{row}"><el-button v-if="row.phase === 'received'" link type="danger" @click="operation('cancel', '', '', undefined, row.id)">取消</el-button></template></el-table-column>
+          <el-table-column label="平台分片回执" min-width="150"><template #default="{row}">{{ row.receipts.map((s: string, i: number) => (i + 1) + ' ' + (states[s] || s)).join('、') || '—' }}</template></el-table-column>
+          <el-table-column label="操作" width="100"><template #default="{row}"><el-button v-if="row.phase === 'received'" link type="danger" @click="operation('cancel', '', '', undefined, row.id, row.channel)">取消</el-button></template></el-table-column>
         </el-table>
       </section>
       <div v-if="page === 'usage'" class="filters">
@@ -445,7 +474,19 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
         <el-table :data="usage.channels" empty-text="暂无渠道费用">
           <el-table-column label="渠道"><template #default="{row}">{{ channels[row.channel] }}</template></el-table-column>
           <el-table-column label="模型估算"><template #default="{row}">{{ money(row.model_micros) }}</template></el-table-column>
+          <el-table-column label="未结算预留"><template #default="{row}">{{ row.reserved_micros == null ? '—' : money(row.reserved_micros) }}</template></el-table-column>
+          <el-table-column label="供应商账单"><template #default="{row}">{{ row.billed_micros == null ? '未接入' : money(row.billed_micros) }}</template></el-table-column>
           <el-table-column label="联网计数估算"><template #default="{row}">{{ money(row.web_micros) }}</template></el-table-column>
+        </el-table>
+        <h2 v-if="usage.personas">人格用量</h2>
+        <el-table v-if="usage.personas" :data="usage.personas" empty-text="暂无可归属人格用量">
+          <el-table-column label="渠道"><template #default="{row}">{{ channels[row.channel] }}</template></el-table-column>
+          <el-table-column prop="persona" label="人格" />
+          <el-table-column prop="requests" label="请求" />
+          <el-table-column prop="input" label="输入 Token" />
+          <el-table-column prop="output" label="输出 Token" />
+          <el-table-column label="已返回用量估算"><template #default="{row}">{{ money(row.estimated_micros) }}</template></el-table-column>
+          <el-table-column label="预留"><template #default="{row}">{{ money(row.reserved_micros) }}</template></el-table-column>
         </el-table>
         <h2 class="usage-heading">用户费用</h2>
         <el-table :data="usage.users" empty-text="暂无用户费用">

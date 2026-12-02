@@ -1,0 +1,17 @@
+{
+  "qq": "/absolute/private/qq/core",
+  "ilink": "/absolute/private/wechat",
+  "release": "development",
+  "limits": [100, 2000000, 0],
+  "qq_policy": {
+    "admin_ids": [],
+    "global_daily_requests": 24,
+    "agent_web_enabled": false,
+    "agent_rest_enabled": false
+  },
+  "ilink_policy": {
+    "admin_ids": [],
+    "agent_web_enabled": false,
+    "agent_rest_enabled": false
+  }
+}

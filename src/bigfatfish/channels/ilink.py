@@ -26,6 +26,7 @@ from pydantic import BaseModel, SecretStr, field_validator
 from ..dispatcher import Dispatcher
 from ..files import atomic_write, read_private
 from ..messages import Message
+from ..unified.channel import SendRejected
 from .ilink_realname import AuthorizationError, authorize_owner
 
 log = logging.getLogger(__name__)
@@ -271,7 +272,10 @@ def inbound(account: str, client: Client, raw: WeixinMessage) -> Message | None:
         return None
 
     async def reply(text: str, _: int) -> None:
-        await asyncio.to_thread(client.send_text, raw.from_user_id, text, raw.context_token)
+        try:
+            await asyncio.to_thread(client.send_text, raw.from_user_id, text, raw.context_token)
+        except APIError:
+            raise SendRejected from None
 
     return Message(
         channel="ilink",
@@ -318,6 +322,8 @@ async def poll(
                     raise APIError(response.ret, response.errcode)
             except APIError as error:
                 if error.is_session_expired():
+                    if hasattr(dispatcher, "error"):
+                        dispatcher.error = "expired"
                     expired = True
                     log.error("ilink_session_expired", extra={"account_alias": checkpoint.name})
                     return
@@ -349,6 +355,8 @@ async def poll(
                 if not response.msgs:
                     await pause(stop, 0.25)
             if failures:
+                if hasattr(dispatcher, "error"):
+                    dispatcher.error = "network"
                 if hasattr(dispatcher, "connection"):
                     dispatcher.connection(False, account)
                 log.warning(
@@ -446,6 +454,8 @@ async def supervise_accounts(
                     except FileNotFoundError:
                         continue
                     signatures[path] = (info.st_ino, info.st_mtime_ns, info.st_size)
+                if hasattr(dispatcher, "bindings"):
+                    dispatcher.bindings = len(signatures)
                 for path, worker in list(workers.items()):
                     if worker.task.done():
                         workers.pop(path)
@@ -461,6 +471,8 @@ async def supervise_accounts(
                         credential = read_credentials(path)
                     except (OSError, ValueError) as error:
                         attempted[path] = revision
+                        if hasattr(dispatcher, "error"):
+                            dispatcher.error = "invalid"
                         log.error(
                             "ilink_account_invalid",
                             extra={

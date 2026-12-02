@@ -903,6 +903,8 @@ class Store:
         global_limits: tuple[int, int, int],
         user_limits: tuple[int, int],
         discard_before: str,
+        *,
+        meter: tuple[str, str] | None = None,
     ) -> bool:
         async with self.transaction():
             for scope, limits in (
@@ -928,14 +930,37 @@ class Store:
                 [(day, scope, tokens, cost) for scope in ("global", f"user:{user}")],
             )
             await self.db.execute("DELETE FROM model_daily WHERE day < ?", (discard_before,))
+            if meter:
+                await self.db.execute(
+                    "INSERT INTO d13_model_meter (id,persona,day,reserved) VALUES (?,?,?,?)",
+                    (*meter, day, cost),
+                )
+                await self.db.execute(
+                    "DELETE FROM d13_model_meter WHERE day < ?", (discard_before,)
+                )
             return True
 
-    async def settle_model(self, day: str, user: str, token_delta: int, cost_delta: int) -> None:
-        await self._write(
-            "UPDATE model_daily SET tokens=max(0,tokens+?), cost=max(0,cost+?) "
-            "WHERE day=? AND scope IN ('global',?)",
-            (token_delta, cost_delta, day, f"user:{user}"),
+    async def model_budget_totals(self, day: str) -> tuple[int, int, int]:
+        rows = await self._rows(
+            "SELECT requests,tokens,cost FROM model_daily WHERE day=? AND scope='global'", (day,)
         )
+        return rows[0] if rows else (0, 0, 0)
+
+    async def settle_model(
+        self, day: str, user: str, token_delta: int, cost_delta: int, *, meter=None
+    ) -> None:
+        async with self.transaction():
+            await self.db.execute(
+                "UPDATE model_daily SET tokens=max(0,tokens+?), cost=max(0,cost+?) "
+                "WHERE day=? AND scope IN ('global',?)",
+                (token_delta, cost_delta, day, f"user:{user}"),
+            )
+            if meter:
+                identifier, prompt, completion, estimated = meter
+                await self.db.execute(
+                    "UPDATE d13_model_meter SET input=?,output=?,estimated=? WHERE id=?",
+                    (prompt, completion, estimated, identifier),
+                )
 
     async def add_usage(self, user: str, model: str, prompt: int, output: int) -> None:
         await self._write(

@@ -1,7 +1,10 @@
+import asyncio
 import logging
 from collections import deque
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from time import perf_counter
+from uuid import uuid4
 
 from openai.types.chat import ChatCompletionMessageParam
 
@@ -13,10 +16,33 @@ log = logging.getLogger(__name__)
 
 BUSINESS_TZ = timezone(timedelta(hours=8))
 PRICE_UNIT = 1_000_000
+usage_persona: ContextVar[str] = ContextVar("usage_persona", default="unattributed")
 
 
 class BudgetExceeded(Exception):
     pass
+
+
+class GlobalModelBudget:
+    """Serialize admission across process-owned channel stores without copying user data."""
+
+    def __init__(self, stores: tuple[Store, ...], limits: tuple[int, int, int]) -> None:
+        self.stores = stores
+        self.limits = limits
+        self.lock = asyncio.Lock()
+
+    async def reserve(self, store: Store, *args, meter=None) -> bool:
+        day, _, tokens, cost, *_ = args
+        async with self.lock:
+            rows = [await item.model_budget_totals(day) for item in self.stores]
+            if any(
+                limit and sum(used) + amount > limit
+                for limit, used, amount in zip(
+                    self.limits, zip(*rows, strict=True), (1, tokens, cost), strict=True
+                )
+            ):
+                return False
+            return await store.reserve_model(*args, meter=meter)
 
 
 def conservative_input(messages: list[ChatCompletionMessageParam]) -> int:
@@ -36,6 +62,7 @@ class ModelBudget:
         self.model = model
         self.settings = settings
         self.latencies_ms: deque[int] = deque(maxlen=512)
+        self.global_budget: GlobalModelBudget | None = None
 
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> int:
         numerator = (
@@ -59,7 +86,8 @@ class ModelBudget:
         input_bound = model_input_bound(messages, options, input_reserve)
         tokens = input_bound + max_tokens
         cost = self.estimate_cost(input_bound, max_tokens)
-        if not await self.store.reserve_model(
+        meter = (uuid4().hex, usage_persona.get()) if self.global_budget else None
+        reservation = (
             day,
             user,
             tokens,
@@ -71,7 +99,13 @@ class ModelBudget:
             ),
             (self.settings.user_daily_requests, self.settings.user_daily_tokens),
             (date - timedelta(days=14)).isoformat(),
-        ):
+        )
+        accepted = (
+            await self.global_budget.reserve(self.store, *reservation, meter=meter)
+            if self.global_budget
+            else await self.store.reserve_model(*reservation)
+        )
+        if not accepted:
             log.info("model_budget_denied", extra={"purpose": purpose})
             raise BudgetExceeded()
         # A failed or cancelled request may already have cost money. Keep its reservation.
@@ -93,6 +127,18 @@ class ModelBudget:
                     user,
                     error.prompt_tokens + error.completion_tokens - tokens,
                     self.estimate_cost(error.prompt_tokens, error.completion_tokens) - cost,
+                    **(
+                        {
+                            "meter": (
+                                meter[0],
+                                error.prompt_tokens,
+                                error.completion_tokens,
+                                self.estimate_cost(error.prompt_tokens, error.completion_tokens),
+                            )
+                        }
+                        if meter
+                        else {}
+                    ),
                 )
             raise
         elapsed = round((perf_counter() - start) * 1_000)
@@ -109,5 +155,14 @@ class ModelBudget:
         if result.prompt_tokens > 0:
             actual_tokens = result.prompt_tokens + result.completion_tokens
             actual_cost = self.estimate_cost(result.prompt_tokens, result.completion_tokens)
-            await self.store.settle_model(day, user, actual_tokens - tokens, actual_cost - cost)
+            if meter:
+                await self.store.settle_model(
+                    day,
+                    user,
+                    actual_tokens - tokens,
+                    actual_cost - cost,
+                    meter=(meter[0], result.prompt_tokens, result.completion_tokens, actual_cost),
+                )
+            else:
+                await self.store.settle_model(day, user, actual_tokens - tokens, actual_cost - cost)
         return result

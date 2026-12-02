@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 import httpx
@@ -19,6 +20,7 @@ from ..settings import Settings
 from ..store import Store
 from .api import create_app
 from .channel import RemoteChannel, require_loopback
+from .directory import CoreDirectory, Deployment
 from .service import Channel, CoreService
 
 log = logging.getLogger(__name__)
@@ -42,46 +44,87 @@ def state_directory(path: Path, purpose: str) -> Path:
 
 
 async def core(args) -> None:
-    root = state_directory(args.data_dir, "core")
+    deployment = (
+        Deployment.model_validate_json(read_private(args.dual_config, limit=16385))
+        if args.dual_config
+        else None
+    )
+    root = state_directory(deployment.qq if deployment else args.data_dir, "core")
     if args.env_file:
         read_private(args.env_file, limit=0)
     settings = Settings(_env_file=args.env_file, data_dir=root)
+    if (
+        deployment
+        and deployment.limits[2]
+        and not args.demo
+        and not (
+            settings.input_price_micros_per_million and settings.output_price_micros_per_million
+        )
+    ):
+        raise ValueError("合计金额阈值需要全局模型输入与输出价格")
     tokens = {channel: secret(key) for channel, key in TOKEN_VARS.items() if secret(key)}
-    if not tokens:
+    if not tokens or (deployment and tokens.keys() != TOKEN_VARS.keys()):
         raise ValueError("设置 BFF_V2_ILINK_TOKEN 或 BFF_V2_QQ_TOKEN")
     stop = asyncio.Event()
-    with instance_lock(root):
-        async with (
-            httpx.AsyncClient(follow_redirects=False, trust_env=False) as http,
-            Store.open(root / "bot.sqlite3") as store,
-        ):
-            model = DemoModel() if args.demo else build_model(settings, http)
-            service = CoreService(settings, store, model)
-            await service.bot.load_engine_profiles()
-            app = create_app(
-                service,
-                tokens,
-                admin_key=secret("BFF_V2_ADMIN_KEY"),
-                admin_dist=args.admin_dist,
+    async with AsyncExitStack() as stack:
+        stack.enter_context(instance_lock(root))
+        http = await stack.enter_async_context(
+            httpx.AsyncClient(follow_redirects=False, trust_env=False)
+        )
+        store = await stack.enter_async_context(Store.open(root / "bot.sqlite3"))
+        model = DemoModel() if args.demo else build_model(settings, http)
+        policy = deployment.qq_policy.model_dump(exclude_none=True) if deployment else {}
+        primary = CoreService(Settings.model_validate(settings.model_dump() | policy), store, model)
+        stores = [store]
+        if deployment:
+            ilink_root = state_directory(deployment.ilink, "core")
+            stack.enter_context(instance_lock(ilink_root))
+            ilink_db = ilink_root / "bot.sqlite3"
+            if (
+                (root / "bot.sqlite3").is_file()
+                and ilink_db.is_file()
+                and ilink_db.samefile(root / "bot.sqlite3")
+            ):
+                raise ValueError("两个渠道不能打开同一数据库")
+            ilink_store = await stack.enter_async_context(Store.open(ilink_db))
+            projection = deployment.ilink_policy.model_dump(exclude_none=True)
+            secondary = CoreService(
+                Settings.model_validate(
+                    settings.model_dump() | projection | {"data_dir": ilink_root}
+                ),
+                ilink_store,
+                model,
+                engines=primary.bot.engines,
             )
-            server = uvicorn.Server(
-                uvicorn.Config(
-                    app,
-                    host=args.host,
-                    port=args.port,
-                    access_log=False,
-                    proxy_headers=False,
-                    timeout_graceful_shutdown=12,
-                )
+            directory = CoreDirectory(
+                {"qq": primary, "ilink": secondary}, release=deployment.release
             )
-            maintenance = asyncio.create_task(maintain_quality(store, stop))
-            try:
-                await server.serve()
-            finally:
-                stop.set()
-                await asyncio.gather(maintenance, return_exceptions=True)
-            if not server.started:
-                raise ValueError("统一后端未成功监听")
+            await directory.activate(deployment.limits)
+            stores.append(ilink_store)
+        else:
+            await primary.bot.load_engine_profiles()
+            directory = CoreDirectory(primary)
+        app = create_app(
+            directory, tokens, admin_key=secret("BFF_V2_ADMIN_KEY"), admin_dist=args.admin_dist
+        )
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host=args.host,
+                port=args.port,
+                access_log=False,
+                proxy_headers=False,
+                timeout_graceful_shutdown=12,
+            )
+        )
+        maintenance = [asyncio.create_task(maintain_quality(item, stop)) for item in stores]
+        try:
+            await server.serve()
+        finally:
+            stop.set()
+            await asyncio.gather(*maintenance, return_exceptions=True)
+        if not server.started:
+            raise ValueError("统一后端未成功监听")
 
 
 async def adapter(args) -> None:
@@ -103,12 +146,19 @@ async def adapter(args) -> None:
                 follow_redirects=False,
                 trust_env=False,
             ) as http:
-                bridge = RemoteChannel(http, args.channel)
+                bridge = RemoteChannel(http, args.channel, release=args.release)
                 monitor = asyncio.create_task(bridge.heartbeat())
+
+                async def graceful_restart():
+                    await bridge.restart_requested.wait()
+                    stop.set()
+
+                recovery = asyncio.create_task(graceful_restart())
                 try:
                     if args.channel == "ilink":
-                        bindings = private_dir(root / "ilink")
-                        cursors = private_dir(root / "ilink-cursors")
+                        data = private_dir(args.ilink_state_root) if args.ilink_state_root else root
+                        bindings = private_dir(data / "ilink")
+                        cursors = private_dir(data / "ilink-cursors")
                         if not any(bindings.glob("*.json")):
                             raise ValueError("先在独立 V2 渠道目录执行 ilink-login")
                         await ilink.supervise_accounts(bindings, cursors, bridge, stop)
@@ -129,8 +179,11 @@ async def adapter(args) -> None:
                             )
                 finally:
                     monitor.cancel()
-                    await asyncio.gather(monitor, return_exceptions=True)
+                    recovery.cancel()
+                    await asyncio.gather(monitor, recovery, return_exceptions=True)
                     await bridge.close()
+                if bridge.restart_requested.is_set():
+                    raise ValueError("已收到受控重连请求，请由服务管理器重新启动适配器")
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)
@@ -140,7 +193,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="bigfatfish-v2")
     commands = parser.add_subparsers(dest="command", required=True)
     server = commands.add_parser("core")
-    server.add_argument("--data-dir", type=Path, required=True)
+    layout = server.add_mutually_exclusive_group(required=True)
+    layout.add_argument("--data-dir", type=Path)
+    layout.add_argument("--dual-config", type=Path)
     server.add_argument("--env-file", type=Path)
     server.add_argument("--host", choices=("127.0.0.1", "::1"), default="127.0.0.1")
     server.add_argument("--port", type=int, default=8810)
@@ -152,6 +207,8 @@ def main() -> int:
     channel.add_argument("--core-url", default="http://127.0.0.1:8810")
     channel.add_argument("--onebot-url", default="ws://127.0.0.1:33001")
     channel.add_argument("--bot-id", type=int)
+    channel.add_argument("--ilink-state-root", type=Path)
+    channel.add_argument("--release", default="development")
     login = commands.add_parser("ilink-login")
     login.add_argument("alias")
     login.add_argument("--data-dir", type=Path, required=True)

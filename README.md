@@ -251,3 +251,5 @@ D11 第四轮新增 SillyTavern 双人格候选。运行时为可选依赖，Def
 D12 的 TAFFY v2 位于 `characters/taffy/v2/ace_taffy.json`，与 v1 共用人格 ID。新版本直接加载已固定的上游 Skill，微信与 QQ 默认同步开发、测试和发布，继续使用各自的授权、数据库和记忆。 [原版 Skill 适配](docs/design/D12-taffy-skill.md) · [双端正式发布及回退](docs/validation/D12-dual-channel-release.md)
 
 TAFFY 和 VERA 日常聊天采用短句分片。两端的短句间隔和长度偏好由本机管理台「人格管理 → 消息样式」统一配置。 [发送机制与回退](docs/design/D12-sentence-delivery.md)
+
+D13 双渠道候选用 `bigfatfish-v2 core --dual-config <d13-state.json>` 同时管理两个 SQLite。微信 iLink 和 QQ OneBot 分别使用 `bigfatfish-v2 channel`。Vue 管理台由 Core 同源提供，角色和模型配置只加载一套。 [D13 架构](docs/design/D13-unified-fastapi.md) · [部署与回退](docs/validation/D13-migration-rehearsal.md)

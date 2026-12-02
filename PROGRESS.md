@@ -265,3 +265,8 @@
 
 - 微信与 QQ 同步运行 `3a7ab3e`。TAFFY 和 VERA 启用句子分片及异步发送节奏，Default 沿用原布局。管理台可修改两端共用的回复设置。
 - QQ 网关及微信三个 iLink 绑定均连通，既有数据库与停服备份逐表一致。未主动发送真人测试消息。 [验收与回退](docs/validation/D12-sentence-delivery.md)
+
+### D13 FastAPI 双渠道候选（2026-12-02）
+
+- 一个 Core 为微信与 QQ 提供统一接口及管理台，两端 SQLite 独立。新增分片均衡、脱敏计量、QQ 已受理任务恢复、原微信游标续接和受控 Adapter 恢复。
+- 两个生产 v11 的只读演练各 41 张旧表与候选相同，3 份绑定和游标已核对。旧运行程序成功打开回退副本。待作者批准正式切换和真人验收。 [迁移演练](docs/validation/D13-migration-rehearsal.md)

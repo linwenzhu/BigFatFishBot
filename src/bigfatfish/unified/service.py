@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..bot import Bot
+from ..budget import usage_persona
 from ..conversation import EngineManager
 from ..dispatcher import Dispatcher
 from ..messages import Message
@@ -59,6 +60,15 @@ class Receipt(BaseModel):
     outcome: Outcome
 
 
+class AdapterReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instance: str = Field(pattern=r"^[a-f0-9]{32}$")
+    version: str = Field(pattern=r"^(development|[a-f0-9]{7,40})$")
+    accounts: int = Field(ge=0, le=1024)
+    bindings: int = Field(ge=0, le=1024)
+    error: Literal["", "network", "expired", "invalid", "core_unavailable", "delivery_unknown"] = ""
+
+
 @dataclass
 class Delivery:
     reply: ReplyTask
@@ -77,6 +87,9 @@ class Task:
     persona_id: str | None = None
     delivery: Delivery | None = None
     outcomes: dict[int, Outcome] = field(default_factory=dict)
+    started: float = field(default_factory=time.monotonic)
+    part_lengths: list[int] = field(default_factory=list)
+    first_ack_ms: int | None = None
     needs_replay: bool = False
 
     def view(self) -> TaskView:
@@ -129,11 +142,31 @@ class CoreService:
         self.gate = asyncio.Lock()
         self.accepting = True
         self.channel_heartbeats: dict[Channel, tuple[bool, int, int | None]] = {}
+        self.adapter_reports: dict[Channel, AdapterReport] = {}
+        self.pending_restart: dict[Channel, tuple[str, int]] = {}
 
-    def heartbeat(self, channel: Channel, online: bool) -> None:
+    def heartbeat(
+        self, channel: Channel, online: bool, report: AdapterReport | None = None
+    ) -> bool:
         now = int(time.time())
         last = self.channel_heartbeats.get(channel, (False, 0, None))[2]
         self.channel_heartbeats[channel] = (online, now, now if online else last)
+        if report is not None:
+            self.adapter_reports[channel] = report
+        pending = self.pending_restart.get(channel)
+        return bool(report and pending and pending[0] == report.instance and pending[1] > now)
+
+    def restart_adapter(self, channel: Channel) -> bool:
+        report = self.adapter_reports.get(channel)
+        _, timestamp, _ = self.channel_heartbeats.get(channel, (False, 0, None))
+        now = int(time.time())
+        if report is None or now - timestamp >= 16:
+            return False
+        previous = self.pending_restart.get(channel)
+        if previous and previous[0] == report.instance and previous[1] > now:
+            return False
+        self.pending_restart[channel] = (report.instance, now + 60)
+        return True
 
     def channel_status(self) -> dict:
         now = int(time.time())
@@ -141,14 +174,25 @@ class CoreService:
             channel: {
                 "online": bool(details[0] and now - details[1] < 16),
                 "last": details[2],
+                "heartbeat": details[1] or None,
+                "accounts": report.accounts
+                if (report := self.adapter_reports.get(channel))
+                and details[0]
+                and now - details[1] < 16
+                else 0,
+                "bindings": report.bindings if report else None,
+                "error": report.error if report else "",
+                "version": report.version if report else None,
+                "can_restart": report is not None and now - details[1] < 16,
             }
             for channel in ("ilink", "qq")
             if (details := self.channel_heartbeats.get(channel, (False, 0, None)))
         }
 
-    async def prune(self) -> None:
+    async def prune(self, *, maintain: bool = True) -> None:
         await self.journal.expire()
-        await self.bot.engines.maintain()
+        if maintain:
+            await self.bot.engines.maintain()
 
     @staticmethod
     def _view(row) -> Task:
@@ -176,7 +220,20 @@ class CoreService:
             ):
                 raise Busy
             if row is None:
-                row = await self.journal.insert(channel, user, key, digest, incoming.text)
+                route = (
+                    (
+                        incoming.account,
+                        incoming.sender,
+                        incoming.message_id,
+                        incoming.chunk_bytes,
+                        incoming.max_parts,
+                    )
+                    if channel == "qq"
+                    else None
+                )
+                row = await self.journal.insert(
+                    channel, user, key, digest, incoming.text, route=route
+                )
             job = self._view(row)
             if job.phase == "completed":
                 return job.view()
@@ -200,12 +257,39 @@ class CoreService:
             await self._schedule(job, key, incoming)
             return job.view()
 
+    async def restore_qq(self, account: str) -> list[dict]:
+        pending = []
+        for (
+            identifier,
+            sender,
+            message_id,
+            text,
+            chunk_bytes,
+            max_parts,
+        ) in await self.journal.routable(account):
+            original = Inbound(
+                account=account,
+                sender=sender,
+                message_id=message_id,
+                text=text,
+                chunk_bytes=chunk_bytes,
+                max_parts=max_parts,
+            )
+            try:
+                task = await self.submit("qq", original)
+            except Busy:
+                break
+            if task.id == identifier and task.state == "pending":
+                pending.append({"id": identifier, "sender": sender})
+        return pending
+
     async def _schedule(self, job: Task, key: str, incoming: Inbound) -> None:
         self.jobs[job.id] = self.inflight[key] = job
         self.users[job.user] += 1
         self.channels[job.channel] += 1
 
         async def prepare(chunks: list[str]) -> None:
+            job.part_lengths = [len(chunk) for chunk in chunks]
             fields = incoming.text.strip().split()
             privacy_ack = fields == ["/forget"]
             grant_ack = (
@@ -256,6 +340,8 @@ class CoreService:
             job.outcomes[index] = outcome
             if outcome != "accepted":
                 raise DeliveryFailed
+            if job.first_ack_ms is None:
+                job.first_ack_ms = round((time.monotonic() - job.started) * 1000)
         except (TimeoutError, asyncio.CancelledError):
             transitioned = await self.journal.transition(identifier, "sending", "unknown")
             job.outcomes[index] = "unknown" if transitioned else "rejected"
@@ -273,8 +359,17 @@ class CoreService:
             if "selection" in plan:
                 if await self.bot.store.selected_persona(job.user) != plan["selection"]:
                     return False
-            elif (await self.bot.personas.resolve(job.user))[0].id != job.persona_id:
-                return False
+            else:
+                selected = self.bot.personas.registry.get(
+                    await self.bot.store.selected_persona(job.user)
+                )
+                effective = (
+                    selected.id
+                    if selected and await self.bot.personas.permitted(job.user, selected)
+                    else "default"
+                )
+                if effective != job.persona_id:
+                    return False
         role = self.bot.personas.registry.get(job.persona_id)
         return bool(
             role
@@ -327,6 +422,8 @@ class CoreService:
     async def _recover(self, job: Task, parts) -> None:
         try:
             phase = "completed"
+            if all(body is not None for _, _, body, _ in parts):
+                job.part_lengths = [len(body) for _, _, body, _ in parts]
             plan = await self.journal.proposal(job.id)
             pace = (
                 DeliveryStyle.model_validate(plan["delivery"])
@@ -355,8 +452,15 @@ class CoreService:
                 except (DeliveryFailed, TimeoutError):
                     phase = "unknown" if job.outcomes.get(index) == "unknown" else "failed"
                     break
-            await self._commit_accepted(job, await self.journal.parts(job.id))
+            received = await self.journal.parts(job.id)
+            await self._commit_accepted(job, received)
             await self.journal.finish(job.id, phase)
+            for _, index, _, outcome in received:
+                if outcome in {"accepted", "rejected", "unknown"}:
+                    job.outcomes[index] = outcome
+                elif outcome == "sending":
+                    job.outcomes[index] = "unknown"
+            self._delivery_metrics(job, phase)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -398,6 +502,7 @@ class CoreService:
         )
         selection_at_start = await self.bot.store.selected_persona(anchor.user)
         try:
+            token = usage_persona.set(role.id)
             for attempt in range(2):
                 try:
                     await self.bot.handle(batch, claim=False)
@@ -436,6 +541,30 @@ class CoreService:
             ):
                 state = "cancelled"
             await self.journal.finish(anchor.id, state)
+            self._delivery_metrics(anchor, state)
+        finally:
+            usage_persona.reset(token)
+
+    @staticmethod
+    def _delivery_metrics(job: Task, phase: str) -> None:
+        lengths = job.part_lengths
+        outcomes = Counter(job.outcomes.values())
+        log.info(
+            "reply_delivery",
+            extra={
+                "channel": job.channel,
+                "persona_id": job.persona_id,
+                "reply_chars": sum(lengths) if lengths else None,
+                "reply_parts": len(lengths) if lengths else None,
+                "part_chars": lengths,
+                "first_ack_ms": job.first_ack_ms,
+                "elapsed_ms": round((time.monotonic() - job.started) * 1000),
+                "delivery_state": phase,
+                "accepted_parts": outcomes["accepted"],
+                "rejected_parts": outcomes["rejected"],
+                "unknown_parts": outcomes["unknown"],
+            },
+        )
 
     def _release(self, job: Task, key: str) -> None:
         self.jobs.pop(job.id, None)
@@ -479,12 +608,14 @@ class CoreService:
             return None
         # Set before awaiting so concurrent claim attempts cannot both expose the reply.
         delivery.claimed = True
-        if not await self._authorized(job):
-            if not delivery.done.done():
-                delivery.done.set_result("rejected")
-            return None
-        if await self.journal.transition(delivery.reply.id, "ready", "sending"):
-            return delivery.reply
+        async with self.bot.personas.lock:
+            if await self._authorized(job) and await self.journal.transition(
+                delivery.reply.id,
+                "ready",
+                "sending",
+                local_availability=self.bot.personas.controls is self.bot.store,
+            ):
+                return delivery.reply
         if not delivery.done.done():
             delivery.done.set_result("rejected")
         return None
@@ -504,7 +635,7 @@ class CoreService:
         if delivery and delivery.reply.id == receipt.reply_id and not delivery.done.done():
             delivery.done.set_result(receipt.outcome)
 
-    async def close(self) -> None:
+    async def close(self, *, close_engine: bool = True) -> None:
         self.accepting = False
         await self.dispatcher.close(timeout=8)
         if self.workers:
@@ -512,4 +643,5 @@ class CoreService:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
-        await self.bot.engines.close()
+        if close_engine:
+            await self.bot.engines.close()

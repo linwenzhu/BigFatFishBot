@@ -19,7 +19,7 @@ from ..conversation import EngineProfile
 from ..persona.config import DeliveryStyle
 from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from ..persona.style import delivery_overrides, save_delivery_override
-from .service import CoreService
+from .directory import CoreDirectory
 
 COOKIE = "bff_admin"
 SESSION_SECONDS = 3600
@@ -38,6 +38,7 @@ Action = Literal[
     "conversation_engine",
     "conversation_pilot",
     "reply_delivery",
+    "restart_adapter",
 ]
 
 
@@ -58,10 +59,15 @@ class Operation(BaseModel):
     engine_profile: EngineProfile | None = None
     pilot: bool = False
     reply_delivery: DeliveryStyle | None = None
+    channel: Literal["qq", "ilink"] | None = None
 
 
-def install_admin(app, service: CoreService, key: str, dist: Path | None) -> None:
+def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) -> None:
+    service = directory.primary
     bot, store = service.bot, service.bot.store
+    scopes = tuple(
+        (name if directory.isolated else None, item) for name, item in directory.services.items()
+    )
     route = APIRouter(prefix="/v2/admin")
     key_bytes = key.encode()
     sessions: dict[bytes, tuple[float, str]] = {}
@@ -72,8 +78,9 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
     def digest(value: str) -> bytes:
         return hashlib.sha256(value.encode()).digest()
 
-    def alias(user: str) -> str:
-        return hmac.new(key_bytes, user.encode(), hashlib.sha256).hexdigest()[:24]
+    def alias(user: str, channel: str | None = None) -> str:
+        scope = f"{channel}:{user}" if channel else user
+        return hmac.new(key_bytes, scope.encode(), hashlib.sha256).hexdigest()[:24]
 
     def origin(request: Request) -> None:
         if (
@@ -145,6 +152,87 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
 
     @route.get("/overview", dependencies=[Depends(session)])
     async def overview():
+        if directory.isolated:
+            channels = {}
+            tasks = []
+            counts = dict.fromkeys(("memory_items", "quality_feedback", "archive_retry"), 0)
+            for name, item in directory.services.items():
+                local = item.bot.store
+                users, approved = (
+                    await local._rows("SELECT count(*),sum(state='allowed') FROM users")
+                )[0]
+                phases = await local._rows(
+                    "SELECT phase,count(*) FROM inbound_tasks WHERE channel=? GROUP BY 1", (name,)
+                )
+                today, bad = (
+                    await local._rows(
+                        "SELECT count(*),sum(phase IN ('failed','unknown')) FROM inbound_tasks "
+                        "WHERE channel=? AND date(created,'unixepoch','+8 hours')=date('now','+8 hours')",
+                        (name,),
+                    )
+                )[0]
+                model = (
+                    await local._rows(
+                        "SELECT sum(requests),sum(tokens),sum(cost) FROM model_daily "
+                        "WHERE scope='global' AND day=date('now','+8 hours')"
+                    )
+                )[0]
+                network = (
+                    await local._rows(
+                        "SELECT sum(attempts),sum(cost) FROM network_daily "
+                        "WHERE scope='global' AND day=date('now','+8 hours')"
+                    )
+                )[0]
+                channels[name] = item.channel_status()[name] | {
+                    "users": users,
+                    "approved": approved or 0,
+                    "today": today,
+                    "backlog": sum(n for phase, n in phases if phase in {"processing", "received"}),
+                    "error_rate": (bad or 0) / today if today else 0,
+                    "model": dict(
+                        zip(("requests", "tokens", "micros"), (v or 0 for v in model), strict=True)
+                    ),
+                    "network": dict(
+                        zip(("requests", "micros"), (v or 0 for v in network), strict=True)
+                    ),
+                    "database": (await local._rows("PRAGMA user_version"))[0][0],
+                    "model_limits": [
+                        item.bot.settings.global_daily_requests,
+                        item.bot.settings.global_daily_tokens,
+                        item.bot.settings.global_daily_cost_micros,
+                    ],
+                }
+                tasks.extend((name, phase, n) for phase, n in phases)
+                for table in counts:
+                    counts[table] += (await local._rows(f"SELECT count(*) FROM {table}"))[0][0]
+            samples = sorted(ms for _, item in scopes for ms in item.bot.budget.latencies_ms)
+            return {
+                "ready": directory.accepting,
+                "channels": channels,
+                "tasks": tasks,
+                "counts": counts,
+                "release": directory.release,
+                "scope": "dual",
+                "global_model_limits": list(bot.budget.global_budget.limits),
+                "users": sum(row["users"] for row in channels.values()),
+                "approved": sum(row["approved"] for row in channels.values()),
+                "database": min(row["database"] for row in channels.values()),
+                "model": {
+                    k: sum(row["model"][k] for row in channels.values())
+                    for k in ("requests", "tokens", "micros")
+                },
+                "network": {
+                    k: sum(row["network"][k] for row in channels.values())
+                    for k in ("requests", "micros")
+                },
+                "model_latency": {
+                    f"p{int(p * 100)}": samples[math.ceil(len(samples) * p) - 1]
+                    if samples
+                    else None
+                    for p in (0.5, 0.95)
+                }
+                | {"samples": len(samples)},
+            }
         users = (await store._rows("SELECT count(*),sum(state='allowed') FROM users"))[0]
         tasks = await store._rows("SELECT channel,phase,count(*) FROM inbound_tasks GROUP BY 1,2")
         model = (
@@ -188,6 +276,35 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
     ):
         if not 0 <= offset <= 100_000:
             raise HTTPException(422, "分页超出范围")
+        if directory.isolated:
+            selected = []
+            for name, item in scopes:
+                if channel and channel != name:
+                    continue
+                local = item.bot.store
+                rows = await local._rows(
+                    "SELECT id,state,consent FROM users WHERE (? IS NULL OR state=?) ORDER BY id LIMIT ?",
+                    (state, state, offset + 50),
+                )
+                selected.extend((name, item, *row) for row in rows)
+            return [
+                dict(
+                    id=alias(user, name),
+                    channel=name,
+                    state=user_state,
+                    consent=bool(consent),
+                    admin=user in item.bot.settings.admin_ids,
+                    grants=sorted(await item.bot.store.persona_grants(user)),
+                    engine_pilots=[
+                        r[0]
+                        for r in await item.bot.store._rows(
+                            "SELECT persona_id FROM conversation_pilots WHERE user_id=? ORDER BY persona_id",
+                            (user,),
+                        )
+                    ],
+                )
+                for name, item, user, user_state, consent in selected[offset : offset + 50]
+            ]
         rows = await store._rows(
             """WITH indexed AS (
                 SELECT u.id,u.state,u.consent,coalesce(
@@ -220,16 +337,20 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
     @route.get("/personas", dependencies=[Depends(session)])
     async def personas():
         overrides = await store.persona_availability()
-        grants = dict(
-            await store._rows("SELECT persona_id,count(*) FROM persona_grants GROUP BY 1")
-        )
+        grants, pilot_counts = {}, {}
+        for _, item in scopes:
+            for table, counts in (
+                ("persona_grants", grants),
+                ("conversation_pilots", pilot_counts),
+            ):
+                for key, n in await item.bot.store._rows(
+                    f"SELECT persona_id,count(*) FROM {table} GROUP BY 1"
+                ):
+                    counts[key] = counts.get(key, 0) + n
         entries = bot.personas.registry.entries()
         delivery = delivery_overrides(bot.delivery_file).root
         for item in entries:
             await bot.engine_profile(item.id)
-        pilot_counts = dict(
-            await store._rows("SELECT persona_id,count(*) FROM conversation_pilots GROUP BY 1")
-        )
         return [
             {
                 "id": item.id,
@@ -242,9 +363,11 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 "engine_pilots": pilot_counts.get(item.id, 0),
                 "skill_version": f"{item.skill.name}@{item.skill.version}" if item.skill else None,
                 "model_configured": bot.model.name,
-                "reply_delivery": delivery.get(item.id, item.reply_style).model_dump(
-                    include=set(DeliveryStyle.model_fields)
-                ),
+                "reply_delivery": (
+                    item.reply_style
+                    if item.id == "default"
+                    else delivery.get(item.id, item.reply_style)
+                ).model_dump(include=set(DeliveryStyle.model_fields)),
             }
             for item in entries
         ]
@@ -280,17 +403,25 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
         return {"current": current.version, "available": await asyncio.to_thread(versions)}
 
     @route.get("/tasks", dependencies=[Depends(session)])
-    async def tasks():
-        rows = await store._rows(
-            """SELECT id,channel,user_scope,batch_id,phase,created,updated,attempts,
-               (SELECT group_concat(outcome, ',') FROM outbound_parts p WHERE p.task_id=t.id)
-               FROM inbound_tasks t ORDER BY updated DESC,id LIMIT 100"""
-        )
+    async def tasks(channel: Literal["qq", "ilink"] | None = None):
+        rows = []
+        for name, item in scopes:
+            if name and channel and name != channel:
+                continue
+            rows.extend(
+                await item.bot.store._rows(
+                    """SELECT id,channel,user_scope,batch_id,phase,created,updated,attempts,
+                   (SELECT group_concat(outcome, ',') FROM
+                       (SELECT outcome FROM outbound_parts p WHERE p.task_id=t.id ORDER BY position))
+                   FROM inbound_tasks t WHERE (? IS NULL OR channel=?) ORDER BY updated DESC,id LIMIT 100""",
+                    (channel, channel),
+                )
+            )
         return [
             dict(
                 id=i,
                 channel=c,
-                user=alias(u),
+                user=alias(u, c if directory.isolated else None),
                 batch=b,
                 phase=p,
                 created=created,
@@ -298,7 +429,9 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 attempts=attempts,
                 receipts=outcomes.split(",") if outcomes else [],
             )
-            for i, c, u, b, p, created, updated, attempts, outcomes in rows
+            for i, c, u, b, p, created, updated, attempts, outcomes in sorted(
+                rows, key=lambda row: (-row[6], row[0])
+            )[:100]
         ]
 
     def signature(body: Operation) -> str:
@@ -326,13 +459,29 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
         ):
             raise HTTPException(409, "请重新确认操作")
         user = None
+        actor = bot
+        target_store = store
+        if body.channel and directory.isolated:
+            actor = directory.route(body.channel).bot
+            target_store = actor.store
         if body.action in {"allow", "block", "unblock", "grant", "revoke", "conversation_pilot"}:
-            for (identifier,) in await store._rows("SELECT id FROM users"):
-                if alias(identifier) == body.user:
-                    user = identifier
+            for name, item in scopes:
+                if body.channel and name and body.channel != name:
+                    continue
+                local = item.bot.store
+                user = next(
+                    (
+                        i
+                        for (i,) in await local._rows("SELECT id FROM users")
+                        if alias(i, name) == body.user
+                    ),
+                    None,
+                )
+                if user is not None:
+                    actor, target_store = item.bot, local
                     break
             if user is None or (
-                user in bot.settings.admin_ids and body.action in {"allow", "block", "unblock"}
+                user in actor.settings.admin_ids and body.action in {"allow", "block", "unblock"}
             ):
                 raise HTTPException(422, "无法修改该用户")
         if body.action in {"allow", "block", "unblock"}:
@@ -343,7 +492,7 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 if body.action == "allow"
                 else "pending"
             )
-            await store.set_state(user, status)
+            await target_store.set_state(user, status)
             ok = True
         elif body.action == "validate":
 
@@ -373,14 +522,14 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 )
                 await bot.engine_profile(role.id)
             else:
-                state, consent = await store.user(user)
+                state, consent = await target_store.user(user)
                 if body.pilot and (
                     state != "allowed"
                     or not consent
-                    or not await bot.personas.permitted(user, role)
+                    or not await actor.personas.permitted(user, role)
                 ):
                     raise HTTPException(422, "用户需要已批准、同意且可访问该人格")
-                await store.set_conversation_pilot(
+                await target_store.set_conversation_pilot(
                     user, role.id, body.pilot, f"{role.id}:{body.user}:{int(body.pilot)}"
                 )
             return {"ok": True}
@@ -396,12 +545,16 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 ok = True
             except (OSError, ValueError):
                 ok = False
+        elif body.action == "restart_adapter":
+            ok = bool(body.channel and directory.route(body.channel).restart_adapter(body.channel))
         elif body.action == "cancel":
+            if directory.isolated and not body.channel:
+                raise HTTPException(422, "取消任务时需要指定渠道")
             ok = bool(
-                await store._write(
+                await target_store._write(
                     "UPDATE inbound_tasks SET phase='cancelled',payload=NULL,updated=? "
-                    "WHERE id=? AND phase='received'",
-                    (int(time.time()), body.task),
+                    "WHERE id=? AND phase='received' AND (? IS NULL OR channel=?)",
+                    (int(time.time()), body.task, body.channel, body.channel),
                 )
             )
         else:
@@ -413,13 +566,19 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
                 "reload": "reload",
                 "rollback": f"rollback {body.persona} {body.version}",
             }[body.action]
-            outcome = await bot.personas.admin_command(command)
+            outcome = await (actor if user else bot).personas.admin_command(command)
             ok = outcome.startswith(("权限已更新", "人格配置已重新加载")) or outcome.endswith(
                 ("已启用。", "已禁用。")
             )
-        await store._write(
+        audit = target_store if user or body.action in {"cancel", "restart_adapter"} else store
+        await audit._write(
             "INSERT INTO admin_audit (action,target,ok,created) VALUES (?,?,?,?)",
-            (body.action, body.user or body.persona or body.task, int(ok), int(time.time())),
+            (
+                body.action,
+                body.user or body.persona or body.task or body.channel,
+                int(ok),
+                int(time.time()),
+            ),
         )
         if not ok:
             raise HTTPException(422, "操作未生效，请核对用户或人格配置")
@@ -428,6 +587,103 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
     @route.get("/usage", dependencies=[Depends(session)])
     async def usage(days: Literal["1", "7", "30"] = "1"):
         span = f"-{int(days) - 1} days"
+        if directory.isolated:
+            all_channels, users, personas = [], [], []
+            recorded = [0, 0]
+            for name, item in scopes:
+                local = item.bot.store
+                model = (
+                    await local._rows(
+                        "SELECT coalesce(sum(requests),0),coalesce(sum(tokens),0),coalesce(sum(cost),0) "
+                        "FROM model_daily WHERE scope='global' AND day>=date('now','+8 hours',?)",
+                        (span,),
+                    )
+                )[0]
+                network = (
+                    await local._rows(
+                        "SELECT coalesce(sum(attempts),0),coalesce(sum(cost),0) FROM network_daily "
+                        "WHERE scope='global' AND day>=date('now','+8 hours',?)",
+                        (span,),
+                    )
+                )[0]
+                amounts = await local._rows(
+                    """SELECT persona,count(*),coalesce(sum(input),0),coalesce(sum(output),0),
+                              coalesce(sum(estimated),0),
+                              coalesce(sum(CASE WHEN estimated IS NULL THEN reserved END),0)
+                       FROM d13_model_meter WHERE day>=date('now','+8 hours',?) GROUP BY persona""",
+                    (span,),
+                )
+                all_channels.append(
+                    dict(
+                        channel=name,
+                        requests=model[0],
+                        tokens=model[1],
+                        model_micros=model[2],
+                        web_requests=network[0],
+                        web_micros=network[1],
+                        settled_estimated_micros=sum(row[4] for row in amounts),
+                        reserved_micros=sum(row[5] for row in amounts),
+                        historical_unclassified_micros=max(
+                            0, model[2] - sum(row[4] + row[5] for row in amounts)
+                        ),
+                        billed_micros=None,
+                    )
+                )
+                personas.extend(
+                    dict(
+                        channel=name,
+                        persona=p,
+                        requests=n,
+                        input=i,
+                        output=o,
+                        estimated_micros=e,
+                        reserved_micros=r,
+                    )
+                    for p, n, i, o, e, r in amounts
+                )
+                for index, value in enumerate(
+                    (
+                        await local._rows(
+                            "SELECT coalesce(sum(input),0),coalesce(sum(output),0) FROM usage"
+                        )
+                    )[0]
+                ):
+                    recorded[index] += value
+                for user, n, t, m, r in await local._rows(
+                    """WITH spending AS (
+                         SELECT scope,day,requests,tokens,cost AS model,0 AS web FROM model_daily WHERE scope LIKE 'user:%'
+                         UNION ALL
+                         SELECT scope,day,0,0,0,cost FROM network_daily WHERE scope LIKE 'user:%'
+                       )
+                       SELECT u.id,sum(requests),sum(tokens),sum(model),sum(web)
+                       FROM spending JOIN users u ON scope='user:'||u.id
+                       WHERE u.consent=1 AND day>=date('now','+8 hours',?)
+                       GROUP BY u.id ORDER BY sum(model)+sum(web) DESC,u.id LIMIT 50""",
+                    (span,),
+                ):
+                    users.append(
+                        dict(
+                            id=alias(user, name),
+                            channel=name,
+                            requests=n,
+                            tokens=t,
+                            model_micros=m,
+                            web_micros=r,
+                        )
+                    )
+            return dict(
+                days=int(days),
+                requests=sum(c["requests"] for c in all_channels),
+                tokens=sum(c["tokens"] for c in all_channels),
+                micros=sum(c["model_micros"] for c in all_channels),
+                network_requests=sum(c["web_requests"] for c in all_channels),
+                network_micros=sum(c["web_micros"] for c in all_channels),
+                billed_micros=None,
+                recorded_tokens={"input": recorded[0], "output": recorded[1]},
+                users=users,
+                personas=personas,
+                channels=all_channels,
+            )
         model = (
             await store._rows(
                 "SELECT coalesce(sum(requests),0),coalesce(sum(tokens),0),coalesce(sum(cost),0) "
@@ -498,10 +754,18 @@ def install_admin(app, service: CoreService, key: str, dist: Path | None) -> Non
 
     @route.get("/events", dependencies=[Depends(session)])
     async def events():
-        rows = await store._rows(
-            "SELECT action,target,ok,created FROM admin_audit ORDER BY id DESC LIMIT 100"
-        )
-        return [dict(action=a, target=t, ok=bool(o), created=c) for a, t, o, c in rows]
+        rows = []
+        for name, item in scopes:
+            rows.extend(
+                (a, t, o, c, name)
+                for a, t, o, c in await item.bot.store._rows(
+                    "SELECT action,target,ok,created FROM admin_audit ORDER BY id DESC LIMIT 100"
+                )
+            )
+        return [
+            dict(action=a, target=t, ok=bool(o), created=c, channel=name)
+            for a, t, o, c, name in sorted(rows, key=lambda row: -row[3])[:100]
+        ]
 
     app.include_router(route)
     if dist and (dist / "index.html").is_file() and (dist / "assets").is_dir():
