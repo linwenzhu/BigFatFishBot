@@ -1,5 +1,10 @@
 # 项目进度
 
+## D13 收尾与 D14 质量管理（2026-12-03）
+
+- 统一正常和异常恢复路径的质量记录规则，检查部分受理、去重及撤回。管理台增加质量总览、审核、受控导出及可追溯候选；动态表达检索仅做离线对照。
+- 正式迁移方案保留各渠道的原始 SQLite、管理员、输出上限及私有剧情目录。上线证据、运行提交和手机版验收状态独立记录。[D13 演练](docs/validation/D13-migration-rehearsal.md) · [D14 验收](docs/validation/D14-quality-platform.md)
+
 - S0：工作区确认，macOS arm64、Python 3.12.14、uv 0.12.7 可用。完成两个微信仓库源码静态调研。真人扫码、收发和两账号隔离待现场验证。
 - S0 环境验证：锁定 42 项依赖并完成安装，成功导入 OpeniLink、aiohttp、aiosqlite。
 - S1：DeepSeek 异步客户端通过 5 项 HTTP 模拟测试。真实模型请求待配置 API Key。

@@ -13,6 +13,8 @@ from .service import Channel, CoreService
 class ChannelPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     admin_ids: frozenset[str] = frozenset()
+    plot_dir: Path | None = None
+    max_output_tokens: int | None = Field(None, ge=32, le=8000)
     global_daily_requests: int | None = Field(None, ge=0)
     global_daily_tokens: int | None = Field(None, ge=0)
     global_daily_cost_micros: int | None = Field(None, ge=0)
@@ -96,6 +98,7 @@ class CoreDirectory:
         # Both old stores keep their configuration rows for rollback. New writes have one owner.
         for channel, unit in self.services.items():
             bot = unit.bot
+            bot.release = self.release
             for sql in METRICS:
                 await bot.store._write(sql)
             if channel == "qq":

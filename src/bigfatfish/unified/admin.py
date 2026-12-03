@@ -19,6 +19,8 @@ from ..conversation import EngineProfile
 from ..persona.config import DeliveryStyle
 from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from ..persona.style import delivery_overrides, save_delivery_override
+from ..quality_platform import FORMATS, CandidateKind, QualityFilter, Review
+from .admin_quality import AdminQuality
 from .directory import CoreDirectory
 
 COOKIE = "bff_admin"
@@ -39,6 +41,9 @@ Action = Literal[
     "conversation_pilot",
     "reply_delivery",
     "restart_adapter",
+    "quality_review",
+    "quality_candidate",
+    "quality_export",
 ]
 
 
@@ -60,6 +65,11 @@ class Operation(BaseModel):
     pilot: bool = False
     reply_delivery: DeliveryStyle | None = None
     channel: Literal["qq", "ilink"] | None = None
+    quality_filter: QualityFilter | None = None
+    quality_review: Review | None = None
+    quality_format: FORMATS = "json"
+    quality_raw: bool = False
+    candidate_kind: CandidateKind | None = None
 
 
 def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) -> None:
@@ -102,6 +112,9 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
         if not hmac.compare_digest(request.headers.get("x-csrf-token", "").encode(), csrf.encode()):
             raise HTTPException(403, "会话校验失败")
         return csrf
+
+    quality = AdminQuality(directory, alias)
+    quality.install(route, session)
 
     @route.post("/login")
     async def login(body: Login, request: Request, response: Response):
@@ -183,7 +196,7 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
                         "WHERE scope='global' AND day=date('now','+8 hours')"
                     )
                 )[0]
-                channels[name] = item.channel_status()[name] | {
+                channels[name] = item.channel_status(name)[name] | {
                     "users": users,
                     "approved": approved or 0,
                     "today": today,
@@ -458,6 +471,8 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
             or expected[1:] != (csrf, signature(body))
         ):
             raise HTTPException(409, "请重新确认操作")
+        if body.action in {"quality_review", "quality_candidate", "quality_export"}:
+            return await quality.operation(body)
         user = None
         actor = bot
         target_store = store

@@ -1,5 +1,12 @@
 # 最终测试报告
 
+## D13 收尾与 D14（2026-12-03）
+
+- 全量 Python 回归 328 项及 Chromium 管理台 5 项通过。Ruff、TypeScript、Vite 构建及 Git diff 检查通过。
+- 质量记录专项覆盖崩溃恢复、部分受理、重复回执、撤回及过期。脱敏管理详情和导出覆盖鉴权、渠道隔离、审计、CSV 与 XLSX 公式处理。
+- 9 个合成留出场景的 Top 1 命中数由 1 提高至 8，Top 3 由 1 提高至 9。范围仅限该小样本离线夹具，未作真实质量推断。新增质量记录无需额外模型请求。
+- SQLite 保持 v11；扩展表部署前备份。正式版本、备份及回退、手机收件和模型证据分别归档。[D14 验收](docs/validation/D14-quality-platform.md) · [隐私验收](docs/validation/D14-privacy.md)
+
 ## Persona System 第七阶段（2026-11-30）
 
 | 验收类型 | 结果 |

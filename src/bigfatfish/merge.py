@@ -91,6 +91,9 @@ V2_OPERATION_TABLES = frozenset(
         "admin_audit",
         "conversation_profiles",
         "conversation_pilots",
+        "quality_capture",
+        "quality_review",
+        "quality_candidate",
     }
 )
 

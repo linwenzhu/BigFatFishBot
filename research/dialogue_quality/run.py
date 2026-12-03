@@ -14,6 +14,7 @@ from bigfatfish.conversation import EngineManager
 from bigfatfish.model import DeepSeek
 from bigfatfish.persona.prompt import PromptBuilder
 from bigfatfish.persona.style import bubbles
+from bigfatfish.quality import Delivered
 from bigfatfish.settings import Settings
 from bigfatfish.sillytavern import SillyTavernEngine, SillyTavernRuntime
 from bigfatfish.store import Store
@@ -195,10 +196,10 @@ async def run(
 
                 async def deliver(text, authorized, observed=observed, style=persona.reply_style):
                     if not await authorized():
-                        return "", False
+                        return Delivered()
                     observed["preview"] = text
                     observed["bubbles"] = bubbles(text, style, 1700, 8)
-                    return text, True
+                    return Delivered((text,), "accepted")
 
                 start = perf_counter()
                 reply = await bot.chat(scope, case.user, origin=f"test:{scope}", deliver=deliver)

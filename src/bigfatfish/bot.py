@@ -46,7 +46,7 @@ from .persona.style import (
     style_instruction,
     wait_for_bubble,
 )
-from .quality import Quality, config_revision
+from .quality import Delivered, Quality, capture_fields, config_revision
 from .settings import Settings
 from .store import Store
 
@@ -99,6 +99,7 @@ class Bot:
             else PRIVACY
         )
         self.settings = settings
+        self.release = "unknown"
         self.delivery_file = (
             settings.reply_delivery_file or settings.data_dir / "reply-delivery.json"
         )
@@ -226,7 +227,7 @@ class Bot:
                     and await self.personas.permitted(user, persona)
                 )
 
-            async def deliver(content: str, check: Authorization = authorized) -> tuple[str, bool]:
+            async def deliver(content: str, check: Authorization = authorized) -> Delivered:
                 return await self.deliver(message, content, style, check)
 
             reply = await self.chat(
@@ -237,6 +238,7 @@ class Bot:
                 deliver=deliver,
                 origin=message.dedup_key,
                 explicit_search=explicit_search,
+                channel=message.channel,
                 persist=message.commit_plan,
             )
             if reply in {MODEL_ERROR, LIMIT_ERROR} or reply.startswith(INPUT_ERROR):
@@ -244,8 +246,8 @@ class Bot:
             elif reply:
                 await self.compact(user, persona=persona)
             return
-        delivered, _ = await self.deliver(message, reply)
-        if delivered == reply and self.privacy in reply:
+        delivered = await self.deliver(message, reply)
+        if delivered.text == reply and self.privacy in reply:
             await self.store.mark_notice(user)
 
     async def deliver(
@@ -254,13 +256,14 @@ class Bot:
         text: str,
         style: ReplyStyle | None = None,
         authorized: Authorization | None = None,
-    ) -> tuple[str, bool]:
+    ) -> Delivered:
         chunks = bubbles(text, style, message.chunk_bytes, message.max_parts)
         delivered = []
         if authorized is not None and not await authorized():
-            return "", False
+            return Delivered()
         if message.prepare is not None:
             await message.prepare(chunks)
+        outcome = "partial"
         for index, chunk in enumerate(chunks):
             if index and style is not None:
                 await wait_for_bubble(style)
@@ -269,6 +272,9 @@ class Bot:
             try:
                 await message.reply(chunk, index)
             except Exception as error:
+                status = getattr(error, "outcome", "unknown")
+                if status in {"unknown", "rejected"}:
+                    outcome = "partial_" + status
                 log.warning(
                     "reply_failed",
                     extra={"channel": message.channel, "error_type": type(error).__name__},
@@ -278,7 +284,7 @@ class Bot:
         complete = len(delivered) == len(chunks) and not (
             delivered and delivered[-1].endswith(TRUNCATION_NOTICE)
         )
-        return "\n".join(delivered), complete
+        return Delivered(tuple(delivered), "accepted" if complete else outcome)
 
     async def command(
         self,
@@ -537,9 +543,10 @@ class Bot:
         *,
         persona: Persona | None = None,
         style: ReplyStyle | None = None,
-        deliver: Callable[[str, Authorization], Awaitable[tuple[str, bool]]] | None = None,
+        deliver: Callable[[str, Authorization], Awaitable[Delivered]] | None = None,
         origin: str = "",
         explicit_search: bool = False,
+        channel: str = "unknown",
         persist: Callable[[dict], Awaitable[None]] | None = None,
     ) -> str:
         if persona is None:
@@ -549,6 +556,12 @@ class Bot:
         if not await self.personas.permitted(user, persona):
             return ""
         selection_at_start = await self.store.selected_persona(user)
+        collect_quality = deliver is not None and bool(
+            await self.store._rows(
+                "SELECT 1 FROM quality_permission WHERE user_id=?",
+                (user,),
+            )
+        )
 
         async def still_permitted():
             return await self.chat_allowed(user, revision) and await self.personas.permitted(
@@ -589,7 +602,9 @@ class Bot:
                         return ""
                     clarification = "你想查哪个公开产品或项目？告诉我名称就能继续查。"
                     return (
-                        (await deliver(clarification, authorized))[0] if deliver else clarification
+                        (await deliver(clarification, authorized)).text
+                        if deliver
+                        else clarification
                     )
                 qualifier = re.sub(
                     r"^(?:(?:那么|接着|那)[，, ]*)?(?:(?:它|这个|那个|这款|该产品)的?)?",
@@ -616,7 +631,7 @@ class Bot:
         async def tool_reply(content: str, *, remember=False) -> str:
             if not await authorized():
                 return ""
-            delivered = (await deliver(content, authorized))[0] if deliver else content
+            delivered = (await deliver(content, authorized)).text if deliver else content
             if remember and delivered and await still_permitted():
                 accepted = await self.store.record_chat(
                     user,
@@ -1062,6 +1077,53 @@ class Bot:
             ),
         )
         usage = (self.model.name, result.prompt_tokens, result.completion_tokens)
+        draft = None
+        if collect_quality:
+            from .persona.taffy_skill import REVISION
+
+            layout = style.model_dump(include=set(DeliveryStyle.model_fields))
+            prompt_config = config_revision(
+                persona,
+                self.settings.context_chars,
+                max_tokens,
+                self.settings.history_turns,
+                director,
+                {
+                    "engine": generated.engine,
+                    "engine_version": generated.engine_version,
+                    "model": self.model.name,
+                    "parameters": model_options,
+                    "delivery": layout,
+                    "engine_profile": selection["profile"],
+                },
+            )
+            draft = {
+                "question": original_text,
+                "config_revision": prompt_config,
+                "metadata": dict(
+                    generated_at=int(time.time()),
+                    channel=channel,
+                    skill=persona.skill.name if persona.skill else None,
+                    skill_version=persona.skill.version if persona.skill else None,
+                    skill_commit=REVISION if persona.skill else None,
+                    engine=generated.engine,
+                    engine_version=generated.engine_version,
+                    runtime_release=self.release,
+                    fallback=selection["requested"] != generated.engine,
+                    configured_model=self.model.name,
+                    actual_model=result.model_version or "unknown",
+                    model_options=model_options | {"max_tokens": max_tokens},
+                    prompt_config=prompt_config,
+                    layout=layout,
+                    input_tokens=result.prompt_tokens,
+                    output_tokens=result.completion_tokens,
+                    estimated_micros=self.budget.estimate_cost(
+                        result.prompt_tokens, result.completion_tokens
+                    )
+                    if result.prompt_tokens
+                    else None,
+                ),
+            }
         director_enabled = (
             director and not external and prior_tool_expiry is None and not uses_real_time
         )
@@ -1082,9 +1144,11 @@ class Bot:
                         "selection": selection_at_start,
                         "delivery": style.model_dump(include=set(DeliveryStyle.model_fields)),
                         "params": params | {"director_updates": proposed},
+                        **({"quality_draft": draft} if draft else {}),
                     }
                 )
-            reply, complete = await deliver(reply, authorized)
+            report = await deliver(reply, authorized)
+            reply, complete = report.text, report.complete
             if not await still_permitted():
                 return ""
             if not complete:
@@ -1100,17 +1164,7 @@ class Bot:
             stored_reply,
             usage,
             **params,
-            quality=(
-                original_text,
-                reply,
-                config_revision(
-                    persona,
-                    self.settings.context_chars,
-                    max_tokens,
-                    self.settings.history_turns,
-                    director,
-                ),
-            ),
+            **(capture_fields(draft, report) if draft and deliver else {}),
             director_updates=(
                 self.director.apply(persona, current, intent, story, text, reply, protected)
                 if director_enabled and reply

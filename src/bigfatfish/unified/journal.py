@@ -150,6 +150,7 @@ class Journal:
         await self.store._write(
             """INSERT INTO task_commits (task_id,proposal)
                SELECT id,? FROM inbound_tasks WHERE id=? AND payload IS NOT NULL AND phase='processing'
+               AND generation=coalesce((SELECT revision FROM data_generation WHERE user_id=user_scope),'')
                ON CONFLICT(task_id) DO UPDATE SET proposal=excluded.proposal WHERE committed=0""",
             (json.dumps(plan, ensure_ascii=False), identifier),
         )

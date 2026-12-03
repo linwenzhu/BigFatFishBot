@@ -53,6 +53,8 @@ class GenerationResult:
     intent: IntentProposal | None = None
     story: StoryProposal | None = None
     context_used: PromptUse | None = None
+    engine: str = "unknown"
+    engine_version: str = "unknown"
 
 
 class EngineProfile(BaseModel):
@@ -112,6 +114,8 @@ class ConversationEngine(Protocol):
 
 
 class LegacyEngine:
+    engine_version = "bigfatfish-legacy-v1"
+
     async def generate(self, request: GenerationRequest, budget: TurnBudget) -> GenerationResult:
         used = None
         compose = request.make_prompt
@@ -260,7 +264,9 @@ class EngineManager:
                 "persona_version": request.version,
             },
         )
-        return result
+        return replace(
+            result, engine=engine, engine_version=self.versions[request.persona]["runtime"]
+        )
 
     @staticmethod
     async def _wait(instance, request, budget, cancel):

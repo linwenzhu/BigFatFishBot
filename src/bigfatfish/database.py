@@ -8,6 +8,25 @@ from .files import backup_database
 from .unified.journal import SCHEMA as TASK_SCHEMA
 
 SCHEMA_VERSION = 11
+D14_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS quality_capture (
+        event_id TEXT PRIMARY KEY REFERENCES quality_turns(event_id) ON DELETE CASCADE,
+        metadata TEXT NOT NULL, parts TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS quality_review (
+        event_id TEXT PRIMARY KEY REFERENCES quality_turns(event_id) ON DELETE CASCADE,
+        status TEXT NOT NULL, labels TEXT NOT NULL, note TEXT NOT NULL, rewrite TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS quality_candidate (
+        id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES quality_turns(event_id) ON DELETE CASCADE,
+        version INTEGER NOT NULL, kind TEXT NOT NULL, guidance TEXT NOT NULL, created INTEGER NOT NULL
+    )""",
+    """CREATE TRIGGER IF NOT EXISTS quality_revoke_draft AFTER DELETE ON quality_permission BEGIN
+        UPDATE task_commits SET proposal=json_remove(proposal,'$.quality_draft')
+        WHERE proposal IS NOT NULL AND json_valid(proposal)
+        AND task_id IN (SELECT id FROM inbound_tasks WHERE user_scope=OLD.user_id);
+    END""",
+)
 PRAGMAS = (
     "PRAGMA busy_timeout = 5000",
     "PRAGMA journal_mode = WAL",
@@ -373,6 +392,17 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                 if await rows.fetchone():
                     raise ValueError("迁移后的数据库外键校验失败")
             await connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        async with connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='quality_capture'"
+        ) as rows:
+            needs_quality = not await rows.fetchone()
+        if needs_quality:
+            if version == SCHEMA_VERSION and not needs_dialogue and path != ":memory:":
+                source = Path(path)
+                destination = source.parent / "backups" / f"pre-quality-{time.time_ns()}.sqlite3"
+                await asyncio.to_thread(backup_database, source, destination)
+            for statement in D14_SCHEMA:
+                await connection.execute(statement)
         await connection.commit()
     except BaseException:
         await connection.rollback()

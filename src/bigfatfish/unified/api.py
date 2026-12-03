@@ -89,7 +89,7 @@ def create_app(
 
     @app.get("/v2/channel/health")
     async def channel_health(channel: Annotated[Channel, Depends(authenticate)]):
-        status = directory.route(channel).channel_status()[channel]
+        status = directory.route(channel).channel_status(channel)[channel]
         return status if directory.isolated else {key: status[key] for key in ("online", "last")}
 
     @app.post("/v2/channel/heartbeat", status_code=204, response_class=Response)

@@ -427,6 +427,7 @@ def main() -> int:
     quality_export.add_argument("database", type=Path)
     quality_export.add_argument("scope")
     quality_export.add_argument("output", type=Path)
+    quality_export.add_argument("--include-text", action="store_true")
     quality_analysis = commands.add_parser("quality-analyze")
     quality_analysis.add_argument("source", type=Path)
     quality_analysis.add_argument("output", type=Path)
@@ -441,7 +442,7 @@ def main() -> int:
         if args.command == "quality-export":
             from .quality import export
 
-            export(args.database, args.scope, args.output)
+            export(args.database, args.scope, args.output, include_text=args.include_text)
             return 0
         if args.command == "quality-analyze":
             from .quality import analyze

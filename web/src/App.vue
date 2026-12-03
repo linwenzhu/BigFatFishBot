@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElNotification } from 'element-plus'
 import { ApiError, request } from './api'
 import type { EngineProfile, Event, Overview, Persona, ReplyDelivery, Task, Usage, User } from './api'
+const QualityPanel = defineAsyncComponent(() => import('./QualityPanel.vue'))
 
 const nav = [
   ['overview', '运行总览', '◫'], ['channels', '渠道管理', '⇄'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
-  ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['events', '操作日志', '☷'],
+  ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['quality', '质量管理', '◎'], ['events', '操作日志', '☷'],
 ]
 const titles: Record<string, string> = {
   overview: '运行总览', channels: '渠道管理', users: '用户管理', personas: '人格管理',
-  tasks: '消息任务', usage: '费用与记忆', events: '操作日志',
+  tasks: '消息任务', usage: '费用与记忆', quality: '质量管理', events: '操作日志',
 }
 const channels: Record<string, string> = { qq: 'QQ', ilink: '微信 iLink', unknown: '未标记' }
 const states: Record<string, string> = {
@@ -496,6 +497,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
           <el-table-column label="联网计数估算"><template #default="{row}">{{ money(row.web_micros) }}</template></el-table-column>
         </el-table>
       </section>
+      <QualityPanel v-if="page === 'quality'" />
       <section v-if="page === 'events'" class="sheet details">
         <el-table :data="events" empty-text="暂无管理事件">
           <el-table-column prop="action" label="操作" /><el-table-column prop="target" label="脱敏对象" />

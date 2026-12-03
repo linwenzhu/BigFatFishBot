@@ -252,4 +252,10 @@ D12 的 TAFFY v2 位于 `characters/taffy/v2/ace_taffy.json`，与 v1 共用人�
 
 TAFFY 和 VERA 日常聊天采用短句分片。两端的短句间隔和长度偏好由本机管理台「人格管理 → 消息样式」统一配置。 [发送机制与回退](docs/design/D12-sentence-delivery.md)
 
-D13 双渠道候选用 `bigfatfish-v2 core --dual-config <d13-state.json>` 同时管理两个 SQLite。微信 iLink 和 QQ OneBot 分别使用 `bigfatfish-v2 channel`。Vue 管理台由 Core 同源提供，角色和模型配置只加载一套。 [D13 架构](docs/design/D13-unified-fastapi.md) · [部署与回退](docs/validation/D13-migration-rehearsal.md)
+D13 使用 `bigfatfish-v2 core --dual-config <d13-state.json>` 同时管理两个 SQLite。微信 iLink 和 QQ OneBot 分别使用 `bigfatfish-v2 channel`。Vue 管理台由 Core 同源提供，角色和模型配置只加载一套。各渠道继续使用独立用户、授权、预算和私有剧情目录。[D13 架构](docs/design/D13-unified-fastapi.md) · [部署与回退](docs/validation/D13-migration-rehearsal.md)
+
+### D14 质量管理
+
+在本机管理台的「质量管理」可查看趋势、审核案例和下载 JSON、JSONL、CSV 或 XLSX。用户可用 `/quality consent` 自愿开启独立的 30 天质量记录，用 `/good [原因]`、`/bad [原因]`、`/feedback 内容` 或 `/rewrite 理想回复` 评价当前人格的最近一轮。`/quality withdraw` 删除相应语料、反馈和派生候选。已经导出的本地副本由持有者按同样期限保管及删除。
+
+默认导出只含元数据。查看详情或导出单一授权用户的正文会留审计。候选修改先经人工审核及对照测试，再随双渠道版本发布。表达检索原型仅在隔离环境运行。[质量管理](docs/design/D14-quality-platform.md) · [隐私](docs/validation/D14-privacy.md) · [验收](docs/validation/D14-quality-platform.md)

@@ -650,6 +650,7 @@ class Store:
         plot_belief: tuple[str, str, str, str] | None = None,
         plot_observation: tuple[str, str] | None = None,
         quality: tuple[str, str, str] | None = None,
+        quality_capture: tuple[dict, list[int]] | None = None,
         director_updates: list[tuple] | None = None,
         director_context: bool = False,
         tool_sources: tuple[tuple[str, str, int, str | None, str, int], ...] = (),
@@ -702,20 +703,32 @@ class Store:
                 )
             if quality and usage:
                 await self.db.execute(
-                    "INSERT INTO quality_turns SELECT ?,user_id,?,?,?,?,?,?,? "
-                    "FROM quality_permission WHERE user_id=?",
+                    "INSERT OR IGNORE INTO quality_turns SELECT ?,user_id,?,?,?,?,?,?,? "
+                    "FROM quality_permission WHERE user_id=? AND enabled_at<=? AND ? > ?",
                     (
                         event,
                         persona_id,
                         persona_version,
                         quality[2],
                         usage[0],
-                        int(time.time()),
+                        quality_capture[0]["generated_at"] if quality_capture else int(time.time()),
                         quality[0],
                         quality[1],
                         user,
+                        quality_capture[0]["generated_at"] if quality_capture else int(time.time()),
+                        quality_capture[0]["generated_at"] if quality_capture else int(time.time()),
+                        int(time.time()) - QUALITY_TTL,
                     ),
                 )
+                if quality_capture:
+                    await self.db.execute(
+                        "INSERT OR IGNORE INTO quality_capture SELECT event_id,?,? "
+                        "FROM quality_turns WHERE event_id=?",
+                        (
+                            *(json.dumps(value, ensure_ascii=False) for value in quality_capture),
+                            event,
+                        ),
+                    )
             if plot_observation:
                 await self.db.execute(
                     "INSERT INTO plot_chat_evidence SELECT ?,?,? WHERE NOT EXISTS ("

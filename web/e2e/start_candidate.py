@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -23,6 +24,28 @@ async def seed(db: Path, channel: str):
         await store.set_state(pilot, "allowed")
         await store.consent(pilot)
         await store.grant_persona(pilot, "ace_taffy", True)
+        now = int(time.time())
+        await store._write("INSERT INTO quality_permission VALUES (?,?)", (pilot, now))
+        await store.record_chat(
+            pilot,
+            "ace_taffy",
+            1,
+            "合成测试输入",
+            "合成确认回复",
+            ("fixture", 12, 6),
+            quality=("合成测试输入", "合成确认回复", "synthetic-config"),
+            quality_capture=(
+                {
+                    "generated_at": now,
+                    "channel": "qq",
+                    "engine": "legacy",
+                    "actual_model": "fixture",
+                    "reply_chars": 6,
+                    "parts": 1,
+                },
+                [6],
+            ),
+        )
 
 
 with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:

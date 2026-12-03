@@ -14,10 +14,11 @@ from ..bot import Bot
 from ..budget import usage_persona
 from ..conversation import EngineManager
 from ..dispatcher import Dispatcher
-from ..messages import Message
+from ..messages import TRUNCATION_NOTICE, Message
 from ..model import ChatModel
 from ..persona.config import DeliveryStyle
 from ..persona.style import wait_for_bubble
+from ..quality import Delivered, capture_fields
 from ..settings import Settings
 from ..store import Store, fingerprint
 from .journal import Journal
@@ -113,7 +114,8 @@ class Conflict(Exception):
 
 
 class DeliveryFailed(Exception):
-    pass
+    def __init__(self, outcome="rejected"):
+        self.outcome = outcome
 
 
 class CoreService:
@@ -168,8 +170,11 @@ class CoreService:
         self.pending_restart[channel] = (report.instance, now + 60)
         return True
 
-    def channel_status(self) -> dict:
+    def channel_status(self, channel: Channel | None = None) -> dict:
         now = int(time.time())
+        heartbeats = self.channel_heartbeats
+        if channel:
+            heartbeats = {channel: heartbeats.get(channel, (False, 0, None))}
         return {
             channel: {
                 "online": bool(details[0] and now - details[1] < 16),
@@ -185,8 +190,7 @@ class CoreService:
                 "version": report.version if report else None,
                 "can_restart": report is not None and now - details[1] < 16,
             }
-            for channel in ("ilink", "qq")
-            if (details := self.channel_heartbeats.get(channel, (False, 0, None)))
+            for channel, details in heartbeats.items()
         }
 
     async def prune(self, *, maintain: bool = True) -> None:
@@ -299,7 +303,8 @@ class CoreService:
                 and fields[3] == job.user
                 and job.user in self.bot.settings.admin_ids
             )
-            if privacy_ack or grant_ack:
+            quality_ack = fields in (["/quality", "consent"], ["/quality", "withdraw"])
+            if privacy_ack or grant_ack or quality_ack:
                 # Only these replies concern a change made by the command itself.
                 job.generation = await self.bot.store.generation(job.user)
                 await self.journal.refresh_control(job.id, job.generation, privacy_ack)
@@ -309,7 +314,7 @@ class CoreService:
             parts = await self.journal.parts(job.id)
             if index >= len(parts) or parts[index][3] != "ready":
                 job.outcomes[index] = "rejected"
-                raise DeliveryFailed
+                raise DeliveryFailed()
             await self._deliver(job, parts[index][0], index, content)
 
         async def persist(plan: dict) -> None:
@@ -339,7 +344,7 @@ class CoreService:
             outcome = await asyncio.wait_for(result, timeout=self.receipt_seconds)
             job.outcomes[index] = outcome
             if outcome != "accepted":
-                raise DeliveryFailed
+                raise DeliveryFailed(outcome)
             if job.first_ack_ms is None:
                 job.first_ack_ms = round((time.monotonic() - job.started) * 1000)
         except (TimeoutError, asyncio.CancelledError):
@@ -390,9 +395,20 @@ class CoreService:
         if not accepted:
             return False
         args = plan["params"]
-        if len(accepted) != len(parts):
+        truncated = accepted[-1].endswith(TRUNCATION_NOTICE)
+        if len(accepted) != len(parts) or truncated:
             for key in ("director_updates", "plot_belief", "state_json", "note"):
                 args.pop(key, None)
+        states = [part[3] for part in parts[len(accepted) :]]
+        state = (
+            "partial_unknown"
+            if set(states) & {"sending", "unknown"}
+            else "partial_rejected"
+            if "rejected" in states
+            else "partial"
+            if states or truncated
+            else "accepted"
+        )
         return await self.bot.store.record_chat(
             job.user,
             job.persona_id,
@@ -400,6 +416,7 @@ class CoreService:
             plan["question"],
             "\n".join(accepted),
             plan["usage"],
+            **capture_fields(plan.get("quality_draft"), Delivered(tuple(accepted), state)),
             **args,
         )
 

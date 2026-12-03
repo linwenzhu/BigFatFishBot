@@ -36,6 +36,8 @@ class ChannelAdapter(Protocol):
 class SendRejected(Exception):
     """The protocol explicitly rejected the send."""
 
+    outcome = "rejected"
+
 
 class CoreUnavailable(ConnectionError):
     """The QQ event has not yet been durably admitted."""

@@ -115,7 +115,7 @@ def read_ratings(path: Path, key: dict) -> dict:
         wb.close()
 
 
-def summarize(key: dict, ratings: dict) -> dict:
+def summarize(key: dict, ratings: dict, arms=ENGINES) -> dict:
     result = {}
     scopes = {"all", *(item["cohort"] for item in key["mapping"].values())}
     for cohort in sorted(scopes):
@@ -128,7 +128,7 @@ def summarize(key: dict, ratings: dict) -> dict:
                 pairs.setdefault(row["case"], {})[row["engine"]] = (row["valid"], ratings[code])
             difference = []
             totals = {}
-            for engine in ENGINES:
+            for engine in arms:
                 items = [pair[engine] for pair in pairs.values()]
                 scores = [
                     rating["score"]
@@ -148,7 +148,7 @@ def summarize(key: dict, ratings: dict) -> dict:
                     "severe_rate": severity.count("是") / len(severity) if severity else None,
                 }
             for pair in pairs.values():
-                (_, a), (_, b) = (pair[engine] for engine in ENGINES)
+                (_, a), (_, b) = (pair[engine] for engine in arms)
                 if a["score"] is not None and b["score"] is not None:
                     difference.append(b["score"] - a["score"])
             wins = sum(delta > 0 for delta in difference)

@@ -18,6 +18,24 @@ export async function request<T>(path: string, body?: object): Promise<T> {
   return result
 }
 
+export async function download(path: string, body: object, name: string): Promise<void> {
+  const response = await fetch('/v2/admin/' + path, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const message = await response.json() as { detail?: string }
+    throw new ApiError(response.status, message.detail || '下载失败')
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export interface Overview {
   ready: boolean
   release?: string
