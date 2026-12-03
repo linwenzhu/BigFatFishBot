@@ -18,7 +18,7 @@
 2. 以 `deploy/d13-state.example.json` 和 `deploy/d13-services.example.json` 为模板生成两个 0600 配置。前者的 `qq` 与 `ilink` 指向各自的原库目录，`limits` 是合计模型日次数、Token、微美元上限，渠道覆盖保留原保护。后者的 `ilink_state_root` 指向活跃的微信数据目录。两个配置的发行字段填同一代码 SHA。维持 Core 只监听回环。
 3. Core 的私有 `core.env` 提供统一模型及价格、`PERSONA_DIR`、`PLOT_DIR`、`REPLY_DELIVERY_FILE`。设置两条独立的 `BFF_V2_ILINK_TOKEN` 和 `BFF_V2_QQ_TOKEN`。管理凭证沿用独立 `BFF_V2_ADMIN_KEY`。在 `ilink.env` 仅配置 iLink 的 Core Token；在 `qq.env` 配置 QQ 的 Core Token 与既有 OneBot Token。微信凭证只在原绑定目录。
 4. 用候选 Python 执行 `scripts/unified-ops.py --config <services.json> render core`，同样渲染 `ilink`、`qq`。用 `plutil -lint` 验证三个 LaunchAgent。采用与原运行目录不同的私有操作目录，保留旧 plist 供恢复。
-5. 排空 QQ 当前入站、处理中与发送中的任务，停旧 QQ Adapter 和旧 Core。平滑停止旧微信，确认三个轮询都已结束。整个过程中只有一个轮询进程读取每个绑定。检查没有旧 PID 或重复数据库锁。
+5. 停机前从新建的只读 OneBot 连接校验 `get_login_info` 与 `get_status.online=true`。旧 Adapter 心跳可能滞后于 QQ 账号的登录状态。QQ 离线时先恢复 LLBot 授权。排空 QQ 当前入站、处理中与发送中的任务，停旧 QQ Adapter 和旧 Core。平滑停止旧微信，确认三个轮询都已结束。整个过程中只有一个轮询进程读取每个绑定。检查没有旧 PID 或重复数据库锁。
 6. 使用 `python -m bigfatfish.unified.handoff adopt --qq-root <原QQ库目录> --ilink-root <原微信目录> --backup <新备份目录>`。程序取得两把锁，拒绝未排空任务或全局设置差异，进行一致性备份与校验，并为原微信库写入用途标记。原 SQLite 路径、角色授权及 iLink 游标继续使用。
 7. 只启动一份 Core，验证 `/health`、发行版本、数据库、角色及引擎。然后启动 QQ 与 iLink Adapter。分别验证心跳和绑定数、管理台同源鉴权、分片计量与串行发送。最后由作者和已授权账号确认手机收件，平台受理单独记账。
 
