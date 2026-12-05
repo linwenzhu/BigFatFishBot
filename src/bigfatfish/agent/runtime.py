@@ -308,7 +308,11 @@ class AgentRuntime:
         self.settings = settings
         self.executor = Executor(settings.agent_concurrency)
         self.model_slots = model_slots
-        self.network = Network(store, settings)
+        self.network = Network(
+            store,
+            settings,
+            active_provider=lambda: getattr(self.budget.model, "provider", "deepseek"),
+        )
 
     async def model_request(self, user, messages, authorized, revision, **options):
         async with self.model_slots:
@@ -661,6 +665,8 @@ class AgentRuntime:
         return result
 
     async def plan(self, user, target, ctx, registry, evidence, invoke, authorized, revision):
+        if not getattr(self.budget.model, "tools", True):
+            return
         options = ctx.allowed & (
             {"calculator", "datetime"}
             if target.kind == "calculation_plan"
@@ -715,7 +721,14 @@ class AgentRuntime:
             messages.append(
                 {
                     "role": "assistant",
-                    "content": None,
+                    "content": response.text or None
+                    if response.tool_reasoning is not None
+                    else None,
+                    **(
+                        {"reasoning_content": response.tool_reasoning}
+                        if response.tool_reasoning is not None
+                        else {}
+                    ),
                     "tool_calls": [
                         {
                             "id": call.id,

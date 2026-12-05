@@ -92,7 +92,7 @@ class Bot:
         durable: bool = False,
         engines: EngineManager | None = None,
     ) -> None:
-        self.privacy = (
+        self.privacy_base = (
             PRIVACY
             + "\n同意后，故障恢复所需的未完成消息及待发回复最多保存 24 小时；去重元数据最多保存 7 天。"
             if durable
@@ -144,6 +144,20 @@ class Bot:
             self.check_role(persona)
         self.rates: dict[str, deque[float]] = {}
         self.next_rate_cleanup = 0.0
+
+    @property
+    def privacy(self) -> str:
+        if getattr(self.model, "consent_scope", None):
+            return (
+                self.privacy_base.replace(
+                    "DeepSeek 生成回复及提取记忆。",
+                    "经你单独同意的 Kimi 服务生成回复及提取记忆。",
+                    1,
+                )
+                + "\n"
+                + self.model_notice()
+            )
+        return self.privacy_base
 
     def check_role(self, persona: Persona) -> None:
         metadata = {"persona_id": persona.id, "persona_version": persona.version}
@@ -206,6 +220,8 @@ class Bot:
             reply = f"请把申请编号 {user} 发给管理员，批准后再聊天。\n{self.privacy}"
         elif not consent:
             reply = self.privacy
+        elif not await self.model_permitted(user):
+            reply = self.model_notice()
         else:
             text = (
                 arg.strip()
@@ -303,6 +319,9 @@ class Bot:
             await self.store.reset(user, forget=True)
             self.rates.pop(user, None)
             return "已删除所有人格的对话、记忆、状态、选择和个人用量，已撤回存储同意。"
+        if command == "/model" and arg == "withdraw kimi":
+            await self.store.retract_model_consent(user)
+            return "已撤回向 Kimi 服务发送会话的同意。现有本地聊天与记忆仍可用 /forget 删除。"
         if command == "/status":
             status = (
                 "管理员"
@@ -390,6 +409,12 @@ class Bot:
             await self.store.reset(user, persona_id=persona.id)
             return "已清空近期对话（当前人格），并清除短期工作记忆和自然语言状态。用 /forget 可删除所有人格的个人数据。"
         if command == "/model":
+            scope = getattr(self.model, "consent_scope", None)
+            if arg == "consent kimi" and scope and consent and (state == "allowed" or admin):
+                await self.store.grant_model_consent(user, scope)
+                return "已同意当前 Kimi 服务处理聊天。用 /model withdraw kimi 可撤回。"
+            if scope:
+                return self.model_notice()
             return f"当前模型 {self.model.name}"
         if command == "/usage" and arg in {"", "all"}:
             count, prompt, output = await self.store.usage(None if arg else user)
@@ -507,6 +532,16 @@ class Bot:
         shown = packet[hint.candidate - 1]["quote"]
         return candidate if hint.quote == candidate.quote == shown else None
 
+    def model_notice(self) -> str:
+        return (
+            f"当前模型 {self.model.name}。生成回复与提取记忆时，文字及相关历史会发送至 {self.model.host}。"
+            "同意此处理请发送 /model consent kimi。撤回请发送 /model withdraw kimi。"
+        )
+
+    async def model_permitted(self, user: str) -> bool:
+        scope = getattr(self.model, "consent_scope", None)
+        return not scope or await self.store.model_consent(user, scope)
+
     async def chat_allowed(self, user: str, revision: str) -> bool:
         access, consent = await self.store.user(user)
         return (
@@ -514,6 +549,7 @@ class Bot:
             and access != "blocked"
             and (access == "allowed" or user in self.settings.admin_ids)
             and await self.store.generation(user) == revision
+            and await self.model_permitted(user)
         )
 
     async def load_engine_profiles(self) -> None:
@@ -549,6 +585,8 @@ class Bot:
         channel: str = "unknown",
         persist: Callable[[dict], Awaitable[None]] | None = None,
     ) -> str:
+        if not await self.model_permitted(user):
+            return self.model_notice()
         if persona is None:
             persona, _ = await self.personas.resolve(user)
         style = style if style is not None else effective_style(persona, self.delivery_file)
@@ -1082,6 +1120,13 @@ class Bot:
             from .persona.taffy_skill import REVISION
 
             layout = style.model_dump(include=set(DeliveryStyle.model_fields))
+            provider = getattr(self.model, "provider", "deepseek")
+            effective_model_options = model_options | {"max_tokens": max_tokens}
+            if provider == "kimi":
+                effective_model_options = {
+                    "reasoning_effort": self.model.effort,
+                    self.model.token_field: self.budget.output_bound(max_tokens),
+                }
             prompt_config = config_revision(
                 persona,
                 self.settings.context_chars,
@@ -1092,7 +1137,8 @@ class Bot:
                     "engine": generated.engine,
                     "engine_version": generated.engine_version,
                     "model": self.model.name,
-                    "parameters": model_options,
+                    "parameters": effective_model_options,
+                    "provider": provider,
                     "delivery": layout,
                     "engine_profile": selection["profile"],
                 },
@@ -1111,17 +1157,18 @@ class Bot:
                     runtime_release=self.release,
                     fallback=selection["requested"] != generated.engine,
                     configured_model=self.model.name,
+                    model_provider=provider,
                     actual_model=result.model_version or "unknown",
-                    model_options=model_options | {"max_tokens": max_tokens},
+                    model_options=effective_model_options,
                     prompt_config=prompt_config,
                     layout=layout,
                     input_tokens=result.prompt_tokens,
                     output_tokens=result.completion_tokens,
-                    estimated_micros=self.budget.estimate_cost(
-                        result.prompt_tokens, result.completion_tokens
-                    )
-                    if result.prompt_tokens
-                    else None,
+                    estimated_micros=result.estimated_micros,
+                    cached_input_tokens=result.cached_input_tokens,
+                    cache_write_tokens=result.cache_write_tokens,
+                    reasoning_tokens=result.reasoning_tokens,
+                    finish_reason=result.finish_reason,
                 ),
             }
         director_enabled = (
@@ -1236,6 +1283,7 @@ class Bot:
                     state == "blocked"
                     or not consent
                     or await self.store.generation(user) != revision
+                    or not await self.model_permitted(user)
                 ):
                     return
                 result = await self.budget.complete(

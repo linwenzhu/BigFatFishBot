@@ -12,6 +12,8 @@ async ({ card, history, input, structured, data, note, maxTokens, maxContext }) 
     api.oai_settings.openai_max_context = maxContext;
     api.oai_settings.openai_max_tokens = maxTokens;
     api.oai_settings.chat_completion_source = 'custom';
+    // Fixed compilation hint for reproducibility. Tokenizer POSTs are intercepted locally.
+    // Credentials, model identity and provider request settings belong to Core.
     api.oai_settings.custom_model = 'deepseek-flash';
     api.oai_settings.function_calling = false;
     api.oai_settings.personality_format = '';

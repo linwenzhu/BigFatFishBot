@@ -259,3 +259,7 @@ D13 使用 `bigfatfish-v2 core --dual-config <d13-state.json>` 同时管理两�
 在本机管理台的「质量管理」可查看趋势、审核案例和下载 JSON、JSONL、CSV 或 XLSX。用户可用 `/quality consent` 自愿开启独立的 30 天质量记录，用 `/good [原因]`、`/bad [原因]`、`/feedback 内容` 或 `/rewrite 理想回复` 评价当前人格的最近一轮。`/quality withdraw` 删除相应语料、反馈和派生候选。已经导出的本地副本由持有者按同样期限保管及删除。
 
 默认导出只含元数据。查看详情或导出单一授权用户的正文会留审计。候选修改先经人工审核及对照测试，再随双渠道版本发布。表达检索原型仅在隔离环境运行。[质量管理](docs/design/D14-quality-platform.md) · [隐私](docs/validation/D14-privacy.md) · [验收](docs/validation/D14-quality-platform.md)
+
+### D14-M 基础模型试用
+
+统一 Core 可配置 `MODEL_PROVIDER=deepseek` 或 `kimi`。Kimi 标准版用 `KIMI_BASE_URL=https://api.moonshot.ai/v1`、`KIMI_MODEL=kimi-k3.1-pro` 及本机 0600 配置中的 `KIMI_API_KEY`。两端各用户可用 `/model consent kimi` 同意向当前 Kimi 发送授权上下文，用 `/model withdraw kimi` 撤回。管理台「模型配置」统一查看模型、费率和用量，目录测试和切换需解锁对应开关并确认。[配置与回退](docs/design/D14-kimi-model-provider.md) · [试用验收](docs/validation/D14-kimi-model-trial.md)

@@ -2,6 +2,49 @@ import { test, expect } from '@playwright/test'
 
 const credential = 'bffPlaywrightSyntheticAdminCredential20261201'
 
+test('模型页验证目录、确认双端切换并显示用量', async ({ page }) => {
+  let active = 'deepseek'
+  let catalog = false
+  await page.route('**/v2/admin/session', async route => {
+    await route.fulfill({ json: { csrf: 'synthetic-model-panel-session' } })
+  })
+  await page.route('**/v2/admin/overview', async route => {
+    await route.fulfill({ json: { ready: true, tasks: [], channels: {}, scope: 'dual' } })
+  })
+  await page.route('**/v2/admin/models', async route => {
+    await route.fulfill({ json: { active, can_probe: true, can_switch: true, profiles: [{
+      provider: 'kimi', configured_model: 'kimi-k3.1-pro', actual_model: null, configured: true,
+      key_configured: true, timeout: 90, reasoning_modes: ['low', 'high', 'max'], reasoning_effort: 'low',
+      rates: { input: 2_000_000, output: 10_000_000, cached: 200_000, write: 2_000_000 },
+      catalog_verified: catalog, budget_ready: true,
+      today_usage: { requests: 3, input: 100, output: 20, estimated_micros: 600, reserved_micros: 0 },
+    }] } })
+  })
+  await page.route('**/v2/admin/confirmation', async route => {
+    const body = route.request().postDataJSON()
+    expect(body.model_provider).toBe('kimi')
+    expect(route.request().headers()['x-csrf-token']).toBeTruthy()
+    await route.fulfill({ json: { confirmation: body.action } })
+  })
+  await page.route('**/v2/admin/operations', async route => {
+    const body = route.request().postDataJSON()
+    expect(body.confirmation).toBe(body.action)
+    if (body.action === 'model_probe') catalog = true
+    else active = 'kimi'
+    await route.fulfill({ json: { ok: true, active } })
+  })
+  await page.goto('/admin/#/models')
+  await expect(page.getByText('当前供应商 deepseek')).toBeVisible()
+  await expect(page.getByText('3 次 · 100 入 / 20 出')).toBeVisible()
+  await expect(page.getByRole('button', { name: '切换到 Kimi' })).toBeDisabled()
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.getByRole('button', { name: '确认', exact: true }).click()
+  await page.getByRole('button', { name: '切换到 Kimi' }).click()
+  await expect(page.getByText('微信和 QQ 同步使用 Kimi？')).toBeVisible()
+  await page.getByRole('button', { name: '确认', exact: true }).click()
+  await expect(page.getByText('当前供应商 kimi')).toBeVisible()
+})
+
 test('管理台真实登录、审批、脱敏审计与退出', async ({ page, request }, info) => {
   expect((await request.get('/v2/admin/overview')).status()).toBe(401)
   expect((await request.get('/v2/admin/overview', {

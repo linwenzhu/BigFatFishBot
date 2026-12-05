@@ -5,6 +5,9 @@ from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REST_PRICE_MICROS = 750  # USD microdollars per successful Search or Fetch request.
+KIMI_OFFICIAL = "https://api.moonshot.ai/v1"
+KIMI_STANDARD = "kimi-k3.1-pro"
+ModelProvider = Literal["deepseek", "kimi"]
 
 
 class Settings(BaseSettings):
@@ -12,10 +15,29 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     admin_ids: frozenset[str] = frozenset()
+    model_provider: ModelProvider = "deepseek"
+    model_web_switch_enabled: bool = False
+    model_catalog_probe_enabled: bool = False
+    model_selection_file: Path | None = None
     deepseek_api_key: SecretStr | None = None
     deepseek_base_url: HttpUrl = HttpUrl("https://api.deepseek.com")
     deepseek_model: str = "deepseek-flash"
     deepseek_timeout: float = Field(35, gt=0, le=120)
+    kimi_api_key: SecretStr | None = None
+    kimi_base_url: HttpUrl = HttpUrl(KIMI_OFFICIAL)
+    kimi_model: str = Field(KIMI_STANDARD, pattern=r"^[a-zA-Z0-9._:/-]{1,96}$")
+    kimi_response_model_ids: frozenset[str] = frozenset()
+    kimi_timeout: float = Field(90, gt=0, le=120)
+    kimi_api_flavor: Literal["moonshot", "compatible"] = "moonshot"
+    kimi_reasoning_effort: Literal["low", "high", "max", "provider_default"] | None = None
+    kimi_reasoning_reserve: int = Field(768, ge=0, le=8192)
+    kimi_compatible_token_field: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
+    kimi_compatible_json_mode: bool = False
+    kimi_compatible_tools: bool = False
+    kimi_input_price_micros_per_million: int | None = Field(None, gt=0, le=1_000_000_000)
+    kimi_cached_input_price_micros_per_million: int | None = Field(None, gt=0, le=1_000_000_000)
+    kimi_cache_write_price_micros_per_million: int | None = Field(None, gt=0, le=1_000_000_000)
+    kimi_output_price_micros_per_million: int | None = Field(None, gt=0, le=1_000_000_000)
     max_output_tokens: int = Field(1600, ge=32, le=8000)
     persona: str = "你是大肥鱼机器人，一个友善、务实的 AI 助手。默认使用用户的语言回答。"
     persona_dir: Path | None = None
@@ -78,7 +100,7 @@ class Settings(BaseSettings):
     wecom_listen_host: str = "127.0.0.1"
     wecom_listen_port: int = Field(8080, ge=1, le=65535)
 
-    @field_validator("deepseek_base_url")
+    @field_validator("deepseek_base_url", "kimi_base_url")
     @classmethod
     def require_https(cls, value: HttpUrl) -> HttpUrl:
         if (
@@ -88,7 +110,7 @@ class Settings(BaseSettings):
             or value.query
             or value.fragment
         ):
-            raise ValueError("DeepSeek API 地址必须使用 HTTPS，且不含登录信息、查询参数或片段")
+            raise ValueError("模型 API 地址必须使用 HTTPS，且不含登录信息、查询参数或片段")
         return value
 
     @model_validator(mode="after")
@@ -101,8 +123,10 @@ class Settings(BaseSettings):
             and not (self.input_price_micros_per_million and self.output_price_micros_per_million)
         ):
             raise ValueError("SillyTavern 真实模型必须配置输入与输出单价以限制单轮费用")
-        if self.global_daily_cost_micros and not (
-            self.input_price_micros_per_million and self.output_price_micros_per_million
+        if (
+            self.model_provider == "deepseek"
+            and self.global_daily_cost_micros
+            and not (self.input_price_micros_per_million and self.output_price_micros_per_million)
         ):
             raise ValueError("启用全局金额限额时必须配置输入和输出价格")
         if self.agent_rest_enabled and (

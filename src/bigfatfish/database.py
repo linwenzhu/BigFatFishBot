@@ -34,6 +34,16 @@ PRAGMAS = (
     "PRAGMA secure_delete = ON",
 )
 
+MODEL_CONSENT = """CREATE TABLE IF NOT EXISTS model_consent (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL,
+    PRIMARY KEY(user_id,scope)
+)"""
+REVOKE_MODEL_CONSENT = """CREATE TRIGGER IF NOT EXISTS revoke_model_consent
+    AFTER UPDATE OF consent ON users WHEN NEW.consent=0 BEGIN
+        DELETE FROM model_consent WHERE user_id=NEW.id;
+    END"""
+
 MEMORY_TABLE = """
 CREATE TABLE IF NOT EXISTS memory (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -403,6 +413,8 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                 await asyncio.to_thread(backup_database, source, destination)
             for statement in D14_SCHEMA:
                 await connection.execute(statement)
+        await connection.execute(MODEL_CONSENT)
+        await connection.execute(REVOKE_MODEL_CONSENT)
         await connection.commit()
     except BaseException:
         await connection.rollback()

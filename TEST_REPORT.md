@@ -1,5 +1,11 @@
 # 最终测试报告
 
+## D14-M 模型适配（2026-12-05）
+
+- 336 项 Python 回归和 6 项 Chromium 管理台测试通过。固定上游 SillyTavern 完成 TAFFY 与 VERA 原生组装，模型调用及两端用户数据使用合成夹具。Ruff、TypeScript 和 Vite 构建检查通过。
+- 使用部署中的上一版程序在隔离数据库创建旧数据，经候选扩展后由旧版重新打开。SQLite v11 历史比对、`/forget` 撤销新增模型授权、完整性及外键检查通过。
+- 真实 API Key、付费合成探测、双端手机收件和生产切换待验。[试用验收](docs/validation/D14-kimi-model-trial.md)
+
 ## D13 收尾与 D14（2026-12-03）
 
 - 全量 Python 回归 328 项及 Chromium 管理台 5 项通过。Ruff、TypeScript、Vite 构建及 Git diff 检查通过。

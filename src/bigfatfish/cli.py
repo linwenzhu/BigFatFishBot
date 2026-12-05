@@ -20,9 +20,10 @@ from .budget import BudgetExceeded, ModelBudget
 from .channels import ilink, wecom
 from .dispatcher import Dispatcher
 from .files import backup_database as backup
-from .files import private_dir
+from .files import private_dir, read_private
 from .messages import Message
-from .model import Completion, DeepSeek, ModelUnavailable
+from .model import Completion, ModelUnavailable
+from .model_provider import build_model
 from .settings import Settings
 from .store import Store
 
@@ -151,22 +152,6 @@ async def console(dispatcher: Dispatcher, stop: asyncio.Event) -> None:
         transport.close()
 
 
-def key_for(settings: Settings) -> str:
-    if not settings.deepseek_api_key or not settings.deepseek_api_key.get_secret_value().strip():
-        raise ValueError("请在权限为 0600 的 .env 中设置 DEEPSEEK_API_KEY")
-    return settings.deepseek_api_key.get_secret_value()
-
-
-def build_model(settings: Settings, http: httpx.AsyncClient) -> DeepSeek:
-    return DeepSeek(
-        key_for(settings),
-        str(settings.deepseek_base_url),
-        settings.deepseek_model,
-        settings.deepseek_timeout,
-        http=http,
-    )
-
-
 async def maintain_quality(store: Store, stop: asyncio.Event) -> None:
     while not stop.is_set():
         await store.expire_quality()
@@ -213,8 +198,8 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
         settings = settings.model_copy(
             update={"admin_ids": {key}, "data_dir": private_dir(settings.data_dir / "demo")}
         )
-    elif not verify:
-        key_for(settings)
+    elif not verify and settings.model_provider == "kimi" and not settings.global_daily_cost_micros:
+        raise ValueError("启用 Kimi 前请配置已批准的模型每日金额上限")
 
     async with (
         httpx.AsyncClient(follow_redirects=False) as http,
@@ -340,18 +325,46 @@ async def persona_evaluate(args) -> None:
     write_report(args.output, report)
 
 
-async def model_probe(settings: Settings) -> None:
-    async with httpx.AsyncClient(follow_redirects=False) as http, Store.open(":memory:") as store:
+async def model_probe(settings: Settings, max_cost_micros: int | None = None) -> None:
+    if settings.model_provider == "kimi" and not max_cost_micros:
+        raise ValueError("Kimi 真实探测需要已批准的 --max-cost-micros")
+    if max_cost_micros is not None:
+        if not 1 <= max_cost_micros <= 1_000_000:
+            raise ValueError("探测预算须为 1 至 1000000 微美元")
+        settings = Settings.model_validate(
+            settings.model_dump()
+            | {
+                "global_daily_cost_micros": max_cost_micros,
+                "global_daily_requests": 1,
+            }
+        )
+    async with (
+        httpx.AsyncClient(follow_redirects=False, trust_env=False) as http,
+        Store.open(":memory:") as store,
+    ):
+        model = build_model(settings, http)
+        if settings.model_provider == "kimi" and model.name not in await model.models():
+            raise ValueError("API Key 的模型目录未确认所配置 Kimi 模型")
+        messages = [{"role": "user", "content": "仅回复 OK。"}]
+        if settings.model_provider == "kimi":
+            messages = [
+                {"role": "user", "content": "合成连通性测试。代号 BLUE。"},
+                {"role": "assistant", "content": "已记录。"},
+                {"role": "user", "content": "请仅回复刚才的代号。"},
+            ]
         try:
-            result = await ModelBudget(store, build_model(settings, http), settings).complete(
+            result = await ModelBudget(store, model, settings).complete(
                 "model-probe",
-                [{"role": "user", "content": "仅回复 OK。"}],
+                messages,
                 max_tokens=32,
             )
         except BudgetExceeded:
             raise ValueError("探测请求超过当前预算") from None
+        if settings.model_provider == "kimi" and result.text.strip().casefold() != "blue":
+            raise ValueError("Kimi 返回正文，但未通过合成历史代号检查")
     print(
-        f"DeepSeek 调用成功。模型 {settings.deepseek_model}，输入 {result.prompt_tokens}，输出 {result.completion_tokens}。"
+        f"{settings.model_provider} 调用成功。配置 {model.name}，实际 {result.model_version or 'unknown'}，"
+        f"输入 {result.prompt_tokens}，输出 {result.completion_tokens}，估算 {result.estimated_micros} 微美元。"
     )
 
 
@@ -380,7 +393,9 @@ def main() -> int:
     )
     login.add_argument("--require-pin", action="store_true", help="请求微信在绑定时要求手机验证码")
     commands.add_parser("init-db")
-    commands.add_parser("model-probe")
+    model_check = commands.add_parser("model-probe")
+    model_check.add_argument("--env-file", type=Path)
+    model_check.add_argument("--max-cost-micros", type=int)
     evidence = commands.add_parser("plot-evidence", help="本地记录经作者核实的剧情证据")
     evidence.add_argument("user")
     evidence.add_argument("persona")
@@ -412,7 +427,7 @@ def main() -> int:
         metavar="1000–100000",
     )
     debug.add_argument(
-        "--live", action="store_true", help="发送该测试内容到 DeepSeek，获取实际用量"
+        "--live", action="store_true", help="发送该测试内容到配置的模型供应商，获取实际用量"
     )
     assessment = commands.add_parser("persona-eval", help="按作者用例评估测试人格")
     assessment.add_argument("config", type=Path)
@@ -469,10 +484,13 @@ def main() -> int:
             Path(".env").is_symlink() or Path(".env").stat().st_mode & 0o077
         ):
             raise ValueError(".env 必须是权限为 0600 的普通文件")
-        settings = Settings()
         if phase == "model-probe":
-            asyncio.run(model_probe(settings))
+            if args.env_file:
+                read_private(args.env_file, limit=0)
+            settings = Settings(_env_file=args.env_file) if args.env_file else Settings()
+            asyncio.run(model_probe(settings, args.max_cost_micros))
             return 0
+        settings = Settings()
         data = private_dir(settings.data_dir)
         if phase == "plot-evidence":
             from .persona.plot import Plot

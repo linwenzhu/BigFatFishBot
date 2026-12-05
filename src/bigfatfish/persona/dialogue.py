@@ -108,6 +108,8 @@ async def generate(
         return await result if isinstance(result, Awaitable) else result
 
     measured_input = measured_output = 0
+    measured_cost = 0
+    retried = False
     if events or narrative or plot or director:
         try:
             response = await budget.complete(
@@ -119,7 +121,9 @@ async def generate(
                 **model_options,
             )
         except EmptyCompletion as error:
+            retried = True
             measured_input, measured_output = error.prompt_tokens, error.completion_tokens
+            measured_cost = error.estimated_micros or 0
             log.info("persona_empty_json_retry")
         else:
             reply, hint = (
@@ -143,6 +147,8 @@ async def generate(
                 )
             measured_input = response.prompt_tokens
             measured_output = response.completion_tokens
+            measured_cost = response.estimated_micros or 0
+            retried = True
             log.info("persona_invalid_json_retry")
     response = await budget.complete(
         user, await prompt(False), max_tokens=max_tokens, purpose=purpose, **model_options
@@ -152,6 +158,10 @@ async def generate(
             response,
             prompt_tokens=response.prompt_tokens + measured_input,
             completion_tokens=response.completion_tokens + measured_output,
+            estimated_micros=(response.estimated_micros or 0) + measured_cost,
+            cached_input_tokens=None if retried else response.cached_input_tokens,
+            cache_write_tokens=None if retried else response.cache_write_tokens,
+            reasoning_tokens=None if retried else response.reasoning_tokens,
         ),
         None,
         None,

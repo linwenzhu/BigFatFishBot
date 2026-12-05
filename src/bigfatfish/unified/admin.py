@@ -20,6 +20,7 @@ from ..persona.config import DeliveryStyle
 from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from ..persona.style import delivery_overrides, save_delivery_override
 from ..quality_platform import FORMATS, CandidateKind, QualityFilter, Review
+from ..settings import ModelProvider
 from .admin_quality import AdminQuality
 from .directory import CoreDirectory
 
@@ -44,6 +45,8 @@ Action = Literal[
     "quality_review",
     "quality_candidate",
     "quality_export",
+    "model_probe",
+    "model_switch",
 ]
 
 
@@ -70,6 +73,7 @@ class Operation(BaseModel):
     quality_format: FORMATS = "json"
     quality_raw: bool = False
     candidate_kind: CandidateKind | None = None
+    model_provider: ModelProvider | None = None
 
 
 def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) -> None:
@@ -156,6 +160,21 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
     async def current(csrf: Annotated[str, Depends(session)], response: Response):
         response.headers["Cache-Control"] = "no-store"
         return {"csrf": csrf}
+
+    @route.get("/models", dependencies=[Depends(session)])
+    async def models(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        control = directory.model_control
+        return (
+            await control.describe(directory)
+            if control
+            else {
+                "active": getattr(bot.model, "provider", "demo"),
+                "profiles": [],
+                "can_probe": False,
+                "can_switch": False,
+            }
+        )
 
     @route.post("/logout")
     async def logout(request: Request, response: Response, _csrf: Annotated[str, Depends(change)]):
@@ -473,6 +492,25 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
             raise HTTPException(409, "请重新确认操作")
         if body.action in {"quality_review", "quality_candidate", "quality_export"}:
             return await quality.operation(body)
+        if body.action in {"model_probe", "model_switch"}:
+            control = directory.model_control
+            ok = False
+            if control and body.model_provider:
+                try:
+                    ok = (
+                        await control.probe(body.model_provider)
+                        if body.action == "model_probe"
+                        else await control.switch(body.model_provider, directory)
+                    )
+                except (OSError, ValueError):
+                    pass
+            await store._write(
+                "INSERT INTO admin_audit (action,target,ok,created) VALUES (?,?,?,?)",
+                (body.action, body.model_provider or "", int(ok), int(time.time())),
+            )
+            if not ok:
+                raise HTTPException(409, "请核对配置、模型目录、费用上限或等待两端任务结束")
+            return {"ok": True, "active": control.active}
         user = None
         actor = bot
         target_store = store

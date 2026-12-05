@@ -14,13 +14,14 @@ import uvicorn
 from pydantic import ValidationError
 
 from ..channels import ilink, onebot
-from ..cli import DemoModel, JSONLog, build_model, instance_lock, maintain_quality
+from ..cli import DemoModel, JSONLog, instance_lock, maintain_quality
 from ..files import atomic_write, private_dir, read_private
 from ..settings import Settings
 from ..store import Store
 from .api import create_app
 from .channel import RemoteChannel, require_loopback
 from .directory import CoreDirectory, Deployment
+from .model_control import ModelControl
 from .service import Channel, CoreService
 
 log = logging.getLogger(__name__)
@@ -53,15 +54,6 @@ async def core(args) -> None:
     if args.env_file:
         read_private(args.env_file, limit=0)
     settings = Settings(_env_file=args.env_file, data_dir=root)
-    if (
-        deployment
-        and deployment.limits[2]
-        and not args.demo
-        and not (
-            settings.input_price_micros_per_million and settings.output_price_micros_per_million
-        )
-    ):
-        raise ValueError("合计金额阈值需要全局模型输入与输出价格")
     tokens = {channel: secret(key) for channel, key in TOKEN_VARS.items() if secret(key)}
     if not tokens or (deployment and tokens.keys() != TOKEN_VARS.keys()):
         raise ValueError("设置 BFF_V2_ILINK_TOKEN 或 BFF_V2_QQ_TOKEN")
@@ -71,8 +63,19 @@ async def core(args) -> None:
         http = await stack.enter_async_context(
             httpx.AsyncClient(follow_redirects=False, trust_env=False)
         )
+        control = None if args.demo else ModelControl(settings, http)
+        model = control.model if control else DemoModel()
+        if (
+            control
+            and control.active == "deepseek"
+            and deployment
+            and deployment.limits[2]
+            and not (
+                settings.input_price_micros_per_million and settings.output_price_micros_per_million
+            )
+        ):
+            raise ValueError("合计金额阈值需要全局模型输入与输出价格")
         store = await stack.enter_async_context(Store.open(root / "bot.sqlite3"))
-        model = DemoModel() if args.demo else build_model(settings, http)
         policy = deployment.qq_policy.model_dump(exclude_none=True) if deployment else {}
         primary = CoreService(Settings.model_validate(settings.model_dump() | policy), store, model)
         stores = [store]
@@ -104,6 +107,9 @@ async def core(args) -> None:
         else:
             await primary.bot.load_engine_profiles()
             directory = CoreDirectory(primary)
+        directory.model_control = control
+        if control:
+            control.validate_active(directory)
         app = create_app(
             directory, tokens, admin_key=secret("BFF_V2_ADMIN_KEY"), admin_dist=args.admin_dist
         )

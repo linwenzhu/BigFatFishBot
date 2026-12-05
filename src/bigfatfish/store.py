@@ -94,6 +94,25 @@ class Store:
             (user, uuid4().hex),
         )
 
+    async def model_consent(self, user: str, scope: str) -> bool:
+        return bool(
+            await self._rows(
+                "SELECT 1 FROM model_consent WHERE user_id=? AND scope=?", (user, scope)
+            )
+        )
+
+    async def grant_model_consent(self, user: str, scope: str) -> None:
+        await self._write(
+            "INSERT OR IGNORE INTO model_consent SELECT id,? FROM users WHERE id=? AND consent=1 AND state<>'blocked'",
+            (scope, user),
+        )
+
+    async def retract_model_consent(self, user: str) -> None:
+        async with self.transaction():
+            changed = await self.db.execute("DELETE FROM model_consent WHERE user_id=?", (user,))
+            if changed.rowcount:
+                await self.bump_generation(user)
+
     async def prune_events(self, user: str, persona: str) -> None:
         await self.db.execute(
             """WITH RECURSIVE scope(id,turn_id) AS (
@@ -884,6 +903,7 @@ class Store:
                 return
             for table in (
                 "quality_permission",
+                "model_consent",
                 "conversation_pilots",
                 "tool_preferences",
                 "search_sessions",
@@ -944,9 +964,14 @@ class Store:
             )
             await self.db.execute("DELETE FROM model_daily WHERE day < ?", (discard_before,))
             if meter:
+                identifier, persona, provider, model = meter
                 await self.db.execute(
                     "INSERT INTO d13_model_meter (id,persona,day,reserved) VALUES (?,?,?,?)",
-                    (*meter, day, cost),
+                    (identifier, persona, day, cost),
+                )
+                await self.db.execute(
+                    "INSERT INTO d14_model_labels(id,provider,model,started) VALUES (?,?,?,?)",
+                    (identifier, provider, model, time.time_ns()),
                 )
                 await self.db.execute(
                     "DELETE FROM d13_model_meter WHERE day < ?", (discard_before,)
@@ -969,11 +994,16 @@ class Store:
                 (token_delta, cost_delta, day, f"user:{user}"),
             )
             if meter:
-                identifier, prompt, completion, estimated = meter
+                identifier, prompt, completion, estimated, actual_model = meter
                 await self.db.execute(
                     "UPDATE d13_model_meter SET input=?,output=?,estimated=? WHERE id=?",
                     (prompt, completion, estimated, identifier),
                 )
+                if actual_model:
+                    await self.db.execute(
+                        "UPDATE d14_model_labels SET actual_model=? WHERE id=?",
+                        (actual_model, identifier),
+                    )
 
     async def add_usage(self, user: str, model: str, prompt: int, output: int) -> None:
         await self._write(

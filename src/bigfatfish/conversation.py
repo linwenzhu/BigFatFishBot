@@ -88,8 +88,9 @@ class TurnBudget:
                 scope.cancel.set()
             raise asyncio.CancelledError
         input_tokens = model_input_bound(messages, options, options.get("input_reserve", 0))
-        tokens = input_tokens + max_tokens
-        cost = self._budget.estimate_cost(input_tokens, max_tokens)
+        output_bound = self._budget.output_bound(max_tokens)
+        tokens = input_tokens + output_bound
+        cost = self._budget.estimate_cost(input_tokens, output_bound)
         limits = scope.limits
         if (
             self.requests >= limits.requests

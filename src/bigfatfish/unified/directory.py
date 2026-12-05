@@ -57,6 +57,11 @@ METRICS = (
            input INTEGER, output INTEGER, estimated INTEGER
        )""",
     "CREATE INDEX IF NOT EXISTS d13_meter_day ON d13_model_meter(day)",
+    """CREATE TABLE IF NOT EXISTS d14_model_labels (
+           id TEXT PRIMARY KEY REFERENCES d13_model_meter(id) ON DELETE CASCADE,
+           provider TEXT NOT NULL, model TEXT NOT NULL, actual_model TEXT, started INTEGER NOT NULL
+       )""",
+    "CREATE INDEX IF NOT EXISTS d14_model_by_profile ON d14_model_labels(provider,model,started)",
 )
 QQ_RECOVERY = (
     """CREATE TABLE IF NOT EXISTS d13_qq_routes (
@@ -83,6 +88,7 @@ class CoreDirectory:
         self.services = services if self.isolated else {"qq": services}
         self.primary = self.services.get("qq") or next(iter(self.services.values()))
         self.release = release
+        self.model_control = None
 
     def route(self, channel: Channel) -> CoreService:
         return self.services[channel] if self.isolated else self.primary
