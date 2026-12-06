@@ -76,8 +76,9 @@ def prepared_data(request, mandatory: list[str]) -> tuple[int, PrivatePacket]:
     limit = min(context.context_tokens, request.limits.tokens)
     empty = private_packet(context, 0)
     required = sum(size(text) + 24 for text in [*mandatory, request.text] if text)
+    temporal = context.temporal.reserve_bytes() if context.temporal else 0
     # Leave framing margin for the upstream message manager and the provider.
-    free = limit - request.max_tokens - required - size(empty.text) - 640
+    free = limit - request.max_tokens - required - size(empty.text) - 640 - temporal
     if free < 0:
         if context.evidence:
             raise EvidenceTooLarge()

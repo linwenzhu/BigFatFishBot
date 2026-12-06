@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from .temporal import TemporalContext
+
 
 @dataclass(frozen=True)
 class ExampleSnapshot:
@@ -47,6 +49,7 @@ class ConversationContext:
     world_info: bool = True
     dynamic_examples: bool = True
     context_tokens: int = 16_000
+    temporal: TemporalContext | None = None
 
 
 @dataclass(frozen=True)

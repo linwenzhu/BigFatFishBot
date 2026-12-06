@@ -24,6 +24,7 @@ from .conversation_budget import (
 )
 from .model import ModelUnavailable
 from .persona.dialogue import generate
+from .temporal import inject_time_context
 
 SILLYTAVERN_REVISION = "82b64a45c34facbc98ff4b9f33c067d3ccab6a17"
 SCRIPT = Path(__file__).with_name("sillytavern_prompt.js").read_text(encoding="utf-8")
@@ -201,9 +202,14 @@ def skill_legacy(request, structured):
             break
         latest = pair + latest
         ids.append(ident)
-    return [*base, *latest, *tail], PromptUse(
-        packet.memory, tuple(reversed(ids)), packet.tool_expiry
-    )
+    used_ids = tuple(reversed(ids))
+    block = context.temporal.block(used_ids) if context.temporal else ""
+    messages = inject_time_context([*base, *latest, *tail], block)
+    if block and not within_limit(messages, request, limit):
+        if context.evidence:
+            raise EvidenceTooLarge()
+        raise ModelUnavailable("Skill fixed context exceeds the turn budget")
+    return messages, PromptUse(packet.memory, used_ids, packet.tool_expiry)
 
 
 class NativeComposeError(ModelUnavailable):
@@ -443,6 +449,9 @@ class SillyTavernRuntime:
         if not all(value in system for value in required if value):
             self.failed("mandatory_fields", "MissingPromptFields", request)
             raise NativeComposeError("Native composition dropped a required role field or example")
+        used_ids = used_history(context, messages, structured)
+        block = context.temporal.block(used_ids) if context.temporal else ""
+        messages = inject_time_context(messages, block)
         if not within_limit(messages, request, limit):
             if context.evidence:
                 raise EvidenceTooLarge()
@@ -450,9 +459,7 @@ class SillyTavernRuntime:
         self.compose_failures = 0
         self.open_until = 0
         self.last_stage = ""
-        used = PromptUse(
-            packet.memory, used_history(context, messages, structured), packet.tool_expiry
-        )
+        used = PromptUse(packet.memory, used_ids, packet.tool_expiry)
         return messages, used
 
     async def close(self):
