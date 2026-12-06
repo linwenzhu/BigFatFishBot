@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class DailySettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     enabled: bool = False
+    currency: Literal["USD", "CNY"] = "USD"
     profile: str = Field("kimi", pattern=r"^[a-z][a-z0-9_-]{0,47}$")
     timezone: str = Field("Asia/Shanghai", max_length=80)
     at: str = Field("00:05", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")

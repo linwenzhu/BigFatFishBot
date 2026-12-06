@@ -43,7 +43,7 @@ def install(route, runtime, session, change, alias):
                     endpoint=profile.endpoint,
                     model=profile.model_id,
                     json_mode=True,
-                    currency="USD",
+                    currency=profile.currency,
                     rates={
                         key: getattr(profile.rates, key)
                         for key in ("input", "output", "cached", "write")
@@ -122,8 +122,8 @@ def install(route, runtime, session, change, alias):
         day = datetime.fromtimestamp(now, ZoneInfo("Asia/Shanghai")).date().isoformat()
         (usage,) = await runtime.control.store._rows(
             """SELECT coalesce(sum(CASE WHEN day=? THEN coalesce(actual,reserved) ELSE 0 END),0),
-                      coalesce(sum(coalesce(actual,reserved)),0),sum(day=?),count(*) FROM dw_usage""",
-            (day, day),
+                      coalesce(sum(coalesce(actual,reserved)),0),sum(day=?),count(*) FROM dw_usage WHERE currency=?""",
+            (day, day, config.currency),
         )
         options = getattr(runtime.provider, "options", None)
         profiles = await options(config) if options else []
@@ -161,7 +161,8 @@ def install(route, runtime, session, change, alias):
                 and config.daily_requests > 0
             ):
                 raise HTTPException(422, "请配置单篇、单用户、全局预算及每日请求数")
-            if not await model_description(config):
+            description = await model_description(config)
+            if not description or description["currency"] != config.currency:
                 raise HTTPException(409, "创作模型身份、端点、能力或价格未核实")
             settings = runtime.directory.primary.bot.settings
             coordinator = runtime.directory.primary.bot.budget.global_budget

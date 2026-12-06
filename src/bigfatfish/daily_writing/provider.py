@@ -3,13 +3,19 @@
 import json
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import httpx
 
+from ..model import ModelRates
 from ..model_provider import configured_models
+from ..providers.config import Profiles
 from ..providers.kimi import STANDARD_RATES, Kimi
 from ..settings import KIMI_OFFICIAL, KIMI_STANDARD
 from .contracts import Rejected
+from .skill import digest
+
+KIMI_CHINA = "https://api.moonshot.cn/v1"
 
 
 @dataclass(frozen=True)
@@ -19,9 +25,19 @@ class WritingProfile:
     scope: str
     endpoint: str
     model_id: str
-    rates: object
+    rates: ModelRates
     output: int
     timeout: float
+    currency: str = "USD"
+    fx_ppm: int = 1_000_000
+    fx_basis: str = "USD"
+    fx_until: float | None = None
+
+    def system_cost(self, amount):
+        return (amount * self.fx_ppm + 999_999) // 1_000_000
+
+    def valid_fx(self, now):
+        return self.fx_until is None or now < self.fx_until
 
 
 class WritingProvider:
@@ -34,40 +50,74 @@ class WritingProvider:
         if not entry or not entry.key_configured or not entry.scope:
             raise Rejected("model_not_configured")
         model = entry.build()
+        endpoint = str(model.client.base_url).rstrip("/") if isinstance(model, Kimi) else ""
         if (
             not isinstance(model, Kimi)
-            or not model.official
+            or endpoint not in {KIMI_OFFICIAL, KIMI_CHINA}
+            or model.official != (endpoint == KIMI_OFFICIAL)
             or model.name != KIMI_STANDARD
-            or str(model.client.base_url).rstrip("/") != KIMI_OFFICIAL
+            or model.allowed_ids != {KIMI_STANDARD}
             or not model.json_mode
             or model.effort != "low"
             or model.reasoning_reserve != 768
-            or model.rates != STANDARD_RATES
             or model.client.max_retries != 0
             or not model.capabilities.json_mode
+            or model.token_field
+            != ("max_tokens" if endpoint == KIMI_CHINA else "max_completion_tokens")
+            or (endpoint == KIMI_OFFICIAL and model.rates != STANDARD_RATES)
         ):
             raise Rejected("model_contract_unverified")
-        return (
-            WritingProfile(
-                config.profile,
-                entry.fingerprint,
-                entry.scope,
-                KIMI_OFFICIAL,
-                model.name,
-                model.rates,
-                model.output_bound(1800),
-                model.timeout,
-            ),
-            model,
+        currency = "CNY" if endpoint == KIMI_CHINA else "USD"
+        fx, basis, until = 1_000_000, "USD", None
+        if currency == "CNY":
+            settings = self.settings
+            if not (
+                settings.daily_writing_fx_usd_per_cny_ppm
+                and settings.daily_writing_fx_valid_until
+                and settings.daily_writing_fx_basis
+            ):
+                raise Rejected("fx_missing")
+            fx, basis = settings.daily_writing_fx_usd_per_cny_ppm, settings.daily_writing_fx_basis
+            until = settings.daily_writing_fx_valid_until.timestamp()
+            if datetime.now(timezone.utc).timestamp() >= until:
+                raise Rejected("fx_expired")
+        key = (
+            entry.fingerprint
+            if currency == "USD"
+            else digest(repr((entry.fingerprint, model.rates, currency, fx, basis)).encode())
         )
+        return WritingProfile(
+            config.profile,
+            key,
+            entry.scope,
+            endpoint,
+            model.name,
+            model.rates,
+            model.output_bound(1800),
+            model.timeout,
+            currency,
+            fx,
+            basis,
+            until,
+        ), model
+
+    def proxy_for(self, name):
+        path = self.settings.model_profiles_file
+        if path:
+            profiles = Profiles.load(path)
+            profile = profiles.profiles.get(name)
+            if profile:
+                return profiles.providers[profile.provider_id].proxy
+        return None
 
     @asynccontextmanager
     async def open(self, config):
         attempts = 0
+        profile = None
 
         async def outbound(request):
             nonlocal attempts
-            expected = KIMI_OFFICIAL + "/chat/completions"
+            expected = profile.endpoint + "/chat/completions" if profile else None
             if attempts or request.method != "POST" or str(request.url) != expected:
                 raise Rejected("unexpected_egress")
             payload = json.loads(request.content)
@@ -75,19 +125,33 @@ class WritingProvider:
                 payload.get("model") != KIMI_STANDARD
                 or payload.get("tools")
                 or payload.get("stream")
-                or payload.get("max_completion_tokens", payload.get("max_tokens")) != 2568
+                or payload.get("reasoning_effort") != "low"
+                or payload.get(
+                    "max_tokens" if profile.currency == "CNY" else "max_completion_tokens"
+                )
+                != 2568
+                or ("max_completion_tokens" if profile.currency == "CNY" else "max_tokens")
+                in payload
+                or not profile.valid_fx(datetime.now(timezone.utc).timestamp())
                 or payload.get("response_format") != {"type": "json_object"}
             ):
                 raise Rejected("unexpected_egress")
             attempts += 1
 
+        proxy = self.proxy_for(config.profile)
+        transport = (
+            httpx.AsyncHTTPTransport(proxy=proxy, retries=0)
+            if proxy
+            else httpx.AsyncHTTPTransport(retries=0)
+        )
         async with httpx.AsyncClient(
             trust_env=False,
             follow_redirects=False,
-            transport=httpx.AsyncHTTPTransport(retries=0),
+            transport=transport,
             event_hooks={"request": [outbound]},
         ) as http:
-            yield self.verify(config, http)
+            profile, model = self.verify(config, http)
+            yield profile, model
 
     async def options(self, config):
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as http:

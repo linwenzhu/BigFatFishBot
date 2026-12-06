@@ -95,7 +95,15 @@ DAILY_SCHEMA = (
 # to advance using the same additive migration as the published baseline.
 DAILY_ADDITIONS = {
     "dw_subscriptions": {"profile_key": "TEXT NOT NULL DEFAULT ''"},
-    "dw_jobs": {"actual_model": "TEXT", "flags": "TEXT"},
+    "dw_jobs": {"actual_model": "TEXT", "flags": "TEXT", "currency": "TEXT NOT NULL DEFAULT 'USD'"},
     "dw_parts": {"instance": "TEXT"},
-    "dw_usage": {"blocked": "INTEGER NOT NULL DEFAULT 0"},
+    "dw_usage": {
+        "blocked": "INTEGER NOT NULL DEFAULT 0",
+        "currency": "TEXT NOT NULL DEFAULT 'USD'",
+        "system_reserved": "INTEGER",
+        "system_actual": "INTEGER",
+        "fx_ppm": "INTEGER",
+        "fx_basis": "TEXT",
+        "fx_until": "REAL",
+    },
 }

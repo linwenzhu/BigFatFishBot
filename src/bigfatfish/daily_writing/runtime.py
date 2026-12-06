@@ -476,12 +476,15 @@ class DailyRuntime:
         cost = profile.rates.cost(prepared.input_bound, profile.output)
         if (
             not cost
+            or profile.currency != config.currency
+            or not profile.valid_fx(now)
             or cost > config.per_article
             or not config.per_user
             or not config.daily_budget
             or not config.daily_requests
         ):
             return None
+        system_cost = profile.system_cost(cost)
         scope_key = digest(("daily-writer:" + scope).encode())
         attempt = uuid4().hex
         central = self.control.store
@@ -489,10 +492,10 @@ class DailyRuntime:
             db = central.db
             total, per_user, requests, invalid = await row(
                 db,
-                """SELECT coalesce(sum(coalesce(actual,reserved)),0),
-                       coalesce(sum(CASE WHEN scope_key=? THEN coalesce(actual,reserved) END),0),
+                """SELECT coalesce(sum(CASE WHEN currency=? THEN coalesce(actual,reserved) END),0),
+                       coalesce(sum(CASE WHEN currency=? AND scope_key=? THEN coalesce(actual,reserved) END),0),
                        count(*),coalesce(max(blocked OR actual>reserved),0) FROM dw_usage WHERE day=?""",
-                (scope_key, str(day)),
+                (profile.currency, profile.currency, scope_key, str(day)),
             )
             if (
                 invalid
@@ -502,17 +505,30 @@ class DailyRuntime:
             ):
                 return None
             await db.execute(
-                "INSERT INTO dw_usage VALUES(?,?,?,?,NULL,1)", (attempt, str(day), scope_key, cost)
+                """INSERT INTO dw_usage(attempt,day,scope_key,reserved,blocked,currency,system_reserved,fx_ppm,fx_basis,fx_until)
+                   VALUES(?,?,?,?,1,?,?,?,?,?)""",
+                (
+                    attempt,
+                    str(day),
+                    scope_key,
+                    cost,
+                    profile.currency,
+                    system_cost,
+                    profile.fx_ppm,
+                    profile.fx_basis,
+                    profile.fx_until,
+                ),
             )
         store = channel.bot.store
         async with store.transaction():
             db = store.db
             valid = await guard(db, scope, generation, consent)
             cursor = await db.execute(
-                """UPDATE dw_jobs SET status='generating',profile=?,prompt_hash=?,bundle_hash=?,
+                """UPDATE dw_jobs SET status='generating',profile=?,currency=?,prompt_hash=?,bundle_hash=?,
                    message_count=?,attempt=?,reserved=?,updated=? WHERE id=? AND status='pending' AND ?""",
                 (
                     profile.name,
+                    profile.currency,
                     prepared.prompt_hash,
                     bundle_hash(prepared),
                     prepared.counts["included_messages"],
@@ -536,7 +552,7 @@ class DailyRuntime:
                 str(day),
                 scope,
                 tokens,
-                cost,
+                system_cost,
                 limits,
                 (settings.user_daily_requests, settings.user_daily_tokens),
                 str(day - timedelta(days=14)),
@@ -548,7 +564,7 @@ class DailyRuntime:
                 else await store.reserve_model(*args, meter=meter)
             )
             if accepted:
-                return attempt, day, tokens, cost
+                return attempt, day, tokens, cost, system_cost
         await central._write("DELETE FROM dw_usage WHERE attempt=? AND actual IS NULL", (attempt,))
         return None
 
@@ -556,7 +572,7 @@ class DailyRuntime:
         self, channel, key, job, revision, config, profile, prepared, vault, reserved, result
     ):
         scope, _, _, _, _, generation, consent, _ = job
-        attempt, day, tokens, cost = reserved
+        attempt, day, tokens, cost, system_cost = reserved
         input_tokens, output_tokens = result.prompt_tokens, result.completion_tokens
         if (
             type(input_tokens) is not int
@@ -577,20 +593,22 @@ class DailyRuntime:
         if (cache or 0) + (write or 0) > input_tokens or (reasoning or 0) > output_tokens:
             raise Rejected("invalid_usage")
         measured = profile.rates.cost(input_tokens, output_tokens, cached=cache, write=write)
+        system_actual = profile.system_cost(measured)
         store = channel.bot.store
         await self.control.store._write(
-            "UPDATE dw_usage SET actual=? WHERE attempt=?", (measured, attempt)
+            "UPDATE dw_usage SET actual=?,system_actual=? WHERE attempt=?",
+            (measured, system_actual, attempt),
         )
         await store.settle_model(
             str(day),
             scope,
             input_tokens + output_tokens - tokens,
-            measured - cost,
+            system_actual - system_cost,
             meter=(
                 attempt,
                 input_tokens,
                 output_tokens,
-                measured,
+                system_actual,
                 profile.model_id if result.model_version == profile.model_id else None,
                 cache,
                 write,
