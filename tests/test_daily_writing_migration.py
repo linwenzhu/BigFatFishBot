@@ -78,3 +78,83 @@ asyncio.run(main())
         assert await store._rows("PRAGMA integrity_check") == [("ok",)]
         for table in ("dw_subscriptions", "dw_jobs", "dw_articles", "dw_parts"):
             assert not await store._rows(f"SELECT 1 FROM {table}")
+
+
+async def test_w4_upgrades_w3_and_allows_safe_disabled_downgrade(tmp_path):
+    import pytest
+
+    previous = os.environ.get("BFF_W3_SRC")
+    if not previous:
+        pytest.skip("set BFF_W3_SRC to the exact W3 source directory")
+    path = tmp_path / "w4-state.sqlite3"
+    env = dict(os.environ, PYTHONPATH=previous)
+    old_code = """
+import asyncio, sys
+from bigfatfish.store import Store
+from bigfatfish.daily_writing.settings import DailySettings
+from bigfatfish.daily_writing.storage import DailyStore
+async def main():
+    async with Store.open(sys.argv[1]) as store:
+        if sys.argv[2] == 'seed':
+            await store.register('synthetic')
+            await store.set_state('synthetic', 'allowed')
+            await store.consent('synthetic')
+            await store.record_chat('synthetic','default',1,'before','offline',('fixture',12,6))
+            await DailyStore(store).configure(0, DailySettings())
+        else:
+            assert not (await DailyStore(store).config())[1].enabled
+            assert await store._rows('SELECT body FROM dw_articles') == [('candidate preview',)]
+            assert await store._rows('SELECT outcome FROM dw_parts') == [('accepted',)]
+            assert (await store.history('synthetic',1))[0][2] == 'offline'
+            await store.reset('synthetic', forget=True)
+asyncio.run(main())
+"""
+
+    def old(stage):
+        subprocess.run(
+            [sys.executable, "-c", old_code, str(path), stage],
+            cwd=tmp_path,
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+
+    old("seed")
+    async with Store.open(path) as store:
+        count = await store._rows("SELECT model_policy FROM dw_subscriptions")
+        assert count == []
+        async with store.transaction():
+            db = store.db
+            await db.execute(
+                """INSERT INTO dw_subscriptions(scope,channel,account,peer,persona,endpoint,profile_key,
+                   since,revision,timezone,model_since,model_policy,auto_due)
+                   VALUES ('synthetic','qq','1','2','shen_jianwei','fixture','fixture',1,'r','UTC',1,4,10)"""
+            )
+            await db.execute(
+                """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,status,
+                   created,updated,trigger,intent) VALUES ('job','synthetic','2026-12-05','UTC',1,2,'','r',11,
+                   'delivered',3,3,'manual','manual')"""
+            )
+            await db.execute(
+                "INSERT INTO dw_articles VALUES ('job','title','genre','mixed','candidate preview',9876543210)"
+            )
+            await db.execute(
+                """INSERT INTO dw_parts(id,article,position,body,hash,outcome,changed)
+                   VALUES ('part','job',0,'candidate preview','hash','accepted',3)"""
+            )
+            await db.execute(
+                """INSERT INTO dw_usage(attempt,day,scope_key,reserved,currency,system_reserved)
+                   VALUES('test-attempt','2026-12-05','digest',10,'CNY',2)"""
+            )
+            # Downgrade: switch to a configuration that the strict W3 reader can consume.
+            # New execution grants and original receipt records stay in their own columns.
+            await db.execute(
+                """UPDATE dw_subscriptions SET model_since=NULL,delivery=0,auto_due=NULL,manual_since=NULL,
+                   review_since=NULL,revision=lower(hex(randomblob(16)))"""
+            )
+        assert not await store._rows("PRAGMA foreign_key_check")
+    old("rollback")
+    async with Store.open(path) as store:
+        assert await store._rows("PRAGMA integrity_check") == [("ok",)]
+        assert not await store._rows("SELECT * FROM dw_articles")
+        assert await store._rows("SELECT currency,system_reserved FROM dw_usage") == [("CNY", 2)]

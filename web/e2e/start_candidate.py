@@ -6,9 +6,11 @@ import os
 import shutil
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -79,6 +81,35 @@ def install_pi_mode(app, control: Path) -> None:
         return {"mode": mode}
 
 
+def install_daily_fixture(app, db_path):
+    @app.post("/__e2e__/daily-writing")
+    async def fixture():
+        scope = fingerprint("qq", "e2e-account", "e2e-sender")[:32]
+        day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        now = int(time.time())
+        async with Store.open(db_path) as store:
+            await store.grant_persona(scope, "shen_jianwei", True)
+            async with store.transaction():
+                await store.db.execute(
+                    """INSERT OR REPLACE INTO dw_subscriptions(scope,channel,account,peer,persona,endpoint,
+                       profile_key,since,revision,timezone,model_since,model_policy,delivery,delivery_since,review_since)
+                       VALUES (?,'qq','e2e-account','e2e-sender','shen_jianwei','synthetic','synthetic',?,
+                       'synthetic','Asia/Shanghai',?,4,1,?,?)""",
+                    (scope, now, now, now, now),
+                )
+                await store.db.execute(
+                    """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,status,created,updated)
+                       SELECT 'abcdef123456abcdef123456',?,?, 'Asia/Shanghai',?,?,coalesce(
+                       (SELECT revision FROM data_generation WHERE user_id=?),''),'synthetic',1,'generated',?,?""",
+                    (scope, day, now - 60, now + 60, scope, now, now),
+                )
+                await store.db.execute(
+                    """INSERT INTO dw_articles VALUES ('abcdef123456abcdef123456','测试文集','随笔','fiction',?,?)""",
+                    ("<img src=x onerror=alert(1)>", now + 3600),
+                )
+        return {"day": day}
+
+
 with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
     root = state_directory(Path(directory) / "core", "core")
     wechat = state_directory(Path(directory) / "wechat", "core")
@@ -99,6 +130,7 @@ with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
     personas = root / "personas"
     personas.mkdir()
     copyfile(Path("../characters/taffy/ace_taffy.json"), personas / "ace_taffy.json")
+    copyfile(Path("../characters/vera/shen_jianwei.json"), personas / "shen_jianwei.json")
     os.environ["PERSONA_DIR"] = str(personas)
     os.environ["SILLYTAVERN_URL"] = "http://127.0.0.1:19997"
     os.environ["BFF_V2_QQ_TOKEN"] = "q" * 48
@@ -147,6 +179,7 @@ with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
     def create_app_with_pi_mode(*args, **kwargs):
         app = original_create_app(*args, **kwargs)
         install_pi_mode(app, control)
+        install_daily_fixture(app, root / "bot.sqlite3")
         return app
 
     cli.create_app = create_app_with_pi_mode

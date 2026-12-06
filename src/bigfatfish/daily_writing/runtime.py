@@ -581,14 +581,14 @@ class DailyRuntime:
                     return await self.finish(channel, key, "cancelled", "provider_consent_changed")
                 async with bot.model_slots:
                     if not self.directory.accepting or not await self.authorized(
-                        channel, key, revision
+                        channel, key, revision, config
                     ):
                         return await self.finish(channel, key, "cancelled", "authorization_changed")
                     attempt = await self.reserve(channel, key, job, config, profile, prepared)
                     if not attempt:
                         return await self.finish(channel, key, "skipped", "budget_denied")
                     if not self.directory.accepting or not await self.authorized(
-                        channel, key, revision
+                        channel, key, revision, config
                     ):
                         return await self.finish(channel, key, "cancelled", "authorization_changed")
 
