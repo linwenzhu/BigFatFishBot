@@ -1,5 +1,11 @@
 # 最终测试报告
 
+## VERA 每日文学创作 W2/W3
+
+- 专项及旧人格合并回归 26 通过，含实际 SQLite V11 回滚、防删除数据复活及 HTTP Mock。Pi Worker 20 通过，Ruff、Web 类型和构建通过。
+- 相同环境 Python 候选 573 通过、4 跳过、10 失败，基线 552 通过、4 跳过、同一组 10 失败。Playwright 在隔离后端本地端口绑定被拒时退出。
+- 真实模型请求及真实发送均为零。见 [W2 验收](docs/validation/VERA-W2-validation.md) 和 [W3 验收](docs/validation/VERA-W3-validation.md)。
+
 ## D16 Pi Agent Runtime 候选（2026-12-06）
 
 - Pi Agent Core/ai 1.8.0（MIT，Node ≥22.19）；真实 Agent Loop + 自定义 streamFn/Tool execute，不重写循环。
