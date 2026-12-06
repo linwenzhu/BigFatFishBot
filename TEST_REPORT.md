@@ -1,5 +1,12 @@
 # 最终测试报告
 
+## D14-M-FIX01 LLBot 签名恢复（2026-12-05）
+
+- 只读审计确认生产目录、容器、挂载、tmpfs/TMPDIR、非 root 与只读根文件系统均与既有 ARM64 修复一致；实际加载的是 linux-arm64-musl 原生构建 `cc10255b…`（插件 1.0.5）。
+- 隔离 A/B 探针（生产实例停止、候选容器同镜像同安全配置、直接调用原生 `init`，不登录 QQ）：1.0.5 带 uin 3/3 抛 `invalid environment acknowledgement`，1.0.6 带 uin 3/3 通过、无 uin 亦通过。签名服务同期正常：`/api/sign/info` 200，分组、允许的 QQ 号与 `wtlogin.*` 权限齐备。
+- 生产替换插件 1.0.6 后：`[Sign] init` 通过，存档会话恢复（`Online registered!`），OneBot WS 3001 监听，`get_login_info` 返回生产小号、`get_status.online=true`，QQ Adapter 自动 `onebot_connected`，Core `health` 为 `qq online`、`ilink online`、`core 200`。
+- 微信未重启，三路绑定保持活动；两库 `integrity_check=ok`、外键违规 0；模型仍为 `deepseek-flash`，人格与引擎映射未变。恢复后 20:44 起真实 QQ 私聊连续问答，恢复后约 1 分钟 6 轮、13 片全部投递成功（`accepted_parts` 全数，`rejected`/`unknown` 为 0，无重复），OneBot `message_sent=13` 与分片总数一致，`message_received` 同步为 7。`/status`、`/model` 命令级复核与手机显示待作者确认。[验收](docs/validation/D14-llbot-sign-recovery.md) · [维护设计](docs/design/D14-llbot-maintenance.md)
+
 ## D14-M 模型适配（2026-12-05）
 
 - 336 项 Python 回归和 6 项 Chromium 管理台测试通过。固定上游 SillyTavern 完成 TAFFY 与 VERA 原生组装，模型调用及两端用户数据使用合成夹具。Ruff、TypeScript 和 Vite 构建检查通过。
