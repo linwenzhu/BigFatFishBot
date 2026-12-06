@@ -14,6 +14,7 @@ from ..budget import BUSINESS_TZ
 from ..messages import split_text
 from ..model import ModelUnavailable
 from .contracts import Rejected
+from .delivery import Outbox
 from .material import bundle_hash, prepare_day
 from .provider import WritingProvider
 from .skill import digest
@@ -207,6 +208,7 @@ class DailyRuntime:
         for key, service in directory.services.items():
             channel = self.channels[key] = DailyChannel(self, service)
             service.daily = service.bot.daily = channel
+        self.outbox = Outbox(self)
 
     def challenge(self, scope, kind, profile):
         now = self.clock()
@@ -228,6 +230,54 @@ class DailyRuntime:
     async def maintain(self):
         for channel in self.channels.values():
             await channel.storage.maintain(self.clock())
+
+    async def tick(self):
+        await self.maintain()
+        await self.outbox.maintain()
+        _, config = await self.control.config()
+        if not (config.enabled and self.provider.approved and self.directory.accepting):
+            return
+        for channel in self.channels.values():
+            scopes = await channel.bot.store._rows(
+                "SELECT scope FROM dw_subscriptions WHERE model_since IS NOT NULL ORDER BY scope"
+            )
+            for (scope,) in scopes:
+                if not self.directory.accepting:
+                    return
+                if not await self.resume_pending(channel, scope):
+                    await self.schedule(channel, scope)
+
+    async def resume_pending(self, channel, scope):
+        async with self.lock:
+            revision, config = await self.control.config()
+            if not (config.enabled and self.provider.approved and self.directory.accepting):
+                return False
+            sub = await channel.subscription(scope)
+            if not sub or sub[5] is None:
+                return False
+            pending = await channel.bot.store._rows(
+                "SELECT id,day,zone FROM dw_jobs WHERE scope=? AND status='pending' ORDER BY end DESC LIMIT 1",
+                (scope,),
+            )
+            if not pending:
+                return False
+            key, stamp, zone = pending[0]
+            now = self.clock()
+            today = datetime.fromtimestamp(now, ZoneInfo(zone)).date()
+            due = datetime.combine(today, time.fromisoformat(config.at), ZoneInfo(zone)).timestamp()
+            if stamp == str(today - timedelta(days=1)) and now < due + config.catchup_hours * 3600:
+                await self.generate(channel, key, revision, config, sub)
+                return True
+            await self.finish(channel, key, "skipped", "catchup_expired")
+            return False
+
+    async def serve(self):
+        while True:
+            try:
+                await self.tick()
+            except Exception as error:
+                log.warning("daily_writing_tick_failed", extra={"error_type": type(error).__name__})
+            await asyncio.sleep(15)
 
     async def schedule(self, channel, scope, *, manual=False, execute=True):
         async with self.lock:

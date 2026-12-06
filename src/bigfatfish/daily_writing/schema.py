@@ -46,7 +46,7 @@ DAILY_SCHEMA = (
         id TEXT PRIMARY KEY, article TEXT NOT NULL REFERENCES dw_articles(id) ON DELETE CASCADE,
         position INTEGER NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL,
         outcome TEXT NOT NULL DEFAULT 'ready', attempts INTEGER NOT NULL DEFAULT 0,
-        lease TEXT, changed REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0,
+        lease TEXT, instance TEXT, authorized INTEGER NOT NULL DEFAULT 0, changed REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0,
         UNIQUE(article,position)
     )""",
     """CREATE TABLE IF NOT EXISTS dw_usage(

@@ -191,6 +191,40 @@ class RemoteChannel:
                 pass
             await asyncio.sleep(2)
 
+    async def deliver_daily_qq(self, account: int, send) -> None:
+        while True:
+            try:
+                await self._daily_qq(account, send)
+            except (httpx.HTTPError, ValueError, TypeError, KeyError):
+                pass
+            await asyncio.sleep(2)
+
+    async def _daily_qq(self, account, send) -> None:
+        base = "/v2/channel/daily/"
+        identity = {"account": str(account), "instance": self.instance}
+        claimed = await self.client.post(base + "claim", json=identity)
+        if claimed.status_code in (204, 404):
+            return
+        claimed.raise_for_status()
+        lease = claimed.json()
+        if lease.get("kind") != "daily_writing":
+            return
+        identity.update(part=lease["id"], lease=lease["lease"])
+        allowed = await self.client.post(base + "authorize", json=identity)
+        if allowed.status_code == 204:
+            return
+        allowed.raise_for_status()
+        packet = allowed.json()
+        try:
+            await send(int(packet["sender"]), packet["text"])
+        except SendRejected:
+            outcome = "rejected"
+        except Exception:
+            outcome = "unknown"
+        else:
+            outcome = "accepted"
+        await self._retry("POST", base + "receipt", json={**identity, "outcome": outcome})
+
     async def _drive(self, job_id: str, message: Message) -> bool:
         path = f"/v2/tasks/{job_id}"
         try:

@@ -103,7 +103,7 @@ class OneBotConnection:
                 if not reply.done():
                     reply.set_exception(Disconnected())
 
-    async def request(self, action: str, params: dict) -> object:
+    async def request(self, action: str, params: dict, *, proactive=False) -> object:
         if self.socket.closed:
             raise Disconnected()
         echo = token_hex(16)
@@ -119,6 +119,10 @@ class OneBotConnection:
                 pending.exception()
         code = result.get("retcode")
         if result.get("status") != "ok" or type(code) is not int or code != 0:
+            if proactive and (
+                result.get("status") != "failed" or type(code) is not int or code <= 0
+            ):
+                raise ProtocolError("ambiguous OneBot response")
             raise SendRejected
         return result.get("data")
 
@@ -175,6 +179,13 @@ class OneBotConnection:
         await active.request(
             "send_private_msg",
             {"user_id": sender, "message": [{"type": "text", "data": {"text": content}}]},
+        )
+
+    async def send_daily(self, sender: int, content: str) -> None:
+        await self.request(
+            "send_private_msg",
+            {"user_id": sender, "message": [{"type": "text", "data": {"text": content}}]},
+            proactive=True,
         )
 
 
@@ -241,6 +252,10 @@ async def _connection(client, url, token, bot_id, adapter, stop, timeout, buffer
             )
             if hasattr(adapter, "restore_qq"):
                 tasks.append(asyncio.create_task(adapter.restore_qq(bot_id, connection.send)))
+            if hasattr(adapter, "deliver_daily_qq"):
+                tasks.append(
+                    asyncio.create_task(adapter.deliver_daily_qq(bot_id, connection.send_daily))
+                )
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()

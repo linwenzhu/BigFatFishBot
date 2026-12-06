@@ -161,7 +161,7 @@ class DailyStore:
             )
             if not enabled:
                 await self.store.db.execute(
-                    """UPDATE dw_parts SET outcome='cancelled',lease=NULL WHERE outcome IN ('ready','rejected')
+                    """UPDATE dw_parts SET outcome='cancelled',lease=NULL WHERE outcome IN ('ready','rejected','leased')
                        AND article IN (SELECT id FROM dw_jobs WHERE scope=?)""",
                     (scope,),
                 )
@@ -176,7 +176,11 @@ class DailyStore:
                 (now - 180,),
             )
             await db.execute(
-                "UPDATE dw_parts SET outcome='unknown',lease=NULL WHERE outcome='sending' AND changed<?",
+                "UPDATE dw_parts SET outcome='ready',lease=NULL,instance=NULL WHERE outcome='leased' AND changed<?",
+                (now - 30,),
+            )
+            await db.execute(
+                "UPDATE dw_parts SET outcome='unknown' WHERE outcome='sending' AND changed<?",
                 (now - 90,),
             )
             await db.execute(

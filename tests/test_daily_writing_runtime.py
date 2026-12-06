@@ -216,3 +216,94 @@ async def test_daily_fail_closed(tmp_path, case):
         if key and case != "withdrawal":
             assert await daily.schedule(channel, user.user) == key
             assert len(fake.calls) == int(case == "missing_usage")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["accepted", "rejected", "unknown", "lost_receipt", "withdraw"])
+async def test_qq_outbox_http(tmp_path, outcome):
+    import httpx
+
+    from bigfatfish.unified.api import create_app
+    from bigfatfish.unified.service import AdapterReport
+
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        user = message()
+        wx = message("ilink")
+        channel = daily.channels["qq"]
+        await authorize(channel, user)
+        await authorize(daily.channels["ilink"], wx)
+        await channel.command(user, "delivery on")
+        await capture(directory, channel, user, clock)
+        await capture(directory, daily.channels["ilink"], wx, clock)
+        clock.advance(hours=7)
+        await daily.tick()
+        assert len(fake.calls) == 2
+        await daily.tick()
+        assert len(fake.calls) == 2
+        app = create_app(directory, {"qq": "q" * 32, "ilink": "w" * 32})
+        instance = "a" * 32
+        service = directory.route("qq")
+        service.heartbeat(
+            "qq",
+            True,
+            AdapterReport(instance=instance, version="development", accounts=1, bindings=1),
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": "Bearer " + "q" * 32},
+        ) as client:
+
+            async def post(op, data=None, **kwargs):
+                return await client.post("/v2/channel/daily/" + op, json=data or auth, **kwargs)
+
+            auth = {"account": user.account, "instance": instance}
+            assert (
+                await post("claim", headers={"Authorization": "Bearer " + "w" * 32})
+            ).status_code == 404
+            assert (await post("claim", {**auth, "account": "88646"})).status_code == 204
+            claim = (await post("claim")).json()
+            assert claim["kind"] == "daily_writing"
+            assert (await post("claim")).status_code == 204
+            auth.update(part=claim["id"], lease=claim["lease"])
+            if outcome == "withdraw":
+                await channel.command(user, "delivery off")
+                assert (await post("authorize")).status_code == 204
+                return
+            packet = (await post("authorize")).json()
+            assert packet["sender"] == user.sender
+            assert "文学创作" in packet["text"]
+            assert (await post("authorize")).status_code == 204
+            if outcome != "lost_receipt":
+                for _ in range(2):
+                    assert (await post("receipt", {**auth, "outcome": outcome})).status_code == 204
+            clock.advance(seconds=91)
+            await daily.tick()
+            result = await post("claim", {"account": user.account, "instance": instance})
+            if outcome == "rejected":
+                assert result.json()["id"] == claim["id"]
+            else:
+                assert result.status_code == 204
+            assert len(fake.calls) == 2
+            if outcome == "lost_receipt":
+                assert await channel.bot.store._rows("SELECT outcome FROM dw_parts") == [
+                    ("unknown",)
+                ]
+
+
+@pytest.mark.asyncio
+async def test_reset_and_forget(tmp_path):
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        user = message()
+        channel = daily.channels["qq"]
+        await authorize(channel, user)
+        await capture(directory, channel, user, clock)
+        clock.advance(hours=7)
+        key = await daily.schedule(channel, user.user)
+        store = channel.bot.store
+        async with store.transaction():
+            await store.bump_generation(user.user)
+        assert "数扇窗" in await channel.command(user, f"read {key}")
+        await store.reset(user.user, forget=True)
+        assert not await store._rows("SELECT * FROM dw_subscriptions")
+        assert not await store._rows("SELECT * FROM dw_articles")
