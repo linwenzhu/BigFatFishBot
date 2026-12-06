@@ -105,7 +105,7 @@ class DailyChannel:
         if not config.enabled or not self.runtime.provider.approved:
             return "每日文学创作暂未开放。"
         if fields == ["delivery", "on"]:
-            if not subscription or subscription[5] is None or message.channel != "qq":
+            if not subscription or subscription[5] is None:
                 return "当前渠道无法开启自动发送。可在文集中取稿。"
             await self.storage.delivery(scope, True, now)
             return "已同意每日作品通过本账号私聊自动发送。"
@@ -208,7 +208,8 @@ class DailyRuntime:
         for key, service in directory.services.items():
             channel = self.channels[key] = DailyChannel(self, service)
             service.daily = service.bot.daily = channel
-        self.outbox = Outbox(self)
+        self.outboxes = {kind: Outbox(self, kind) for kind in ("qq", "ilink")}
+        self.outbox = self.outboxes["qq"]
 
     def challenge(self, scope, kind, profile):
         now = self.clock()
@@ -233,7 +234,8 @@ class DailyRuntime:
 
     async def tick(self):
         await self.maintain()
-        await self.outbox.maintain()
+        for outbox in self.outboxes.values():
+            await outbox.maintain()
         _, config = await self.control.config()
         if not (config.enabled and self.provider.approved and self.directory.accepting):
             return

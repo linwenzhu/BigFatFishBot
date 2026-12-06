@@ -39,6 +39,11 @@ class SendRejected(Exception):
     outcome = "rejected"
 
 
+class DailySendWaiting(Exception):
+    def __init__(self, reason):
+        self.reason = reason
+
+
 class CoreUnavailable(ConnectionError):
     """The QQ event has not yet been durably admitted."""
 
@@ -199,9 +204,15 @@ class RemoteChannel:
                 pass
             await asyncio.sleep(2)
 
-    async def _daily_qq(self, account, send) -> None:
+    async def _daily_qq(self, account, send):
+        async def deliver(sender, text, _):
+            await send(int(sender), text)
+
+        await self.daily_delivery(str(account), {}, deliver)
+
+    async def daily_delivery(self, account, peers, send):
         base = "/v2/channel/daily/"
-        identity = {"account": str(account), "instance": self.instance}
+        identity = {"account": account, "instance": self.instance, "peers": peers}
         claimed = await self.client.post(base + "claim", json=identity)
         if claimed.status_code in (204, 404):
             return
@@ -211,12 +222,14 @@ class RemoteChannel:
             return
         identity.update(part=lease["id"], lease=lease["lease"])
         allowed = await self.client.post(base + "authorize", json=identity)
-        if allowed.status_code == 204:
+        if allowed.status_code in (204, 404):
             return
         allowed.raise_for_status()
         packet = allowed.json()
         try:
-            await send(int(packet["sender"]), packet["text"])
+            await send(packet["sender"], packet["text"], packet.get("context"))
+        except DailySendWaiting as error:
+            outcome = error.reason
         except SendRejected:
             outcome = "rejected"
         except Exception:
@@ -224,6 +237,15 @@ class RemoteChannel:
         else:
             outcome = "accepted"
         await self._retry("POST", base + "receipt", json={**identity, "outcome": outcome})
+
+    async def daily_contexts(self, account, peers):
+        response = await self.client.post(
+            "/v2/channel/daily/context",
+            json={"account": account, "instance": self.instance, "peers": peers},
+        )
+        if response.status_code == 200:
+            return response.json()
+        return None
 
     async def _drive(self, job_id: str, message: Message) -> bool:
         path = f"/v2/tasks/{job_id}"

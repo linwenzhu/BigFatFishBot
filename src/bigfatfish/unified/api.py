@@ -54,7 +54,8 @@ def create_app(
                 await asyncio.sleep(10)
                 await directory.prune()
                 await directory.daily.maintain()
-                await directory.daily.outbox.maintain()
+                for outbox in directory.daily.outboxes.values():
+                    await outbox.maintain()
 
         maintenance = asyncio.create_task(clean())
         writing = asyncio.create_task(directory.daily.serve())
@@ -127,23 +128,30 @@ def create_app(
             raise HTTPException(404, "not available")
         return await directory.route(channel).restore_qq(account)
 
-    async def daily_qq(channel: Annotated[Channel, Depends(authenticate)]):
-        if channel != "qq":
-            raise HTTPException(404, "proactive delivery unavailable")
-        return directory.daily.outbox
+    async def daily_outbox(channel: Annotated[Channel, Depends(authenticate)]):
+        if channel == "ilink":
+            _, config = await directory.daily.control.config()
+            if "ilink" not in config.channels:
+                raise HTTPException(404, "proactive delivery unavailable")
+        return directory.daily.outboxes[channel]
+
+    @app.post("/v2/channel/daily/context")
+    async def daily_context(body: Claim, outbox: Annotated[Outbox, Depends(daily_outbox)]):
+        result = await outbox.contexts(body)
+        return result if result is not None else Response(status_code=204)
 
     @app.post("/v2/channel/daily/claim")
-    async def daily_claim(body: Claim, outbox: Annotated[Outbox, Depends(daily_qq)]):
+    async def daily_claim(body: Claim, outbox: Annotated[Outbox, Depends(daily_outbox)]):
         result = await outbox.claim(body)
         return result if result else Response(status_code=204)
 
     @app.post("/v2/channel/daily/authorize")
-    async def daily_authorize(body: Part, outbox: Annotated[Outbox, Depends(daily_qq)]):
+    async def daily_authorize(body: Part, outbox: Annotated[Outbox, Depends(daily_outbox)]):
         result = await outbox.authorize(body)
         return result if result else Response(status_code=204)
 
     @app.post("/v2/channel/daily/receipt", status_code=204, response_class=Response)
-    async def daily_receipt(body: Confirmation, outbox: Annotated[Outbox, Depends(daily_qq)]):
+    async def daily_receipt(body: Confirmation, outbox: Annotated[Outbox, Depends(daily_outbox)]):
         if not await outbox.receipt(body):
             raise HTTPException(409, "article receipt conflict")
 
