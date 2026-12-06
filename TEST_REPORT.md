@@ -1,3 +1,4 @@
+- W4 创作用户开通：管理端 total=2、capture=true、auto=false、manual/review 已授权、dw_jobs=0、用量 0；未发消息/未生成。
 - W4 生产切换：606 passed/8 skipped（清理代理 env）；62 专项/迁移/旧版回滚；Native 3；每日创作 Playwright 2；Ruff/typecheck/Vite/Worker 20；候选 515 manifest OK。
 # 最终测试报告
 
