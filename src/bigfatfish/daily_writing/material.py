@@ -59,8 +59,11 @@ async def prepare_day(bot, role, job, config):
     )
     if len(rows) > 1000 or any(len(body) > 12000 for _, _, _, body, _ in rows):
         raise Rejected("context_over_budget")
-    if any(captured_version != version for _, _, _, _, captured_version in rows):
-        raise Rejected("role_version_changed")
+    if any(
+        not isinstance(captured_version, int) or captured_version <= 0 or captured_version > version
+        for _, _, _, _, captured_version in rows
+    ):
+        raise Rejected("role_version_unknown")
     messages = [
         Message(
             **base,

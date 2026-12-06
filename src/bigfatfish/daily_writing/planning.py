@@ -73,11 +73,20 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         raise Rejected("provider_consent_changed")
     version = await channel.permitted(scope)
     history_rows = [item for item in rows if item[1] < eligible_start]
+    role_version = version.version
+    versions = sorted({item[2] for item in rows if item[2] is not None})
+    historical_versions = [value for value in versions if value != role_version]
+    unknown_versions = [
+        value
+        for value in versions
+        if not isinstance(value, int) or value <= 0 or value > role_version
+    ]
     partial = (
         (old[7] if old else False)
         or cutoff < end
         or eligible_start > start
         or bool(history_rows)
+        or bool(historical_versions)
         or bool(gaps)
         or not covered
     )
@@ -88,8 +97,8 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         if not any(item[3] == "user" for item in rows)
         else "context_over_budget"
         if len(rows) > 1000
-        else "role_version_changed"
-        if any(item[2] != version.version for item in rows)
+        else "role_version_unknown"
+        if unknown_versions
         else None
     )
     if not old and len(gaps) >= max(4, len(rows) // 2):
@@ -134,7 +143,9 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
                 [generation, sub[6], profile_key, str(day), start, end, cutoff, rows, gaps]
             ).encode()
         ),
-        version=version.version,
+        version=role_version,
+        versions=versions,
+        historical_versions=historical_versions,
         generation=generation,
         consent=sub[6],
     )
