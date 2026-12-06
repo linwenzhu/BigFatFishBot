@@ -37,7 +37,7 @@
 - **备份**：SQLite backup API 到唯一目录，`journal_mode=DELETE` 去除 WAL sidecar，逐库核对 integrity/fk/行数；权限 0600；实跑 PASS（QQ/iLink 各一份）。
 - **排空**：新增 `scripts/d16_drain.py`；适配器是唯一投递路径，采用有界维护窗口（停适配器→只读轮询 pending/processing、undelivered、uncommitted→超时自动重启适配器）；成功/超时回滚单测 **3 passed**；对候选备份实跑 `empty=true` exit 0。
 - **preflight**：真实读取生产 plist/services/dual/core.env/selection，生成独立 staging 的 services/dual/launchd；校验 ProgramArguments 路径、DATA_DIR、Worker、初始 `AGENT_RUNTIME=legacy`、`PI_RUNTIME_ENABLED=true`、共享选择非 Pi；**隔离复制两个权威库启动候选 Core（127.0.0.1:18899），`/v2/admin/runtime active=legacy` PASS**。
-- 冻结 app 不含验收脚本；工具从 Git SHA 加载。Runbook 已更新为真实 DB 路径、排空脚本、备份、切换/回滚/健康断言命令。
+- 冻结 app 由构建脚本剔除全部 `d16_*` 验收/运维脚本（MANIFEST 仅运行代码），工具从 Git 工具 SHA 加载；复跑 preflight PASS 与 S238 234 断言 PASS。Runbook 已更新为真实 DB 路径、排空脚本、备份、切换/回滚/健康断言命令。
 
 ## S260 回归与发布申请
 

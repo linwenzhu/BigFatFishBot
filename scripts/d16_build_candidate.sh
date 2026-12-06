@@ -27,6 +27,10 @@ if [ -e "$root" ]; then
 fi
 mkdir -p "$app"
 git archive "$sha" | tar -x -C "$app"
+# Acceptance/ops tooling must never freeze into the app artifact; it is loaded
+# from the fixed Git tool SHA instead.
+rm -f "$app"/scripts/d16_*.py "$app"/scripts/d16_*.sh
+rm -rf "$app"/scripts/__pycache__
 cd "$app"
 uv sync --locked --no-dev
 npm --prefix web ci
