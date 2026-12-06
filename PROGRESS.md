@@ -1,5 +1,11 @@
 # 项目进度
 
+## D15 模型供应商架构及 Mistral
+
+- 生成适配器移入统一注册和配置。保留旧 DeepSeek、Kimi 默认配置，接入通用 OpenAI-compatible、多实例配置和官方 Mistral Large 4 / Small 4。
+- 动态管理页、账户目录验证、双渠道全局显式切换和回退、独立服务授权及每次调用费率快照已完成离线验证。生产仍使用现有 DSH 程序及角色版本，发布需独立审查。
+- [耦合审计](docs/research/R13-model-provider-architecture.md) · [架构](docs/design/D15-provider-architecture.md) · [开发及迁移](docs/design/D15-provider-development.md) · [验收](docs/validation/D15-provider-architecture.md)
+
 ## VERA v11
 
 - 将生产中的 v11 按原字节同步到角色卡。作者仅修改了角色版本号和成年虚构亲密场景的 `voice` 段落。上版 v10 按原文件归档，热加载脚本支持核对两版。

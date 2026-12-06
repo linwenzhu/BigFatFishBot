@@ -74,6 +74,7 @@ class TurnBudget:
 
     def __init__(self, budget: ModelBudget, request: GenerationRequest):
         self._budget = budget
+        self._snapshot = budget.snapshot()
         self._request = request
         self.requests = self.tokens = self.cost = 0
 
@@ -88,9 +89,9 @@ class TurnBudget:
                 scope.cancel.set()
             raise asyncio.CancelledError
         input_tokens = model_input_bound(messages, options, options.get("input_reserve", 0))
-        output_bound = self._budget.output_bound(max_tokens)
+        output_bound = self._snapshot.output_bound(max_tokens)
         tokens = input_tokens + output_bound
-        cost = self._budget.estimate_cost(input_tokens, output_bound)
+        cost = self._snapshot.rates.cost(input_tokens, output_bound)
         limits = scope.limits
         if (
             self.requests >= limits.requests
@@ -103,7 +104,12 @@ class TurnBudget:
         self.tokens += tokens
         self.cost += cost
         return await self._budget.complete(
-            user, messages, max_tokens=max_tokens, purpose=purpose, **options
+            user,
+            messages,
+            max_tokens=max_tokens,
+            purpose=purpose,
+            snapshot=self._snapshot,
+            **options,
         )
 
 

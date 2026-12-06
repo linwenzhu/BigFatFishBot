@@ -22,7 +22,7 @@ from .tools import Result
 
 
 class Network:
-    def __init__(self, store, settings, *, active_provider=None):
+    def __init__(self, store, settings, *, native_available=None):
         self.store = store
         self.settings = settings
         key = settings.deepseek_api_key.get_secret_value() if settings.deepseek_api_key else ""
@@ -31,15 +31,13 @@ class Network:
         self.rest_fetch = DeepSeekFetchProvider(rest, settings.agent_remote_fetch_hosts)
         self.local_fetch = LocalFetchProvider()
         self.cache = SearchCache(settings.agent_cache_capacity)
-        self.active_provider = active_provider or (lambda: settings.model_provider)
+        self.native_available = native_available or (
+            lambda: self.settings.deepseek_base_url.host == "api.deepseek.com"
+        )
 
     def search_backends(self):
         name = self.settings.agent_search_provider
-        native = (
-            self.active_provider() == "deepseek"
-            and self.settings.deepseek_base_url.host == "api.deepseek.com"
-        )
-        native = ["deepseek_native"] if native else []
+        native = ["deepseek_native"] if self.native_available() else []
         rest = ["deepseek_rest"] if self.settings.agent_rest_enabled else []
         if name == "deepseek_native":
             return native

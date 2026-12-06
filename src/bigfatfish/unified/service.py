@@ -304,7 +304,8 @@ class CoreService:
                 and job.user in self.bot.settings.admin_ids
             )
             quality_ack = fields in (["/quality", "consent"], ["/quality", "withdraw"])
-            if privacy_ack or grant_ack or quality_ack or fields == ["/model", "withdraw", "kimi"]:
+            model_ack = len(fields) == 3 and fields[:2] == ["/model", "withdraw"]
+            if privacy_ack or grant_ack or quality_ack or model_ack:
                 # Only these replies concern a change made by the command itself.
                 job.generation = await self.bot.store.generation(job.user)
                 await self.journal.refresh_control(job.id, job.generation, privacy_ack)

@@ -24,7 +24,7 @@ from .budget import BudgetExceeded, ModelBudget
 from .conversation import EngineManager, EngineProfile, GenerationRequest
 from .conversation_context import ConversationContext, TurnLimits, snapshot
 from .messages import TRUNCATION_NOTICE, Message
-from .model import ChatModel, ModelUnavailable
+from .model import ChatModel, ModelCapabilityError, ModelUnavailable, processing_services
 from .persona.archive import plan_window
 from .persona.config import DeliveryStyle, Persona, ReplyStyle
 from .persona.dialogue import Interaction, configured_events, state_instruction
@@ -61,8 +61,7 @@ NEW_TOPIC = re.compile(r"^(?:换个话题|换个问题|另外问|聊点别的|�
 Authorization = Callable[[], Awaitable[bool]]
 
 PRIVACY = (
-    "我是大肥鱼机器人，回复由 AI 生成。聊天开启后，你的文字和相关历史会发送给 "
-    "DeepSeek 生成回复及提取记忆。我们在本机保存按人格分隔的对话、摘要、偏好、互动状态和用量，"
+    "我们在本机保存按人格分隔的对话、摘要、偏好、互动状态和用量，"
     "并为审批与去重保留必要的标识。请勿发送敏感信息。\n"
     "启用联网时公开查询可交由 DeepSeek 处理，指定公开链接会被读取。可用 /web off 关闭自动搜索。\n"
     "联网回答及引用了该回答的对话最多短期保留 30 分钟，用于连续聊天。\n"
@@ -105,6 +104,7 @@ class Bot:
         )
         self.store = store
         self.model = model
+        self.model_services = {}
         self.budget = ModelBudget(store, model, settings)
         if engines is None and settings.sillytavern_url:
             from .sillytavern import SillyTavernEngine, SillyTavernRuntime
@@ -147,17 +147,14 @@ class Bot:
 
     @property
     def privacy(self) -> str:
-        if getattr(self.model, "consent_scope", None):
-            return (
-                self.privacy_base.replace(
-                    "DeepSeek 生成回复及提取记忆。",
-                    "经你单独同意的 Kimi 服务生成回复及提取记忆。",
-                    1,
-                )
-                + "\n"
-                + self.model_notice()
-            )
-        return self.privacy_base
+        identity = getattr(self.model, "identity", None)
+        name = identity.display_name if identity else "当前模型服务"
+        intro = (
+            "我是大肥鱼机器人，回复由 AI 生成。聊天开启后，你的文字和相关历史会发送给 "
+            f"{name} 生成回复及提取记忆。"
+        )
+        notice = "\n" + self.model_notice() if getattr(self.model, "consent_scope", None) else ""
+        return intro + self.privacy_base + notice
 
     def check_role(self, persona: Persona) -> None:
         metadata = {"persona_id": persona.id, "persona_version": persona.version}
@@ -319,9 +316,18 @@ class Bot:
             await self.store.reset(user, forget=True)
             self.rates.pop(user, None)
             return "已删除所有人格的对话、记忆、状态、选择和个人用量，已撤回存储同意。"
-        if command == "/model" and arg == "withdraw kimi":
-            await self.store.retract_model_consent(user)
-            return "已撤回向 Kimi 服务发送会话的同意。现有本地聊天与记忆仍可用 /forget 删除。"
+        model_action, _, provider_id = arg.partition(" ") if command == "/model" else ("", "", "")
+        if command == "/model" and model_action == "withdraw":
+            services = self.model_services | processing_services(self.model)
+            if provider_id == "all":
+                await self.store.retract_model_consent(user)
+                name = "全部单独授权的模型服务"
+            elif provider_id in services:
+                name, _, scope = services[provider_id]
+                await self.store.retract_model_consent(user, scope)
+            else:
+                return "未找到该服务。发送 /model 查看模型，或发送 /model withdraw all 撤回全部独立授权。"
+            return f"已撤回向 {name} 发送会话的同意。现有本地聊天与记忆仍可用 /forget 删除。"
         if command == "/status":
             status = (
                 "管理员"
@@ -409,12 +415,27 @@ class Bot:
             await self.store.reset(user, persona_id=persona.id)
             return "已清空近期对话（当前人格），并清除短期工作记忆和自然语言状态。用 /forget 可删除所有人格的个人数据。"
         if command == "/model":
-            scope = getattr(self.model, "consent_scope", None)
-            if arg == "consent kimi" and scope and consent and (state == "allowed" or admin):
+            active = processing_services(self.model)
+            if (
+                model_action == "consent"
+                and provider_id in active
+                and consent
+                and (state == "allowed" or admin)
+            ):
+                name, _, scope = active[provider_id]
                 await self.store.grant_model_consent(user, scope)
-                return "已同意当前 Kimi 服务处理聊天。用 /model withdraw kimi 可撤回。"
-            if scope:
-                return self.model_notice()
+                return f"已同意当前 {name} 服务处理聊天。用 /model withdraw {provider_id} 可撤回。"
+            if model_action == "status" and provider_id:
+                service = (self.model_services | active).get(provider_id)
+                if not service:
+                    return "未找到该模型服务。用 /model 查看当前模型。"
+                name, endpoint, scope = service
+                status = "已同意" if await self.store.model_consent(user, scope) else "尚未同意"
+                return f"{name}（{endpoint}）授权状态 {status}。用 /model withdraw {provider_id} 可撤回。"
+            if active:
+                scope = next(iter(active.values()))[2]
+                status = "已同意" if await self.store.model_consent(user, scope) else "尚未同意"
+                return self.model_notice() + f"\n当前服务授权状态 {status}。"
             return f"当前模型 {self.model.name}"
         if command == "/usage" and arg in {"", "all"}:
             count, prompt, output = await self.store.usage(None if arg else user)
@@ -533,9 +554,13 @@ class Bot:
         return candidate if hint.quote == candidate.quote == shown else None
 
     def model_notice(self) -> str:
+        active = processing_services(self.model)
+        if not active:
+            return f"当前模型 {self.model.name}"
+        provider_id, (name, endpoint, _) = next(iter(active.items()))
         return (
-            f"当前模型 {self.model.name}。生成回复与提取记忆时，文字及相关历史会发送至 {self.model.host}。"
-            "同意此处理请发送 /model consent kimi。撤回请发送 /model withdraw kimi。"
+            f"当前模型 {self.model.name}。生成回复与提取记忆时，文字及相关历史会发送至 {name}（{endpoint}）。"
+            f"同意此处理请发送 /model consent {provider_id}。撤回请发送 /model withdraw {provider_id}。"
         )
 
     async def model_permitted(self, user: str) -> bool:
@@ -1027,6 +1052,8 @@ class Bot:
                 "当前上下文未保留足够的证据，暂时无法核实。",
                 remember=True,
             )
+        except ModelCapabilityError:
+            return "当前模型与这项功能不兼容，请联系管理员核对模型能力。"
         except ModelUnavailable:
             log.warning("model_unavailable")
             return MODEL_ERROR
@@ -1120,13 +1147,13 @@ class Bot:
             from .persona.taffy_skill import REVISION
 
             layout = style.model_dump(include=set(DeliveryStyle.model_fields))
-            provider = getattr(self.model, "provider", "deepseek")
-            effective_model_options = model_options | {"max_tokens": max_tokens}
-            if provider == "kimi":
-                effective_model_options = {
-                    "reasoning_effort": self.model.effort,
-                    self.model.token_field: self.budget.output_bound(max_tokens),
-                }
+            provider = getattr(self.model, "provider", "unknown")
+            effective_options = getattr(self.model, "quality_options", None)
+            effective_model_options = (
+                effective_options(max_tokens, model_options)
+                if effective_options
+                else model_options | {"max_tokens": max_tokens}
+            )
             prompt_config = config_revision(
                 persona,
                 self.settings.context_chars,

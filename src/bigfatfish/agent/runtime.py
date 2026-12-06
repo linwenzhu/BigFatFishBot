@@ -308,21 +308,28 @@ class AgentRuntime:
         self.settings = settings
         self.executor = Executor(settings.agent_concurrency)
         self.model_slots = model_slots
+        # Directly constructed local models are also used by offline demos and tests.
+        self.native_model = (
+            budget.model
+            if not getattr(budget.model, "identity", None)
+            and not getattr(budget.model, "consent_scope", None)
+            and settings.deepseek_base_url.host == "api.deepseek.com"
+            else None
+        )
         self.network = Network(
-            store,
-            settings,
-            active_provider=lambda: getattr(self.budget.model, "provider", "deepseek"),
+            store, settings, native_available=lambda: self.native_model is not None
         )
 
-    async def model_request(self, user, messages, authorized, revision, **options):
+    async def model_request(self, user, messages, authorized, revision, *, model=None, **options):
+        snapshot = self.budget.snapshot(model)
         async with self.model_slots:
             if not await authorized():
                 raise ModelUnavailable("authorization_changed")
-            response = await self.budget.complete(user, messages, **options)
+            response = await self.budget.complete(user, messages, snapshot=snapshot, **options)
             await self.store.add_agent_usage(
                 user,
                 revision,
-                self.budget.model.name,
+                snapshot.model.name,
                 response.prompt_tokens,
                 response.completion_tokens,
             )
@@ -392,6 +399,7 @@ class AgentRuntime:
                 revision,
                 max_tokens=180,
                 purpose="web_retrieval",
+                model=self.native_model,
                 tools=[{"type": "deepseek_web_search"}],
                 input_reserve=self.settings.agent_native_input_reserve,
             )
@@ -665,7 +673,8 @@ class AgentRuntime:
         return result
 
     async def plan(self, user, target, ctx, registry, evidence, invoke, authorized, revision):
-        if not getattr(self.budget.model, "tools", True):
+        capabilities = getattr(self.budget.model, "capabilities", None)
+        if capabilities and not capabilities.function_calling:
             return
         options = ctx.allowed & (
             {"calculator", "datetime"}

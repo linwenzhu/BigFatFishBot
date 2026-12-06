@@ -34,6 +34,24 @@ PRAGMAS = (
     "PRAGMA secure_delete = ON",
 )
 
+MODEL_METER_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS d13_model_meter (
+           id TEXT PRIMARY KEY, persona TEXT NOT NULL, day TEXT NOT NULL, reserved INTEGER NOT NULL,
+           input INTEGER, output INTEGER, estimated INTEGER
+       )""",
+    "CREATE INDEX IF NOT EXISTS d13_meter_day ON d13_model_meter(day)",
+    """CREATE TABLE IF NOT EXISTS d14_model_labels (
+           id TEXT PRIMARY KEY REFERENCES d13_model_meter(id) ON DELETE CASCADE,
+           provider TEXT NOT NULL, model TEXT NOT NULL, actual_model TEXT, started INTEGER NOT NULL
+       )""",
+    """CREATE TABLE IF NOT EXISTS d15_model_usage (
+           id TEXT PRIMARY KEY REFERENCES d14_model_labels(id) ON DELETE CASCADE,
+           profile_id TEXT NOT NULL, cached INTEGER, cache_write INTEGER, reasoning INTEGER
+       )""",
+    "CREATE INDEX IF NOT EXISTS d15_meter_profile ON d15_model_usage(profile_id)",
+    "CREATE INDEX IF NOT EXISTS d14_model_by_profile ON d14_model_labels(provider,model,started)",
+)
+
 MODEL_CONSENT = """CREATE TABLE IF NOT EXISTS model_consent (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     scope TEXT NOT NULL,
@@ -413,6 +431,8 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
                 await asyncio.to_thread(backup_database, source, destination)
             for statement in D14_SCHEMA:
                 await connection.execute(statement)
+        for statement in MODEL_METER_SCHEMA:
+            await connection.execute(statement)
         await connection.execute(MODEL_CONSENT)
         await connection.execute(REVOKE_MODEL_CONSENT)
         await connection.commit()

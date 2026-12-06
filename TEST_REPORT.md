@@ -1,5 +1,11 @@
 # 最终测试报告
 
+## D15 模型供应商及 Mistral 离线验收
+
+- 13 项专项通过，覆盖官方 Mistral HTTP Mock、无网络 Fake、两端三人格、授权与撤回、预算、显式回退、Legacy 和 SillyTavern 输出替身。
+- 332 项通过、11 项失败、2 项跳过。 Ruff、TypeScript、Vite 通过。TCP 监听受限影响 10 项 Python 和 Chromium，另有 VERA v11 基线展示文本断言异常。两项固定版本 SillyTavern 浏览器用例按条件跳过。
+- [分项验收与待验证事项](docs/validation/D15-provider-architecture.md)
+
 ## VERA v11 同步
 
 - 与生产文件逐字节比较，确认 v11 角色卡一致，v10 归档与 Git 里的前版一致。生产生成日志已有 v11 记录。

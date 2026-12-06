@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from ..channels import ilink, onebot
 from ..cli import DemoModel, JSONLog, instance_lock, maintain_quality
 from ..files import atomic_write, private_dir, read_private
+from ..providers.deepseek import native_search_model
 from ..settings import Settings
 from ..store import Store
 from .api import create_app
@@ -65,16 +66,6 @@ async def core(args) -> None:
         )
         control = None if args.demo else ModelControl(settings, http)
         model = control.model if control else DemoModel()
-        if (
-            control
-            and control.active == "deepseek"
-            and deployment
-            and deployment.limits[2]
-            and not (
-                settings.input_price_micros_per_million and settings.output_price_micros_per_million
-            )
-        ):
-            raise ValueError("合计金额阈值需要全局模型输入与输出价格")
         store = await stack.enter_async_context(Store.open(root / "bot.sqlite3"))
         policy = deployment.qq_policy.model_dump(exclude_none=True) if deployment else {}
         primary = CoreService(Settings.model_validate(settings.model_dump() | policy), store, model)
@@ -110,6 +101,10 @@ async def core(args) -> None:
         directory.model_control = control
         if control:
             control.validate_active(directory)
+            search_model = native_search_model(settings, http)
+            for item in directory.services.values():
+                item.bot.model_services = control.services
+                item.bot.agent.native_model = search_model
         app = create_app(
             directory, tokens, admin_key=secret("BFF_V2_ADMIN_KEY"), admin_dist=args.admin_dist
         )

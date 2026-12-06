@@ -95,7 +95,9 @@ V2_OPERATION_TABLES = frozenset(
         "quality_review",
         "quality_candidate",
         "model_consent",
+        "d13_model_meter",
         "d14_model_labels",
+        "d15_model_usage",
     }
 )
 

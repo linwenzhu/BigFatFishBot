@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 REST_PRICE_MICROS = 750  # USD microdollars per successful Search or Fetch request.
 KIMI_OFFICIAL = "https://api.moonshot.ai/v1"
 KIMI_STANDARD = "kimi-k3.1-pro"
-ModelProvider = Literal["deepseek", "kimi"]
+PROFILE_ID_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,47}$"
 
 
 class Settings(BaseSettings):
@@ -15,7 +15,8 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     admin_ids: frozenset[str] = frozenset()
-    model_provider: ModelProvider = "deepseek"
+    model_provider: str = Field("deepseek", pattern=PROFILE_ID_PATTERN)
+    model_profiles_file: Path | None = None
     model_web_switch_enabled: bool = False
     model_catalog_probe_enabled: bool = False
     model_selection_file: Path | None = None
@@ -119,12 +120,16 @@ class Settings(BaseSettings):
             raise ValueError("Default 人格必须使用 Legacy")
         if (
             self.sillytavern_url
+            and self.model_provider == "deepseek"
+            and not self.model_profiles_file
             and self.deepseek_api_key
             and not (self.input_price_micros_per_million and self.output_price_micros_per_million)
         ):
             raise ValueError("SillyTavern 真实模型必须配置输入与输出单价以限制单轮费用")
         if (
             self.model_provider == "deepseek"
+            and not self.model_profiles_file
+            and not self.model_selection_file
             and self.global_daily_cost_micros
             and not (self.input_price_micros_per_million and self.output_price_micros_per_million)
         ):

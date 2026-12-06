@@ -24,6 +24,7 @@ from .files import private_dir, read_private
 from .messages import Message
 from .model import Completion, ModelUnavailable
 from .model_provider import build_model
+from .providers.deepseek import native_search_model
 from .settings import Settings
 from .store import Store
 
@@ -198,8 +199,6 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
         settings = settings.model_copy(
             update={"admin_ids": {key}, "data_dir": private_dir(settings.data_dir / "demo")}
         )
-    elif not verify and settings.model_provider == "kimi" and not settings.global_daily_cost_micros:
-        raise ValueError("启用 Kimi 前请配置已批准的模型每日金额上限")
 
     async with (
         httpx.AsyncClient(follow_redirects=False) as http,
@@ -210,7 +209,16 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
             callback = probe
         else:
             model = DemoModel() if demo else build_model(settings, http)
+            if not demo:
+                if model.requires_cost_limit and not settings.global_daily_cost_micros:
+                    raise ValueError("启用该模型配置前须设置已批准的每日金额上限")
+                if (settings.global_daily_cost_micros or settings.sillytavern_url) and not (
+                    model.rates.input and model.rates.output
+                ):
+                    raise ValueError("当前模型须配置输入与输出单价")
             bot = Bot(settings, store, model)
+            if not demo:
+                bot.agent.native_model = native_search_model(settings, http)
             await bot.load_engine_profiles()
             callback = bot.handle
         dispatcher = Dispatcher(callback, settings.queue_size, settings.merge_seconds)
@@ -326,32 +334,27 @@ async def persona_evaluate(args) -> None:
 
 
 async def model_probe(settings: Settings, max_cost_micros: int | None = None) -> None:
-    if settings.model_provider == "kimi" and not max_cost_micros:
-        raise ValueError("Kimi 真实探测需要已批准的 --max-cost-micros")
-    if max_cost_micros is not None:
-        if not 1 <= max_cost_micros <= 1_000_000:
-            raise ValueError("探测预算须为 1 至 1000000 微美元")
-        settings = Settings.model_validate(
-            settings.model_dump()
-            | {
-                "global_daily_cost_micros": max_cost_micros,
-                "global_daily_requests": 1,
-            }
-        )
+    if max_cost_micros is None or not 1 <= max_cost_micros <= 1_000_000:
+        raise ValueError("真实模型探测须显式提供已批准的 --max-cost-micros（1 至 1000000 微美元）")
+    settings = Settings.model_validate(
+        settings.model_dump()
+        | {"global_daily_cost_micros": max_cost_micros, "global_daily_requests": 1}
+    )
     async with (
         httpx.AsyncClient(follow_redirects=False, trust_env=False) as http,
         Store.open(":memory:") as store,
     ):
         model = build_model(settings, http)
-        if settings.model_provider == "kimi" and model.name not in await model.models():
-            raise ValueError("API Key 的模型目录未确认所配置 Kimi 模型")
-        messages = [{"role": "user", "content": "仅回复 OK。"}]
-        if settings.model_provider == "kimi":
-            messages = [
-                {"role": "user", "content": "合成连通性测试。代号 BLUE。"},
-                {"role": "assistant", "content": "已记录。"},
-                {"role": "user", "content": "请仅回复刚才的代号。"},
-            ]
+        if model.capabilities.model_catalog and not any(
+            entry.accepts_chat is not False and model.name in (entry.model_id, *entry.aliases)
+            for entry in await model.catalog()
+        ):
+            raise ValueError("账户模型目录未确认所配置模型")
+        messages = [
+            {"role": "user", "content": "合成连通性测试。代号 BLUE。"},
+            {"role": "assistant", "content": "已记录。"},
+            {"role": "user", "content": "请仅回复刚才的代号。"},
+        ]
         try:
             result = await ModelBudget(store, model, settings).complete(
                 "model-probe",
@@ -360,10 +363,10 @@ async def model_probe(settings: Settings, max_cost_micros: int | None = None) ->
             )
         except BudgetExceeded:
             raise ValueError("探测请求超过当前预算") from None
-        if settings.model_provider == "kimi" and result.text.strip().casefold() != "blue":
-            raise ValueError("Kimi 返回正文，但未通过合成历史代号检查")
+        if result.text.strip().casefold() != "blue":
+            raise ValueError("模型返回正文，但未通过合成历史代号检查")
     print(
-        f"{settings.model_provider} 调用成功。配置 {model.name}，实际 {result.model_version or 'unknown'}，"
+        f"{model.profile_id} 调用成功。配置 {model.name}，实际 {result.model_version or 'unknown'}，"
         f"输入 {result.prompt_tokens}，输出 {result.completion_tokens}，估算 {result.estimated_micros} 微美元。"
     )
 

@@ -1,0 +1,24 @@
+{
+  "providers": {
+    "mistral-cloud": {
+      "adapter_type": "mistral",
+      "display_name": "Mistral",
+      "base_url": "https://api.mistral.ai/v1",
+      "api_key_file": "/absolute/private/mistral.key",
+      "timeout": 90
+    }
+  },
+  "profiles": {
+    "mistral-large4": {
+      "provider_id": "mistral-cloud",
+      "model_id": "mistral-large-4-0",
+      "reasoning_effort": "low",
+      "reasoning_reserve": 768
+    },
+    "mistral-small4": {
+      "provider_id": "mistral-cloud",
+      "model_id": "mistral-small-2603",
+      "reasoning_effort": "none"
+    }
+  }
+}

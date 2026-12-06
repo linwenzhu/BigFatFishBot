@@ -51,18 +51,6 @@ class Deployment(BaseModel):
         return self
 
 
-METRICS = (
-    """CREATE TABLE IF NOT EXISTS d13_model_meter (
-           id TEXT PRIMARY KEY, persona TEXT NOT NULL, day TEXT NOT NULL, reserved INTEGER NOT NULL,
-           input INTEGER, output INTEGER, estimated INTEGER
-       )""",
-    "CREATE INDEX IF NOT EXISTS d13_meter_day ON d13_model_meter(day)",
-    """CREATE TABLE IF NOT EXISTS d14_model_labels (
-           id TEXT PRIMARY KEY REFERENCES d13_model_meter(id) ON DELETE CASCADE,
-           provider TEXT NOT NULL, model TEXT NOT NULL, actual_model TEXT, started INTEGER NOT NULL
-       )""",
-    "CREATE INDEX IF NOT EXISTS d14_model_by_profile ON d14_model_labels(provider,model,started)",
-)
 QQ_RECOVERY = (
     """CREATE TABLE IF NOT EXISTS d13_qq_routes (
            task_id TEXT PRIMARY KEY REFERENCES inbound_tasks(id) ON DELETE CASCADE,
@@ -105,8 +93,6 @@ class CoreDirectory:
         for channel, unit in self.services.items():
             bot = unit.bot
             bot.release = self.release
-            for sql in METRICS:
-                await bot.store._write(sql)
             if channel == "qq":
                 for sql in QQ_RECOVERY:
                     await bot.store._write(sql)

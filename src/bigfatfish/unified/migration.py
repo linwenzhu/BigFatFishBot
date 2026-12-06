@@ -9,9 +9,10 @@ import stat
 from contextlib import closing
 from pathlib import Path
 
+from ..database import MODEL_METER_SCHEMA
 from ..files import atomic_write, backup_database, private_dir
 from ..store import Store
-from .directory import METRICS, QQ_RECOVERY
+from .directory import QQ_RECOVERY
 
 
 def readonly(path: Path):
@@ -73,7 +74,7 @@ async def prepare_copy(path: Path, channel: str):
         rows = await store._rows("SELECT count(*) FROM inbound_tasks WHERE channel<>?", (channel,))
         if rows[0][0]:
             raise ValueError("数据库含其他渠道任务")
-        for sql in (*METRICS, *(QQ_RECOVERY if channel == "qq" else ())):
+        for sql in (*MODEL_METER_SCHEMA, *(QQ_RECOVERY if channel == "qq" else ())):
             await store._write(sql)
 
 

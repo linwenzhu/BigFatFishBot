@@ -107,9 +107,12 @@ class Store:
             (scope, user),
         )
 
-    async def retract_model_consent(self, user: str) -> None:
+    async def retract_model_consent(self, user: str, scope: str | None = None) -> None:
         async with self.transaction():
-            changed = await self.db.execute("DELETE FROM model_consent WHERE user_id=?", (user,))
+            changed = await self.db.execute(
+                "DELETE FROM model_consent WHERE user_id=? AND (? IS NULL OR scope=?)",
+                (user, scope, scope),
+            )
             if changed.rowcount:
                 await self.bump_generation(user)
 
@@ -964,7 +967,7 @@ class Store:
             )
             await self.db.execute("DELETE FROM model_daily WHERE day < ?", (discard_before,))
             if meter:
-                identifier, persona, provider, model = meter
+                identifier, persona, provider, model, profile = meter
                 await self.db.execute(
                     "INSERT INTO d13_model_meter (id,persona,day,reserved) VALUES (?,?,?,?)",
                     (identifier, persona, day, cost),
@@ -972,6 +975,9 @@ class Store:
                 await self.db.execute(
                     "INSERT INTO d14_model_labels(id,provider,model,started) VALUES (?,?,?,?)",
                     (identifier, provider, model, time.time_ns()),
+                )
+                await self.db.execute(
+                    "INSERT INTO d15_model_usage(id,profile_id) VALUES (?,?)", (identifier, profile)
                 )
                 await self.db.execute(
                     "DELETE FROM d13_model_meter WHERE day < ?", (discard_before,)
@@ -994,10 +1000,23 @@ class Store:
                 (token_delta, cost_delta, day, f"user:{user}"),
             )
             if meter:
-                identifier, prompt, completion, estimated, actual_model = meter
+                (
+                    identifier,
+                    prompt,
+                    completion,
+                    estimated,
+                    actual_model,
+                    cached,
+                    write,
+                    reasoning,
+                ) = meter
                 await self.db.execute(
                     "UPDATE d13_model_meter SET input=?,output=?,estimated=? WHERE id=?",
                     (prompt, completion, estimated, identifier),
+                )
+                await self.db.execute(
+                    "UPDATE d15_model_usage SET cached=?,cache_write=?,reasoning=? WHERE id=?",
+                    (cached, write, reasoning, identifier),
                 )
                 if actual_model:
                     await self.db.execute(
