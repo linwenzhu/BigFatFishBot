@@ -202,8 +202,8 @@ onMounted(refresh)
         <el-form-item v-for="[key, label, min, max] in limits" :key="key" :label="label">
           <el-input-number v-model="data.config[key]" :min="min" :max="max" />
         </el-form-item>
-        <el-form-item label="自动发送"><el-switch v-model="data.config.delivery" /></el-form-item>
-        <el-form-item label="自动发送渠道">
+        <el-form-item label="文章投递总开关"><el-switch v-model="data.config.delivery" /></el-form-item>
+        <el-form-item label="文章投递渠道">
           <el-checkbox-group v-model="data.config.channels">
             <el-checkbox value="qq">QQ</el-checkbox>
             <el-checkbox value="ilink">iLink</el-checkbox>
@@ -233,12 +233,21 @@ onMounted(refresh)
             <span v-if="plan.reason"> · {{ reasons[plan.reason] || plan.reason }}</span>
             <span v-if="plan.quote"> · 最高约 {{ cost(plan.quote.native, plan.quote.currency) }}</span>
           </p>
+          <p class="writing-hint" data-testid="writing-blocked-reason">
+            <template v-if="!data.approved">生成按钮已禁用：缺少独立部署批准。</template>
+            <template v-else-if="!data.config.enabled">生成按钮已禁用：创作模块未开启。</template>
+            <template v-else-if="plan.reason">生成按钮已禁用：{{ reasons[plan.reason] || plan.reason }}。</template>
+            <template v-else-if="plan.existing">生成按钮已禁用：该日期已有任务（{{ labels[plan.state] || plan.state }}）。</template>
+            <template v-else>生成按钮可用。</template>
+            <template v-if="!selected.manual_since"> 推送按钮已禁用：用户未授权手动投递。</template>
+            <template v-else-if="!data.config.delivery"> 推送按钮已禁用：文章投递总开关未开启。</template>
+          </p>
           <div class="day-actions">
             <el-button :disabled="loading || !data.approved || !data.config.enabled || !!plan.reason || !!plan.existing"
                        @click="operate(selected, 'generate')">仅生成</el-button>
-            <el-button :disabled="loading || !data.approved || !data.config.enabled || !!plan.reason || !!plan.existing || !selected.manual_since"
+            <el-button :disabled="loading || !data.approved || !data.config.enabled || !!plan.reason || !!plan.existing || !selected.manual_since || !data.config.delivery"
                        @click="operate(selected, 'generate_and_send')">生成并推送</el-button>
-            <el-button :disabled="loading || !plan.article || !selected.manual_since || plan.state === 'delivered' || plan.state === 'unknown'"
+            <el-button :disabled="loading || !plan.article || !selected.manual_since || !data.config.delivery || plan.state === 'delivered' || plan.state === 'unknown'"
                        @click="operate(selected, 'send_existing')">推送已有作品</el-button>
             <el-button :disabled="loading || !plan.article || !selected.review_since" @click="readArticle">预览作品</el-button>
             <el-button :disabled="loading || !plan.article" @click="operate(selected, 'cancel_delivery')">取消未发送</el-button>
