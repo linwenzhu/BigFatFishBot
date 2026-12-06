@@ -2,6 +2,10 @@
 
 在微信私聊中使用 DeepSeek。每个用户独立审批、授权存储、保有对话和长期偏好。机器人由 Python 3.12 和 SQLite 运行，可在 macOS 启动或部署到 Linux systemd。
 
+## VERA 每日文学创作
+
+控制台可为已授权的 QQ 或微信用户选择素材日期，生成单篇作品并按授权投递。每日自动推送独立激活并默认关闭。本人可通过 /daily-writing status 查看授权，通过 /daily-writing list 查看文集。iLink 主动投递依赖近期合法会话凭据。见 [W4 架构](docs/design/VERA-W4-manual-and-proactive-delivery.md) 和 [部署回滚](docs/deployment/VERA-daily-writing-runbook.md)。
+
 ## 普通账号目标
 
 项目目标是好友直接添加独立的普通微信号或普通 QQ 号，在原生私聊收取 DeepSeek 回复。普通 QQ 测试小号已通过两位好友的手机私聊收发，普通微信号仍待真人验收。下面的 ClawBot 和微信客服是现有独立渠道。普通账号候选、阻塞和测试条件见 [渠道可行性](docs/channel-feasibility.md)。
