@@ -74,10 +74,14 @@ def prepared_data(request, mandatory: list[str]) -> tuple[int, PrivatePacket]:
     context = request.context
     assert context
     limit = min(context.context_tokens, request.limits.tokens)
+    ids = [identifier for identifier, _, _ in context.history]
+    temporal = context.temporal.reserve_bytes(ids) if context.temporal else 0
     empty = private_packet(context, 0)
     required = sum(size(text) + 24 for text in [*mandatory, request.text] if text)
-    # Leave framing margin for the upstream message manager and the provider.
-    free = limit - request.max_tokens - required - size(empty.text) - 640
+    # Keep the full native maxContext so SillyTavern never clips a mandatory
+    # persona field. The temporal block is fitted after composition by dropping
+    # the oldest history turns; only the optional private packet is reduced here.
+    free = limit - request.max_tokens - required - size(empty.text) - 640 - temporal
     if free < 0:
         if context.evidence:
             raise EvidenceTooLarge()

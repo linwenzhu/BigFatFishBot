@@ -1,10 +1,23 @@
 # 最终测试报告
 
+## D15 合并回归
+
+- 时间感知、模型供应商、Kimi 联合专项 40 项通过、2 项跳过，Ruff 检查及格式校验通过。
+- 全量 Python 353 项通过、11 项失败、2 项跳过。10 项失败由执行环境拒绝监听本地端口造成，1 项为模型供应商基线已有的 VERA v11 嵌套版本文本断言。未观察到新增失败项。
+- 本次合并使用离线验证。双渠道真人、真实模型和生产发布状态见各自的原验收报告。
+
 ## D15 模型供应商及 Mistral 离线验收
 
 - 13 项专项通过，覆盖官方 Mistral HTTP Mock、无网络 Fake、两端三人格、授权与撤回、预算、显式回退、Legacy 和 SillyTavern 输出替身。
 - 332 项通过、11 项失败、2 项跳过。 Ruff、TypeScript、Vite 通过。TCP 监听受限影响 10 项 Python 和 Chromium，另有 VERA v11 基线展示文本断言异常。两项固定版本 SillyTavern 浏览器用例按条件跳过。
 - [分项验收与待验证事项](docs/validation/D15-provider-architecture.md)
+
+## D15 时间感知 V1（2026-12-06）
+
+- 全量 330 项 Python 测试通过，含新增 21 项 T01–T15 覆盖：同日、跨日、昨日“明天”、前日“后天”、7 天、时区、跨月、跨年、重启、双渠道隔离、虚构时间、计划未确认、无时间戳、裁剪对齐、Native/fallback 一致。
+- 真实本机 SillyTavern Native 合成编译：36 条最终消息，`used.history=(1,2,3)`，时间块位于最终 user 与收尾 system 之前；未调用模型。
+- 生产库只读核对：QQ 37 轮全部匹配接收时间；微信 14 轮匹配，其余回退事件时间。时间块不包含聊天正文或身份。
+- Ruff lint/format 通过；无数据库迁移、无新增模型调用；已于 15:13–15:14 发布生产并热加载 VERA v13；15:20 发布 ST 预算热修 2872f14。 [验证](docs/validation/D15-temporal-awareness.md)
 
 ## VERA v11 同步
 

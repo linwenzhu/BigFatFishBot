@@ -24,6 +24,7 @@ from .conversation_budget import (
 )
 from .model import ModelUnavailable
 from .persona.dialogue import generate
+from .temporal import inject_time_context
 
 SILLYTAVERN_REVISION = "82b64a45c34facbc98ff4b9f33c067d3ccab6a17"
 SCRIPT = Path(__file__).with_name("sillytavern_prompt.js").read_text(encoding="utf-8")
@@ -201,9 +202,72 @@ def skill_legacy(request, structured):
             break
         latest = pair + latest
         ids.append(ident)
-    return [*base, *latest, *tail], PromptUse(
-        packet.memory, tuple(reversed(ids)), packet.tool_expiry
+    while True:
+        used_ids = tuple(reversed(ids))
+        block = context.temporal.block(used_ids) if context.temporal else ""
+        messages = inject_time_context([*base, *latest, *tail], block)
+        if not block or within_limit(messages, request, limit):
+            break
+        if not latest:
+            if context.evidence:
+                raise EvidenceTooLarge()
+            raise ModelUnavailable("Skill fixed context exceeds the turn budget")
+        # Drop the oldest retained pair when the final block still does not fit.
+        latest = latest[2:]
+        ids.pop()
+    return messages, PromptUse(packet.memory, used_ids, packet.tool_expiry)
+
+
+def _drop_oldest_history(messages, context, turn_id, structured):
+    pair = next(
+        (
+            (question, reply)
+            for identifier, question, reply in context.history
+            if identifier == turn_id
+        ),
+        None,
     )
+    if pair is None:
+        return messages
+    question, reply = pair
+    answer = (
+        json.dumps({"reply": reply}, ensure_ascii=False, separators=(",", ":"))
+        if structured
+        else reply
+    )
+    question = question.replace("\r", "")
+    answer = answer.replace("\r", "")
+    for index in range(len(messages) - 1):
+        if (
+            messages[index].get("role") == "user"
+            and messages[index].get("content", "").replace("\r", "") == question
+            and messages[index + 1].get("role") == "assistant"
+            and messages[index + 1].get("content", "").replace("\r", "") == answer
+        ):
+            del messages[index : index + 2]
+            break
+    return messages
+
+
+def finalize_native(messages, used_ids, context, request, limit, structured=False):
+    """Add the temporal block after native compilation, dropping old history if needed.
+
+    The native ``maxContext`` is deliberately left untouched so SillyTavern never
+    clips a mandatory persona field. If the block pushes the prompt over budget,
+    the oldest retained history pair is removed and the block is rebuilt.
+    """
+    ids = list(used_ids)
+    while True:
+        block = context.temporal.block(tuple(ids)) if context.temporal else ""
+        final = inject_time_context(messages, block)
+        if within_limit(final, request, limit):
+            return final, tuple(ids)
+        if not ids:
+            if context.evidence:
+                raise EvidenceTooLarge()
+            raise ModelUnavailable("Final native prompt exceeds the turn budget")
+        oldest = ids.pop(0)
+        messages = _drop_oldest_history(messages, context, oldest, structured)
 
 
 class NativeComposeError(ModelUnavailable):
@@ -443,16 +507,14 @@ class SillyTavernRuntime:
         if not all(value in system for value in required if value):
             self.failed("mandatory_fields", "MissingPromptFields", request)
             raise NativeComposeError("Native composition dropped a required role field or example")
-        if not within_limit(messages, request, limit):
-            if context.evidence:
-                raise EvidenceTooLarge()
-            raise ModelUnavailable("Final native prompt exceeds the turn budget")
+        used_ids = used_history(context, messages, structured)
+        messages, used_ids = finalize_native(
+            messages, used_ids, context, request, limit, structured
+        )
         self.compose_failures = 0
         self.open_until = 0
         self.last_stage = ""
-        used = PromptUse(
-            packet.memory, used_history(context, messages, structured), packet.tool_expiry
-        )
+        used = PromptUse(packet.memory, used_ids, packet.tool_expiry)
         return messages, used
 
     async def close(self):

@@ -558,6 +558,56 @@ class Store:
         )
         return rows[::-1]
 
+    async def history_with_times(
+        self, user: str, limit: int, *, persona_id: str = DEFAULT_ID
+    ) -> list[tuple[int, str, str, int | None, str]]:
+        """Return history plus the best trustworthy time for each turn.
+
+        The channel receive time is preferred when an ``inbound_tasks`` row can
+        be matched to the recorded event via ``fingerprint(message_key)``. The
+        fallback is ``conversation_events.created``, which is written when the
+        turn is committed (normally just after generation). A missing or
+        non-positive time stays ``None``; callers must not invent a date.
+        """
+        rows = await self._rows(
+            "SELECT t.id,t.question,t.answer,e.created,e.origin_hash "
+            "FROM turns t LEFT JOIN conversation_events e ON e.id=t.event_id "
+            "WHERE t.user_id=? AND t.persona_id=? ORDER BY t.id DESC LIMIT ?",
+            (user, persona_id, limit),
+        )
+        if not rows:
+            return []
+        received: dict[str, int] = {}
+        known = [row[3] for row in rows if row[3] and row[3] > 0]
+        if known and any(row[4] for row in rows):
+            low = min(known) - 2 * 86400
+            high = max(known) + 2 * 86400
+            try:
+                tasks = await self._rows(
+                    "SELECT message_key,created FROM inbound_tasks "
+                    "WHERE user_scope=? AND created BETWEEN ? AND ?",
+                    (user, low, high),
+                )
+            except aiosqlite.Error as error:
+                log.debug("history_times_unavailable", extra={"error_type": type(error).__name__})
+                tasks = []
+            for key, created in tasks:
+                received[fingerprint(key)] = created
+        result = []
+        for turn_id, question, answer, created, origin in rows:
+            matched = bool(origin and origin in received)
+            value = received[origin] if matched else created
+            result.append(
+                (
+                    turn_id,
+                    question,
+                    answer,
+                    value if value and value > 0 else None,
+                    "inbound" if matched else "event",
+                )
+            )
+        return result[::-1]
+
     async def recent_tool_dialogue(self, user: str, persona: str, *, referring: bool):
         # Only the next ordinary turn gets automatic carry-over. Subsequent replies need a reference.
         return await self._rows(

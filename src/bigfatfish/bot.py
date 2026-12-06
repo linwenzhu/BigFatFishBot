@@ -49,6 +49,7 @@ from .persona.style import (
 from .quality import Delivered, Quality, capture_fields, config_revision
 from .settings import Settings
 from .store import Store
+from .temporal import TurnTime, build_temporal, inject_time_context
 
 log = logging.getLogger(__name__)
 MODEL_ERROR = "模型暂时无法回复，请稍后重试。"
@@ -749,11 +750,12 @@ class Bot:
                 user, persona.id, revision, drop_dialogue=new_topic
             )
         keep = self.settings.history_turns
-        history = await self.store.history(
+        records = await self.store.history_with_times(
             user,
             max(keep, style.catchphrase_interval if style.catchphrases else keep),
             persona_id=persona.id,
         )
+        history = [(turn, question, answer) for turn, question, answer, _, _ in records]
         if vault:
             history = [
                 (turn, self.plot.safe(vault, q, committed), self.plot.safe(vault, a, committed))
@@ -905,9 +907,17 @@ class Bot:
         if clues:
             instruction = "\n".join(part for part in (instruction, PLOT_JSON) if part)
 
+        temporal = build_temporal(
+            time.time(),
+            (await self.store.tool_preferences(user))[1],
+            [TurnTime(turn, at, source) for turn, _, _, at, source in records],
+        )
+        temporal_reserve = temporal.reserve_chars([turn for turn, _, _ in history[-keep:]])
+
         combined = "\n".join(part for part in (fixed_instruction, instruction, style_note) if part)
         limit = min(
-            self.settings.max_input_chars, self.prompt_builder.input_limit(persona, combined)
+            self.settings.max_input_chars,
+            self.prompt_builder.input_limit(persona, combined, reserve=temporal_reserve),
         )
         if len(text) > limit:
             return f"{INPUT_ERROR}当前人格最多接受 {limit} 字符。"
@@ -932,6 +942,7 @@ class Bot:
                 layered=layered,
                 evidence=evidence.prompt_entries(),
                 tool_dialogue=tool_dialogue,
+                reserve=temporal_reserve,
             )
             if external:
                 evidence.admit(assembled.tool_evidence)
@@ -945,7 +956,7 @@ class Bot:
                     "module_token_estimates": assembled.module_estimates(),
                 },
             )
-            return assembled.messages
+            return inject_time_context(assembled.messages, temporal.block(assembled.history_inputs))
 
         model_options = persona.model.model_dump(exclude_none=True, exclude={"max_tokens"})
         max_tokens = min(
@@ -1003,6 +1014,7 @@ class Bot:
                         world_info=not profile or profile.world_info,
                         dynamic_examples=not profile or profile.dynamic_examples,
                         context_tokens=20_000 if persona.skill else 16_000,
+                        temporal=temporal,
                     )
                 watcher = asyncio.create_task(watch_permissions())
                 generated = await self.engines.generate(

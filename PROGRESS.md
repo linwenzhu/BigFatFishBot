@@ -1,10 +1,22 @@
 # 项目进度
 
+## D15 模型供应商与时间感知合并
+
+- 将 DSH 的时间感知分支 `3279f24` 合入模型供应商分支 `9a42f63`，纳入 SillyTavern 上下文预算热修。保留两边的角色历史和发布记录。
+- 本次验证使用本地测试及模拟模型接口。生产发布另行审批。
+
 ## D15 模型供应商架构及 Mistral
 
 - 生成适配器移入统一注册和配置。保留旧 DeepSeek、Kimi 默认配置，接入通用 OpenAI-compatible、多实例配置和官方 Mistral Large 4 / Small 4。
 - 动态管理页、账户目录验证、双渠道全局显式切换和回退、独立服务授权及每次调用费率快照已完成离线验证。生产仍使用现有 DSH 程序及角色版本，发布需独立审查。
 - [耦合审计](docs/research/R13-model-provider-architecture.md) · [架构](docs/design/D15-provider-architecture.md) · [开发及迁移](docs/design/D15-provider-development.md) · [验收](docs/validation/D15-provider-architecture.md)
+
+## D15 时间感知 V1（2026-12-06）
+
+- 新增程序生成的时区感知时间上下文：当前时间/星期、用户时区、上一次对话时间与间隔、跨自然日数量、实际传入模型的历史时间。历史相对日期按该条消息的本地日期解释；现实跨日不自动推进虚构剧情，未确认计划不当作已发生。
+- 历史时间优先使用 `inbound_tasks.created`（接收时间），无法匹配时回退 `conversation_events.created`（回合提交时间）；无可靠时间显示“时间未知”。未新增数据库迁移。
+- Legacy、SillyTavern Native、SillyTavern fallback 三条路径均注入最终消息；时间块作为运行时 system 数据，不进入聊天正文、历史、记忆或质量记录，不新增模型调用。
+- 本地 330 项测试通过（新增 T01–T15 共 21 项）；真实 SillyTavern Native 合成编译捕获 36 条最终消息。15:13 已发布生产，VERA v13 15:14 热加载；15:20 修复 ST 必填字段裁剪并发布 2872f14。 [设计](docs/design/D15-temporal-awareness.md) · [验证](docs/validation/D15-temporal-awareness.md)
 
 ## VERA v11
 

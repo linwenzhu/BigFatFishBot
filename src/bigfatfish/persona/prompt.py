@@ -251,11 +251,12 @@ class PromptBuilder:
         layout = persona.roleplay
         return f"Character Reminder\n{layout.reminder}" if layout and layout.reminder else ""
 
-    def input_limit(self, persona: Persona, instruction: str = "") -> int:
+    def input_limit(self, persona: Persona, instruction: str = "", *, reserve: int = 0) -> int:
         reminder = self._reminder(persona)
         return max(
             0,
             self.context_chars
+            - reserve
             - len(self.core(persona))
             - len(instruction)
             - (len(reminder) + ROLE_OVERHEAD if reminder else 0)
@@ -286,6 +287,7 @@ class PromptBuilder:
         layered: list[Item] | None = None,
         evidence: tuple[str, ...] = (),
         tool_dialogue: list[tuple[str, str, int]] | None = None,
+        reserve: int = 0,
     ) -> Prompt:
         trace = []
         fixed = self._fixed(persona, trace)
@@ -294,7 +296,7 @@ class PromptBuilder:
         if instruction:
             fixed += "\n" + instruction
             trace.append(Trace("结构化回复约定", "application", len(instruction)))
-        remaining = self.context_chars - len(fixed) - len(text) - 2 * ROLE_OVERHEAD
+        remaining = self.context_chars - reserve - len(fixed) - len(text) - 2 * ROLE_OVERHEAD
         if reminder:
             remaining -= len(reminder) + ROLE_OVERHEAD
         if remaining < 0:
