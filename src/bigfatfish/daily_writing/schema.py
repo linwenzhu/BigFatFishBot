@@ -125,6 +125,7 @@ DAILY_ADDITIONS = {
         "extended_since": "REAL",
         "capture_paused": "INTEGER NOT NULL DEFAULT 0",
     },
+    "dw_material": {"history": "INTEGER NOT NULL DEFAULT 0"},
     "dw_jobs": {
         "actual_model": "TEXT",
         "flags": "TEXT",
