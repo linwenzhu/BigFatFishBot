@@ -237,7 +237,7 @@ onMounted(refresh)
             <template v-if="!data.approved">生成按钮已禁用：缺少独立部署批准。</template>
             <template v-else-if="!data.config.enabled">生成按钮已禁用：创作模块未开启。</template>
             <template v-else-if="plan.reason">生成按钮已禁用：{{ reasons[plan.reason] || plan.reason }}。</template>
-            <template v-else-if="plan.existing">生成按钮已禁用：该日期已有任务（{{ labels[plan.state] || plan.state }}）。</template>
+            <template v-else-if="plan.existing">生成按钮已禁用：该日期已有任务（{{ plan.state ? (labels[plan.state] || plan.state) : '状态未知' }}）。</template>
             <template v-else>生成按钮可用。</template>
             <template v-if="!selected.manual_since"> 推送按钮已禁用：用户未授权手动投递。</template>
             <template v-else-if="!data.config.delivery"> 推送按钮已禁用：文章投递总开关未开启。</template>
