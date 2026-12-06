@@ -5,14 +5,16 @@ import { request } from './api'
 
 type Channel = 'qq' | 'ilink'
 interface Config {
-  enabled: boolean; profile: string; timezone: string; at: string; retention_hours: number
+  enabled: boolean; capture_enabled: boolean; auto_enabled: boolean; delivery_hours: number
+  currency: 'USD' | 'CNY'; profile: string; timezone: string; at: string; retention_hours: number
   article_days: number; catchup_hours: number; history: number; part_bytes: number
   delivery: boolean; channels: Channel[]; per_article: number; per_user: number
   daily_budget: number; daily_requests: number; concurrency: 1
 }
 interface Entry {
   user: string; channel: Channel; since: number; model_since: number | null
-  delivery_since: number | null; id: string | null; day: string | null
+  delivery_since: number | null; manual_since: number | null; review_since: number | null
+  auto_due: number | null; trigger: string | null; cutoff: number | null; currency: string; timezone: string; id: string | null; day: string | null
   version: number | null; status: string | null; reason: string | null
   count: number | null; partial: boolean; micros: number | null; retry: boolean
   next_day: string; next_at: string; eligible: boolean
@@ -30,28 +32,48 @@ const page = ref(1)
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
-const preview = ref('')
+const selected = ref<Entry>()
+const day = ref('')
+const dates = ref<{ day: string; count: number }[]>([])
+interface Plan {
+  day: string; start: number; end: number; cutoff: number; existing_cutoff: number | null;
+  first: number | null; last: number | null; count: number; version: number; reason: string | null;
+  partial: boolean; capture_gaps: number; state: string | null; existing: string | null; article: boolean;
+  quote: { native: number; usd: number; currency: string } | null
+}
+const plan = ref<Plan>()
+const article = ref<{ title: string; body: string }>()
+type Operation = 'disable' | 'generate' | 'generate_and_send' | 'send_existing' |
+  'auto_on' | 'auto_off' | 'cancel_delivery' | 'delete_article' | 'retry'
+const reasons: Record<string, string> = {
+  authorization_changed: '授权已变化', future_date: '日期尚未发生', material_unavailable: '没有仍在期限内的授权素材',
+  snapshot_changed: '素材已变化，请重新预检', role_version_changed: '历史人物版本不可核实',
+  waiting_context: '等待近期微信会话', waiting_limit: '等待微信会话恢复', delivery_unknown: '发送结果未知',
+  delivery_pending_or_unknown: '尚有在途或未知片段', model_unavailable: '创作模型配置不可用',
+  provider_consent_changed: '需要重新确认模型授权', manual_delivery_not_consented: '缺少手动投递授权',
+  daily_attempt_already_used: '已用过该日期的生成次数', budget_denied: '预算不足或暂时冻结',
+}
 const limits = [
-  ['retention_hours', '素材保留小时', 24, 72], ['article_days', '作品保留天数', 1, 30],
+  ['retention_hours', '素材保留小时', 24, 720], ['article_days', '作品保留天数', 1, 365],
   ['catchup_hours', '补跑窗口小时', 1, 24], ['history', '参考旧作篇数', 0, 7],
-  ['part_bytes', 'QQ 分片字节数', 256, 4000], ['per_article', '单篇额度（微美元）', 0, 10000000],
-  ['per_user', '单用户每日额度（微美元）', 0, 50000000],
-  ['daily_budget', '全局每日额度（微美元）', 0, 500000000],
+  ['part_bytes', '分片字节数', 256, 4000], ['delivery_hours', '投递有效小时', 1, 168], ['per_article', '单篇额度（配置币种微单位）', 0, 10000000],
+  ['per_user', '单用户每日额度（配置币种微单位）', 0, 50000000],
+  ['daily_budget', '全局每日额度（配置币种微单位）', 0, 500000000],
   ['daily_requests', '每日请求数', 0, 1000],
 ] as const
 const labels: Record<string, string> = {
   pending: '待生成', skipped: '已跳过', generating: '生成中', generated: '文集可读',
   delivery_pending: '待发送', delivering: '发送中', delivered: '接口已受理',
-  failed: '失败', partial: '部分受理', unknown: '结果未知', cancelled: '已取消',
+  failed: '失败', waiting_context: '等待微信会话', waiting_limit: '微信会话受限', partial: '部分受理', unknown: '结果未知', cancelled: '已取消',
 }
 const date = (value: number | null) => value ? new Date(value * 1000).toLocaleString() : '—'
-const cost = (value: number) => '$' + (value / 1000000).toFixed(4)
+const cost = (value: number, currency?: string) => ((currency || data.value?.config.currency) === 'CNY' ? '¥' : '$') + (value / 1000000).toFixed(4)
 async function action(fn: () => Promise<void>) {
   loading.value = true
   error.value = ''
   notice.value = ''
   try { await fn() } catch (reason) {
-    if (reason !== 'cancel' && reason !== 'close') error.value = reason instanceof Error ? reason.message : String(reason)
+    if (reason !== 'cancel' && reason !== 'close') error.value = reason instanceof Error ? (reasons[reason.message] ?? reason.message) : String(reason)
   } finally { loading.value = false }
 }
 async function read() { data.value = await request<View>(`daily-writing?page=${page.value}`) }
@@ -64,28 +86,77 @@ async function save() {
     notice.value = '配置已保存'
   })
 }
+function query(entry: Entry) {
+  return new URLSearchParams({ channel: entry.channel, user: entry.user })
+}
+function localToday(entry: Entry) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric', month: '2-digit', day: '2-digit', timeZone: entry.timezone,
+  }).formatToParts(new Date())
+  return ['year', 'month', 'day'].map(field => parts.find(p => p.type === field)?.value).join('-')
+}
+async function preflight() {
+  if (!selected.value || !day.value) return
+  const params = query(selected.value)
+  params.set('day', day.value)
+  plan.value = await request<Plan>('daily-writing/preview?' + params.toString())
+}
 async function inspect(entry: Entry) {
   await action(async () => {
-    const result = await request<{ count: number; day: string; version: number | null }>(
-      `daily-writing/preview?channel=${entry.channel}&user=${entry.user}`,
-    )
-    preview.value = `${result.day} · ${result.count} 条素材 · 角色版本 ${result.version ?? '—'}`
+    selected.value = entry
+    day.value = localToday(entry)
+    plan.value = undefined
+    article.value = undefined
+    const params = query(entry).toString()
+    const pages = await Promise.all([1, 2, 3, 4].map(page =>
+      request<{ dates: typeof dates.value }>(`daily-writing/dates?${params}&page=${page}`)))
+    dates.value = pages.flatMap(page => page.dates)
+    await preflight()
   })
 }
-async function operate(entry: Entry, operation: 'disable' | 'generate' | 'retry') {
+async function changeDay() {
+  article.value = undefined
+  plan.value = undefined
+  await action(preflight)
+}
+async function readArticle() {
   await action(async () => {
-    const prompts = {
+    if (!selected.value || !plan.value?.existing) return
+    const params = query(selected.value)
+    params.set('article', plan.value.existing)
+    article.value = await request('daily-writing/article?' + params.toString())
+  })
+}
+async function operate(entry: Entry, operation: Operation) {
+  await action(async () => {
+    const prompts: Record<Operation, string> = {
       disable: '关闭订阅并删除对应素材、作品及待发任务？',
-      generate: '确认按现有授权和额度将昨日文章排入任务？',
-      retry: '确认重新排队明确遭拒的原分片？',
+      generate: '为所选日期创建一次文学创作任务？',
+      generate_and_send: '为所选日期创作并按手动许可投递？',
+      send_existing: '按手动许可推送已保存的作品？',
+      retry: '重新排队明确遭拒的原分片？',
+      auto_on: '激活此账号的每日自动推送？',
+      auto_off: '关闭此账号的每日自动推送？',
+      cancel_delivery: '取消仍未出站的分片？',
+      delete_article: '删除这篇作品并取消待发送分片？',
     }
-    await ElMessageBox.confirm(prompts[operation], '每日文学创作', { type: 'warning' })
+    const dated = ['generate', 'generate_and_send', 'send_existing'].includes(operation)
     const body = { action: operation, channel: entry.channel, user: entry.user,
-      article: operation === 'retry' ? entry.id : null }
-    const { confirmation } = await request<{ confirmation: string }>('daily-writing/confirm', body)
-    await request('daily-writing/operation', { ...body, confirmation })
+      day: dated ? day.value : null,
+      article: ['retry', 'cancel_delivery', 'delete_article'].includes(operation) ?
+        (selected.value?.user === entry.user ? plan.value?.existing || entry.id : entry.id) : null }
+    const result = await request<{ confirmation: string; preview?: Plan }>('daily-writing/confirm', body)
+    const frozen = result.preview
+    const details = frozen ? ` ${frozen.day} · 截止 ${date(frozen.existing_cutoff || frozen.cutoff)} · ${frozen.count} 条${frozen.partial ? ' · 部分覆盖' : ''}${frozen.quote ? ' · 最高约 ' + cost(frozen.quote.native, frozen.quote.currency) : ''}` : ''
+    await ElMessageBox.confirm(prompts[operation] + details, '每日文学创作', { type: 'warning' })
+    const outcome = await request<{ already_delivered: boolean }>('daily-writing/operation', { ...body, confirmation: result.confirmation })
     await read()
-    notice.value = '操作已受理'
+    if (selected.value?.user === entry.user) {
+      selected.value = data.value?.entries.find(row => row.user === entry.user)
+      if (selected.value && day.value) await preflight()
+      if (operation === 'delete_article') article.value = undefined
+    }
+    notice.value = outcome.already_delivered ? '渠道已受理，无需再次发送' : '操作已受理'
   })
 }
 defineExpose({ refresh })
@@ -100,16 +171,23 @@ onMounted(refresh)
     <template v-if="data">
       <p>今日预估用量 {{ data.usage.today_requests }} 次，{{ cost(data.usage.today_micros) }}。
         保留期内 {{ data.usage.retained_requests }} 次，{{ cost(data.usage.retained_micros) }}。</p>
-      <p>QQ {{ data.capabilities.qq === 'ready' ? '适配器就绪' : '主动发送暂不可用' }} · iLink 仅支持主动取稿。</p>
+      <p>QQ {{ data.capabilities.qq === 'ready' ? '适配器就绪' : '主动发送暂不可用' }} · iLink {{ data.capabilities.ilink === 'conditional' ? '在线，需近期会话凭证' : '等待近期会话' }}。</p>
       <p v-if="data.model">
         {{ data.model.model }} · {{ data.model.endpoint }} · JSON · 上限 {{ data.model.output }} Token
-        · 每百万 Token 输入 {{ cost(data.model.rates.input ?? 0) }}、输出 {{ cost(data.model.rates.output ?? 0) }}、
-        缓存读取 {{ cost(data.model.rates.cached ?? 0) }}、写入 {{ cost(data.model.rates.write ?? 0) }}。
+        · 每百万 Token 输入 {{ cost(data.model.rates.input ?? 0, data.model.currency) }}、输出 {{ cost(data.model.rates.output ?? 0, data.model.currency) }}、
+        缓存读取 {{ cost(data.model.rates.cached ?? 0, data.model.currency) }}、写入 {{ cost(data.model.rates.write ?? 0, data.model.currency) }}。
       </p>
       <p v-else>创作模型尚未通过本机配置校验。</p>
       <el-form class="writing-grid" label-position="top" @submit.prevent="save">
         <el-form-item label="模块开关">
           <el-switch v-model="data.config.enabled" :disabled="!data.approved && !data.config.enabled" />
+        </el-form-item>
+        <el-form-item label="素材采集"><el-switch v-model="data.config.capture_enabled" /></el-form-item>
+        <el-form-item label="每日自动任务总开关"><el-switch v-model="data.config.auto_enabled" /></el-form-item>
+        <el-form-item label="额度币种">
+          <el-select v-model="data.config.currency">
+            <el-option label="USD 美元" value="USD" /><el-option label="CNY 人民币" value="CNY" />
+          </el-select>
         </el-form-item>
         <el-form-item label="创作模型 Profile">
           <el-select v-model="data.config.profile" aria-label="创作模型 Profile">
@@ -128,14 +206,50 @@ onMounted(refresh)
         <el-form-item label="自动发送渠道">
           <el-checkbox-group v-model="data.config.channels">
             <el-checkbox value="qq">QQ</el-checkbox>
-            <el-checkbox value="ilink" disabled>iLink</el-checkbox>
+            <el-checkbox value="ilink">iLink</el-checkbox>
           </el-checkbox-group>
         </el-form-item>
         <el-form-item label="生成并发"><el-input :model-value="data.config.concurrency" disabled /></el-form-item>
         <el-form-item><el-button type="primary" native-type="submit" :loading="loading">保存配置</el-button></el-form-item>
       </el-form>
       <h2>订阅与最近任务</h2>
-      <p v-if="preview" aria-live="polite">{{ preview }}</p>
+      <section v-if="selected" class="day-panel">
+        <h3>指定日期创作</h3>
+        <p>{{ selected.channel }} · {{ selected.user }}</p>
+        <div class="writing-grid">
+          <el-form-item label="素材日期">
+            <el-input v-model="day" data-testid="writing-target-date" type="date" @change="changeDay" />
+          </el-form-item>
+          <el-form-item label="可用日期">
+            <el-select v-model="day" aria-label="可用日期" @change="changeDay" no-data-text="暂无授权素材">
+              <el-option v-for="item in dates" :key="item.day" :label="`${item.day} · ${item.count} 条`" :value="item.day" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <template v-if="plan">
+          <p aria-live="polite">
+            {{ plan.day }} · {{ plan.count }} 条 · {{ plan.partial ? '部分覆盖' : '完整覆盖' }}
+            · 截止 {{ date(plan.existing_cutoff || plan.cutoff) }} · {{ plan.state ? labels[plan.state] : '尚无任务' }}
+            <span v-if="plan.reason"> · {{ reasons[plan.reason] || plan.reason }}</span>
+            <span v-if="plan.quote"> · 最高约 {{ cost(plan.quote.native, plan.quote.currency) }}</span>
+          </p>
+          <div class="day-actions">
+            <el-button :disabled="loading || !data.approved || !data.config.enabled || !!plan.reason || !!plan.existing"
+                       @click="operate(selected, 'generate')">仅生成</el-button>
+            <el-button :disabled="loading || !data.approved || !data.config.enabled || !!plan.reason || !!plan.existing || !selected.manual_since"
+                       @click="operate(selected, 'generate_and_send')">生成并推送</el-button>
+            <el-button :disabled="loading || !plan.article || !selected.manual_since || plan.state === 'delivered' || plan.state === 'unknown'"
+                       @click="operate(selected, 'send_existing')">推送已有作品</el-button>
+            <el-button :disabled="loading || !plan.article || !selected.review_since" @click="readArticle">预览作品</el-button>
+            <el-button :disabled="loading || !plan.article" @click="operate(selected, 'cancel_delivery')">取消未发送</el-button>
+            <el-button type="danger" :disabled="loading || !plan.article || !selected.review_since"
+                       @click="operate(selected, 'delete_article')">删除作品</el-button>
+          </div>
+        </template>
+        <article v-if="article" class="private-article">
+          <h3>{{ article.title }}</h3><pre>{{ article.body }}</pre>
+        </article>
+      </section>
       <el-table :data="data.entries" empty-text="暂无订阅">
         <el-table-column label="账号" min-width="190"><template #default="{ row }">{{ row.channel }} · {{ row.user }}</template></el-table-column>
         <el-table-column label="创作 / 模型 / 投递授权" min-width="210">
@@ -148,14 +262,14 @@ onMounted(refresh)
           <template #default="{ row }">
             {{ row.day || '—' }} · {{ labels[row.status] || '—' }}<br>
             {{ row.count ?? '—' }} 条 {{ row.partial ? ' · 部分覆盖' : '' }} · VERA v{{ row.version ?? '—' }}
-            <br>{{ row.reason || '' }} {{ row.micros == null ? '' : cost(row.micros) }}
+            <br>{{ reasons[row.reason] || row.reason || '' }} {{ row.micros == null ? '' : cost(row.micros, row.currency) }}
           </template>
         </el-table-column>
         <el-table-column label="操作" min-width="240">
           <template #default="{ row }">
-            <el-button link :disabled="loading" @click="inspect(row)">预检</el-button>
-            <el-button link :disabled="loading || !row.eligible || !row.model_since || !data.config.enabled || !data.approved"
-                       @click="operate(row, 'generate')">生成昨日</el-button>
+            <el-button link :disabled="loading" @click="inspect(row)">选择日期</el-button>
+            <el-button link :disabled="loading || !row.delivery_since || !row.eligible"
+                       @click="operate(row, row.auto_due ? 'auto_off' : 'auto_on')">{{ row.auto_due ? '关闭每日' : '激活每日' }}</el-button>
             <el-button link :disabled="loading || !row.retry || !data.approved || !data.config.delivery"
                        @click="operate(row, 'retry')">重试发送</el-button>
             <el-button link type="danger" :disabled="loading" @click="operate(row, 'disable')">关闭订阅</el-button>
@@ -171,6 +285,10 @@ onMounted(refresh)
 <style scoped>
 .writing { padding: 1.25rem; min-width: 0; }
 .writing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 0 1rem; }
+.day-panel { margin: 1rem 0; }
+.day-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.day-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.private-article pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .writing .el-alert + .el-alert { margin-top: .5rem; }
 .writing .el-pagination { margin-top: 1rem; }
 </style>
