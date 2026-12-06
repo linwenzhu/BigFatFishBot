@@ -43,6 +43,14 @@
 - 照晚撒娇、讨夸和寻求陪伴时，沈见微可以自然地自称「姐姐」，接梗、直接夸或顺口哄一句。固定示例演示简短回应和连续两轮接住讨夸。完整 v6 归档供热回退。
 - 微信与 QQ 共用 v7 候选。发布采用既有 Core 的人格热加载。[设计](docs/design/VERA-v7-warm-voice.md) · [验收](docs/validation/VERA-v7-warm-voice.md)
 
+## D14-M-FIX01 LLBot 签名恢复（2026-12-05）
+
+- 以 `a5f0842` 为基线单独处理 QQ 网关。故障分两段：12-04 16:56 签名续期失败（`online authorization or account binding required`），12-05 20:18 重启后固定在初始化阶段报 `malformed response: invalid environment acknowledgement`，其后的 `sign not initialized` 均为次生错误。
+- 根因为协议插件 1.0.5 的 linux-arm64 原生模块误判签名服务的环境绑定应答。原生模块隔离 A/B 探针在同一 token、同一 machine guid 下对照：1.0.5 带 uin 初始化 3/3 失败，1.0.6 3/3 通过；无 uin 的实例一直可出二维码，与故障现象吻合。
+- 生产只做两处最小变更：插件 1.0.5 → 1.0.6（官方 release，摘要核对），`manager.json` 停用 `default` 重复实例。镜像 digest、容器参数、Core、微信、LaunchAgent、数据库与人格均未改动，Core 和微信进程未重启。
+- 20:39 恢复：签名初始化通过，存档会话直接恢复，`Online registered!`，OneBot 3001 启动，Adapter 自动重连，`unified-ops.py health` 报告 QQ 与微信同时 online。两库完整性与外键检查通过。
+- 20:44 起恢复后真实 QQ 私聊连续问答，恢复后约 1 分钟 6 轮、13 片全部受理（拒绝与 UNKNOWN 均为 0，无重复），入站、生成与出站闭环，计数随后继续增长。`/status`、`/model` 命令级与手机显示由作者复核。[设计](docs/design/D14-llbot-maintenance.md) · [验收](docs/validation/D14-llbot-sign-recovery.md)
+
 ## D14-M Kimi K3.1 Pro（2026-12-05）
 
 - 以 `1903297` 为基线，完成官方标准版和第三方显式兼容配置、统一模型管理、预计费用、双端设置持久化及 DeepSeek 回退。角色及原生 Prompt Manager 沿用 D14。
