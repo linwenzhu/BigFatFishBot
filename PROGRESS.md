@@ -1,3 +1,4 @@
+- 2026-12-07：W4 生产部署完成（候选 65fc27b2，606 Python/62 专项/3 Native/2 每日创作 Playwright；Daily Writing 关闭，真实模型与发送 0）。
 # 项目进度
 
 ## VERA 每日文学创作 W4

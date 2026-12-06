@@ -1,3 +1,4 @@
+- W4 生产切换：606 passed/8 skipped（清理代理 env）；62 专项/迁移/旧版回滚；Native 3；每日创作 Playwright 2；Ruff/typecheck/Vite/Worker 20；候选 515 manifest OK。
 # 最终测试报告
 
 ## VERA 每日文学创作 W4
