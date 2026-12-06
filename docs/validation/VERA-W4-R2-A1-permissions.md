@@ -12,7 +12,7 @@
 | 模型处理 `model_since` | 有 | 有 | 复用 |
 | **Kimi 写作端点 `model_consent`（4b85…）** | 缺失 → **已补** | 缺失 → **已补** | 按用户本次明示确认插入当前时间记录 |
 | 历史素材授权 | `dw_history` + 私有 allowlist（72h） | 同 | 已登记 |
-| 质量语料用于创作 | 用户 2026-12-07 02:05 明确授权 | 无质量语料 | 已导入 QQ 338 条 |
+| 质量语料用于创作 | 用户 2026-12-07 02:05 明确授权 | 用户 2026-12-07 02:12 授权；历史 0 条 | QQ 已导入 338 条；friend1 已开启未来采集 |
 | 素材采集 | `capture_enabled=true`、`capture_paused=0` | 同 | 已开启 |
 | 手动生成 | `enabled=true`、`manual_since` | 同 | 可用 |
 | 手动投递 | `manual_since` + `delivery` 总开关 true | 同 | 可用；非自动 |
