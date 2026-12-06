@@ -1,7 +1,7 @@
 # D15 时间感知 V1（设计）
 
 日期：2026-12-06
-状态：本地实现与合成测试完成，**未部署、未发布人格**
+状态：2026-12-06 15:13 已发布生产；VERA v13 已热加载
 
 ## 目标
 
@@ -90,7 +90,7 @@ TemporalContext(now, zone, zone_name, turns, last_at, last_source, gap, day_delt
 8. `input_limit` 对 SillyTavern 路径也扣除了时间块预留；通常 `max_input_chars` 更小，影响可忽略，但极端大角色的输入上限会比 ST 实际可组装能力更保守。
 6. 真实模型对“跨日接续计划”的自然度仍需作者授权的合成 A/B 或真机观察。
 
-## 部署方案（未执行）
+## 部署方案（2026-12-06 已执行）
 
 1. 在 `temporal-awareness-v1` 分支完成 review、ruff、全量 pytest。
 2. 经作者批准后，把提交合入发布分支，用锁定的 `uv sync --locked` 构建新的发布目录（或按现有 D14 发布流程复制 `app`）。
