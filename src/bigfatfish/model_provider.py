@@ -155,6 +155,11 @@ def configured_models(settings, http, registry=None):
                 raise ValueError(f"模型配置 {name} 引用了未配置的供应商")
             adapter = adapters[profile.provider_id]
             endpoint = str(connection.base_url).rstrip("/")
+            try:
+                connection.key()
+                key_configured = True
+            except ValueError:
+                key_configured = False
             configured[name] = ConfiguredModel(
                 Identity(
                     connection.adapter_type,
@@ -171,6 +176,7 @@ def configured_models(settings, http, registry=None):
                 requires_probe=True,
                 requires_cost_limit=True,
                 scope=endpoint_scope(profile.provider_id, endpoint),
+                key_configured=key_configured,
             )
     if active not in configured:
         raise ValueError(f"未知模型配置 {active}")
