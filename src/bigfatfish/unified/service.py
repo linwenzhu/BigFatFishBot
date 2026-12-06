@@ -129,6 +129,7 @@ class CoreService:
         retention_seconds: float = 300,
         engines: EngineManager | None = None,
     ) -> None:
+        self.daily = None
         self.bot = Bot(settings, store, model, durable=True, engines=engines)
         self.journal = Journal(store)
         self.dispatcher = Dispatcher(
@@ -503,7 +504,8 @@ class CoreService:
         if not active:
             return
         role, _ = await self.bot.personas.resolve(active[-1][1].user)
-        eligible = await self.journal.begin([job.id for _, job in active], role.id)
+        daily = await self.daily.capture_args(active[-1][0], role) if self.daily else None
+        eligible = await self.journal.begin([job.id for _, job in active], role.id, daily=daily)
         selected = [(message, job) for message, job in active if job.id in eligible]
         if not selected:
             return
@@ -645,7 +647,14 @@ class CoreService:
             raise Conflict
         if part[3] == receipt.outcome:
             return
-        if not await self.journal.transition(receipt.reply_id, "sending", receipt.outcome):
+        daily = (
+            await self.daily.receipt_args()
+            if self.daily and receipt.outcome == "accepted"
+            else None
+        )
+        if not await self.journal.transition(
+            receipt.reply_id, "sending", receipt.outcome, daily=daily
+        ):
             current = await self.journal.parts(job.id)
             if not any(row[0] == receipt.reply_id and row[3] == receipt.outcome for row in current):
                 raise Conflict

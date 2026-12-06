@@ -134,6 +134,7 @@ class Bot:
             settings.conversation_engine_by_persona,
             timeout=settings.conversation_engine_timeout or None,
         )
+        self.daily = None
         self.model_slots = asyncio.Semaphore(settings.model_concurrency)
         self.memories = MemoryBook(store)
         self.agent = AgentRuntime(store, self.budget, self.memories, settings, self.model_slots)
@@ -213,6 +214,9 @@ class Bot:
         fields = message.text.strip().split(maxsplit=1)
         command, arg = (fields + ["", ""])[:2]
         explicit_search = len(messages) == 1 and command.lower() == "/search" and bool(arg.strip())
+        if len(messages) == 1 and command.lower() == "/daily-writing" and self.daily:
+            await self.deliver(message, await self.daily.command(message, arg.strip()))
+            return
         if len(messages) == 1 and command.startswith("/") and not explicit_search:
             reply = await self.command(
                 user, command.lower(), arg.strip(), state, consent, admin, source=message.dedup_key

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     model_provider: str = Field("deepseek", pattern=PROFILE_ID_PATTERN)
     model_profiles_file: Path | None = None
     model_web_switch_enabled: bool = False
+    daily_writing_production_approved: bool = False
     model_catalog_probe_enabled: bool = False
     model_selection_file: Path | None = None
     deepseek_api_key: SecretStr | None = None

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import aiosqlite
 
+from .daily_writing.schema import DAILY_SCHEMA
 from .files import backup_database
 from .unified.journal import SCHEMA as TASK_SCHEMA
 
@@ -435,6 +436,8 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
             await connection.execute(statement)
         await connection.execute(MODEL_CONSENT)
         await connection.execute(REVOKE_MODEL_CONSENT)
+        for statement in DAILY_SCHEMA:
+            await connection.execute(statement)
         await connection.commit()
     except BaseException:
         await connection.rollback()
