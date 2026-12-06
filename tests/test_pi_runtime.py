@@ -254,3 +254,90 @@ async def test_admin_can_switch_to_pi_and_back(tmp_path):
                 )
                 assert response.status_code == 200
                 assert response.json()["active"] == target
+
+
+async def test_legacy_and_pi_plan_same_fake_task(tmp_path):
+    from types import SimpleNamespace
+
+    from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
+    from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
+    from bigfatfish.model import Completion, ToolCall
+    from bigfatfish.settings import Settings
+
+    settings = Settings(
+        _env_file=None,
+        pi_runtime_enabled=True,
+        pi_worker_script=SCRIPT,
+        agent_model_loops=2,
+        agent_tool_calls=2,
+        agent_timeout=10,
+    )
+    agent = object.__new__(AgentRuntime)
+    agent.settings = settings
+    agent.budget = SimpleNamespace(
+        model=SimpleNamespace(
+            name="test-model",
+            capabilities=SimpleNamespace(function_calling=True),
+        )
+    )
+    agent.pi_runtime = PiRuntime(settings)
+    agent.runtime_mode = "legacy"
+    counter = {"model": 0}
+
+    async def fake_model(user, messages, authorized, revision, **options):
+        counter["model"] += 1
+        if counter["model"] % 2 == 1:
+            return Completion(
+                "",
+                10,
+                2,
+                (ToolCall("call-1", "calculator", '{"expression":"2+2"}'),),
+                model_version="test-model",
+                finish_reason="tool_calls",
+            )
+        return Completion("done", 20, 3, model_version="test-model", finish_reason="stop")
+
+    agent.model_request = fake_model
+    registry = Registry(Tool("calculator", "math", CalcArgs, calculate, "numeric"))
+    target = SimpleNamespace(kind="calculation_plan", raw="2+2")
+
+    def context():
+        return Context("user", "persona", "request", frozenset({"calculator"}), "Asia/Shanghai", 2)
+
+    async def invoke_factory(evidence):
+        async def invoke(name, raw):
+            seen = Result("4", structure={"value": 4})
+            evidence.results.append((name, seen))
+            return seen
+
+        return invoke
+
+    async def authorized():
+        return True
+
+    legacy = EvidenceContext()
+    await agent.plan(
+        "user", target, context(), registry, legacy, await invoke_factory(legacy), authorized, 1
+    )
+    model_calls_legacy = counter["model"]
+    legacy_results = len(legacy.results)
+
+    counter["model"] = 0
+    agent.runtime_mode = "pi"
+    pi = EvidenceContext()
+    outcome = await agent.pi_plan(
+        "user",
+        target,
+        context(),
+        registry,
+        pi,
+        await invoke_factory(pi),
+        authorized,
+        1,
+        {"calculator"},
+    )
+    await agent.close()
+
+    assert legacy_results == pi.results.__len__() == 1
+    assert outcome.tool_calls == 1
+    assert model_calls_legacy == counter["model"] == 2

@@ -33,7 +33,7 @@
 
 | 项 | 结果 |
 |---|---|
-| Python 全量 | **403 passed, 2 skipped** |
+| Python 全量 | **404 passed, 2 skipped** |
 | Pi Bridge 专项 | **22 passed** |
 | Pi Worker 专项 | **20 passed** |
 | Worker TypeScript | `tsc --noEmit` 通过 |
@@ -53,7 +53,9 @@ Bridge 覆盖：并发 model/tool 请求、事件、超时/迟到响应、Worker
 
 ## S198 对照评估
 
-未执行真实 Legacy/Pi 对照，因为需要真实模型付费授权。离线 Worker 测试只能证明协议和循环正确，不能证明任务完成率或人格回复质量优于 Legacy。需要作者单独批准真实模型与费用后再做 A/B。
+已做一个**离线合成对照**：同一 Fake Model、同一 calculator 工具、同一 `2+2` 任务；Legacy `plan` 与 Pi `pi_plan` 都得到 1 次工具结果，模型调用均为 2 次。该对照只证明两条路径的契约一致，不证明任务完成率、费用或人格回复质量更优。
+
+真实 Legacy/Pi 对照仍需真实模型付费授权；本轮未执行，不能据此认定 Pi 优于 Legacy。
 
 ## 配置示例
 
