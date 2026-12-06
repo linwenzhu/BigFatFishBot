@@ -55,7 +55,7 @@ S238 PASS: QQ 8055 → 8070 行；iLink 2386 → 2404 行
 ## S244 回归
 
 ```text
-标准 Python: 527 passed, 4 skipped
+标准 Python: 529 passed, 4 skipped
 S241 项目 venv + 显式 Chromium: 2 passed
 S237 HTTP: 6 passed
 Ledger: 5 passed
@@ -76,7 +76,7 @@ Playwright: 11 passed (last run)
 | S238 双渠道迁移回滚 | 通过（隔离副本，DemoModel） |
 | S239 固定候选 + 最小 PATH | 通过但候选代码 SHA 194145b 早于本轮 S237/S241 变更，需重新固定 |
 | S243 Runbook | 通过文档，未执行生产 |
-| 全量回归 | 527 passed/4 skipped；S241 单独 2 passed |
+| 全量回归 | 529 passed/4 skipped；S241 单独 2 passed |
 | S240/S242 D/F 真实搜索/Native | BLOCKED，未获搜索费用批准 |
 
 **发布状态：未批准。** 生产未修改，Pi 未启用，未修改人格，未开发 D17。

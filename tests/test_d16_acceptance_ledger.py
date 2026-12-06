@@ -9,72 +9,159 @@ from scripts.d16_acceptance_ledger import (
     AcceptanceLedger,
     LedgerBudget,
     LedgerError,
+    LedgerFrozen,
     LedgerModel,
+    LedgerOverrun,
 )
 
 
-def ledger(path: Path, *, seed=True, max_requests=20, max_micros=1_000_000):
-    return AcceptanceLedger(
-        path,
-        "approval-test",
-        max_micros=max_micros,
-        max_requests=max_requests,
-        seed_history=seed,
+def make(path: Path, *, history=True):
+    ledger = AcceptanceLedger(path, seed_history=history)
+    ledger.register(
+        "approval-a",
+        provider="p",
+        profile="r",
+        model="m",
+        max_micros=100_000,
+        max_requests=20,
     )
+    return ledger
 
 
-def test_historical_ledger_preserves_18_attempts_and_two_remaining(tmp_path):
-    book = ledger(tmp_path / "ledger.sqlite3")
-    summary = book.summary()
-    assert summary.spent_micros == 12_265
-    assert summary.requests == 18
-    assert summary.remaining_micros == 987_735
-    assert summary.remaining_requests == 2
-
-
-def test_budget_is_atomic_and_cross_process_persistent(tmp_path):
+def test_history_is_global_idempotent_and_cannot_be_reseeded(tmp_path):
     path = tmp_path / "ledger.sqlite3"
-    book = ledger(path, seed=False, max_requests=1)
-    first = book.reserve(scenario="A", provider="p", profile="r", model="m", reserved_micros=100)
-    book2 = ledger(path, seed=False, max_requests=1, max_micros=1_000_000)
-    with pytest.raises(LedgerBudget):
-        book2.reserve(scenario="B", provider="p", profile="r", model="m", reserved_micros=100)
-    book.settle(first, settled_micros=40, input_tokens=2, output_tokens=1)
-    assert book.summary().spent_micros == 40
+    first = AcceptanceLedger(path)
+    first.register(
+        "approval-a", provider="p", profile="r", model="m", max_micros=100_000, max_requests=20
+    )
+    summary = first.summary("approval-a")
+    assert summary.global_spent_micros == 38_651
+    assert summary.global_requests == 28
+    assert summary.global_remaining_micros == 961_349
+    first.close()
+    second = AcceptanceLedger(path)
+    second.register(
+        "approval-a", provider="p", profile="r", model="m", max_micros=100_000, max_requests=20
+    )
+    assert second.summary("approval-a").global_spent_micros == 38_651
+    assert second.summary("approval-a").global_requests == 28
 
 
-def test_failed_reservation_is_not_refunded(tmp_path):
-    book = ledger(tmp_path / "ledger.sqlite3", seed=False, max_requests=3)
-    attempt = book.reserve(scenario="B", provider="p", profile="r", model="m", reserved_micros=500)
-    book.fail(attempt)
-    summary = book.summary()
-    assert summary.spent_micros == 500
-    assert summary.remaining_requests == 2
+def test_global_accumulates_across_approvals_and_scopes_reject_mismatch(tmp_path):
+    ledger = make(tmp_path / "ledger.sqlite3", history=False)
+    ledger.register(
+        "approval-b", provider="p2", profile="r2", model="m2", max_micros=100_000, max_requests=20
+    )
+    attempt = ledger.reserve(
+        approval_id="approval-a",
+        scenario="A",
+        provider="p",
+        profile="r",
+        model="m",
+        reserved_micros=100,
+    )
     with pytest.raises(LedgerError):
-        book.settle(attempt, settled_micros=0, input_tokens=0, output_tokens=0)
+        ledger.reserve(
+            approval_id="approval-b",
+            scenario="A",
+            provider="p",
+            profile="r",
+            model="m",
+            reserved_micros=100,
+        )
+    ledger.settle(attempt, actual_micros=100, input_tokens=1, output_tokens=1)
+    assert ledger.summary("approval-b").global_spent_micros == 100
 
 
-def test_concurrent_reservations_do_not_oversell(tmp_path):
+def test_overrun_records_actual_freezes_and_never_truncates(tmp_path):
+    ledger = make(tmp_path / "ledger.sqlite3", history=False)
+    attempt = ledger.reserve(
+        approval_id="approval-a",
+        scenario="A",
+        provider="p",
+        profile="r",
+        model="m",
+        reserved_micros=100,
+    )
+    with pytest.raises(LedgerOverrun):
+        ledger.settle(attempt, actual_micros=250, input_tokens=5, output_tokens=2)
+    summary = ledger.summary("approval-a")
+    assert summary.global_spent_micros == 250
+    assert summary.frozen is True
+    with pytest.raises(LedgerFrozen):
+        ledger.reserve(
+            approval_id="approval-a",
+            scenario="B",
+            provider="p",
+            profile="r",
+            model="m",
+            reserved_micros=1,
+        )
+
+
+def test_missing_usage_keeps_reservation_and_freezes(tmp_path):
+    ledger = make(tmp_path / "ledger.sqlite3", history=False)
+    attempt = ledger.reserve(
+        approval_id="approval-a",
+        scenario="A",
+        provider="p",
+        profile="r",
+        model="m",
+        reserved_micros=500,
+    )
+    with pytest.raises(LedgerOverrun):
+        ledger.settle(attempt, actual_micros=None, input_tokens=None, output_tokens=None)
+    summary = ledger.summary("approval-a")
+    assert summary.global_spent_micros == 500
+    assert summary.frozen is True
+
+
+def test_failure_keeps_reservation_and_approval_budget(tmp_path):
+    ledger = make(tmp_path / "ledger.sqlite3", history=False)
+    attempt = ledger.reserve(
+        approval_id="approval-a",
+        scenario="B",
+        provider="p",
+        profile="r",
+        model="m",
+        reserved_micros=500,
+    )
+    ledger.fail(attempt)
+    summary = ledger.summary("approval-a")
+    assert summary.global_spent_micros == 500
+    assert summary.approval_remaining_micros == 99_500
+
+
+def test_concurrent_cross_process_does_not_oversell(tmp_path):
     path = tmp_path / "ledger.sqlite3"
-    ledger(path, seed=False, max_requests=1, max_micros=1_000_000).close()
+    seed = AcceptanceLedger(path, seed_history=False)
+    seed.register(
+        "approval-a", provider="p", profile="r", model="m", max_micros=1_000, max_requests=20
+    )
+    seed.close()
 
-    def reserve():
-        book = ledger(path, seed=False, max_requests=1, max_micros=1_000_000)
+    def reserve(index):
+        ledger = AcceptanceLedger(path, seed_history=False)
         try:
-            return book.reserve(
-                scenario="C", provider="p", profile="r", model="m", reserved_micros=100
+            return ledger.reserve(
+                approval_id="approval-a",
+                scenario=f"S{index}",
+                provider="p",
+                profile="r",
+                model="m",
+                reserved_micros=1_000,
             )
         except LedgerBudget:
             return None
         finally:
-            book.close()
+            ledger.close()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda _: reserve(), range(8)))
+        results = list(pool.map(reserve, range(8)))
     assert sum(item is not None for item in results) == 1
 
 
-def test_ledger_model_reserves_before_supplier_and_settles(tmp_path):
+def test_ledger_model_reserves_and_marks_overrun_not_truncated(tmp_path):
     class FakeModel:
         name = "fake"
         identity = type("Identity", (), {"provider_id": "fake-provider"})()
@@ -82,17 +169,18 @@ def test_ledger_model_reserves_before_supplier_and_settles(tmp_path):
         capabilities = type("Caps", (), {"function_calling": True})()
 
         async def complete(self, messages, *, max_tokens, **options):
-            return Completion("ok", 10, 3, model_version="fake")
+            return Completion("ok", 5, 2, model_version="fake")
 
-    book = ledger(tmp_path / "ledger.sqlite3", seed=False, max_requests=2)
-    model = LedgerModel(FakeModel(), book, "B")
-
-    async def run():
-        result = await model.complete([{"role": "user", "content": "2+2"}], max_tokens=8)
-        assert result.text == "ok"
-        return result
-
-    asyncio.run(run())
-    summary = book.summary()
-    assert summary.requests == 1
-    assert summary.spent_micros > 0
+    ledger = AcceptanceLedger(tmp_path / "ledger.sqlite3", seed_history=False)
+    ledger.register(
+        "approval-fake",
+        provider="fake-provider",
+        profile="fake",
+        model="fake",
+        max_micros=100_000,
+        max_requests=20,
+    )
+    model = LedgerModel(FakeModel(), ledger, "approval-fake", "B")
+    asyncio.run(model.complete([{"role": "user", "content": "x"}], max_tokens=8))
+    assert ledger.summary("approval-fake").global_spent_micros > 0
+    assert ledger.summary("approval-fake").frozen is False

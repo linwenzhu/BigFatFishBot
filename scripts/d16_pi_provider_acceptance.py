@@ -30,6 +30,11 @@ from pathlib import Path
 from typing import Any
 
 SCENARIOS = ("A", "B", "C", "D", "E", "F")
+FIXED_LEDGER = (
+    Path.home()
+    / "Library/Application Support/BigFatFishBot-D16/state/d16-acceptance-ledger.sqlite3"
+)
+FIXED_APPROVAL = "kimi-r1"
 DEFAULT_WORKER_SCRIPT = Path(__file__).resolve().parents[1] / "runtimes/pi/src/main.ts"
 PAID_SCENARIOS = frozenset(SCENARIOS)
 HTTP_SCENARIOS = (
@@ -88,11 +93,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-paid-micros", type=int, default=0)
     parser.add_argument("--max-requests", type=int, default=0)
     parser.add_argument("--result-file", type=Path)
-    parser.add_argument(
-        "--ledger-file", type=Path, default=Path("state/d16-acceptance-ledger.sqlite3")
-    )
-    parser.add_argument("--approval-id", default="d16-p-r1")
-    parser.add_argument("--no-seed-history", action="store_true")
+    parser.add_argument("--ledger-file", type=Path, help="ignored; global ledger path is fixed")
+    parser.add_argument("--approval-id", default="kimi-r1")
+    parser.add_argument("--no-seed-history", action="store_true", help="rejected for paid mode")
     return parser.parse_args(argv)
 
 
@@ -146,7 +149,7 @@ def _dry_run(args: argparse.Namespace) -> int:
     print("node=", args.node)
     print("max_paid_micros=", max(0, args.max_paid_micros))
     print("max_requests=", max(0, args.max_requests))
-    print("ledger_file=", args.ledger_file)
+    print("ledger_file=", FIXED_LEDGER)
     print("paid_execution=disabled (requires --approve-paid, positive limits and --env-file)")
     return 0
 
@@ -198,14 +201,25 @@ async def _run_paid(args: argparse.Namespace) -> int:
         return 2
     settings = Settings(_env_file=args.env_file)
     isolated = Path(tempfile.mkdtemp(prefix="d16-paid-acceptance-"))
-    ledger = AcceptanceLedger(
-        args.ledger_file,
-        args.approval_id,
+    if args.ledger_file is not None or args.no_seed_history:
+        print(
+            "paid_execution=refused: ledger path/history is fixed and cannot be overridden",
+            file=sys.stderr,
+        )
+        return 2
+    if args.approval_id != FIXED_APPROVAL:
+        print("paid_execution=refused: approval id is not pre-registered", file=sys.stderr)
+        return 2
+    ledger = AcceptanceLedger(FIXED_LEDGER, seed_history=True)
+    ledger.register(
+        FIXED_APPROVAL,
+        provider="kimi",
+        profile="kimi",
+        model="kimi-k3.1-pro",
         max_micros=args.max_paid_micros,
         max_requests=args.max_requests,
-        seed_history=not args.no_seed_history,
     )
-    summary = ledger.summary()
+    summary = ledger.summary(FIXED_APPROVAL)
     print("ledger_spent_micros=", summary.spent_micros)
     print("ledger_requests=", summary.requests)
     print("ledger_remaining_micros=", summary.remaining_micros)
@@ -218,7 +232,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    if summary.remaining_requests < len(expected_scenarios):
+    if summary.approval_remaining_requests < len(expected_scenarios):
         ledger.close()
         print(
             "paid_execution=refused: requested scenarios exceed remaining request budget",
@@ -266,10 +280,20 @@ async def _run_paid(args: argparse.Namespace) -> int:
         # Selecting an existing profile for this isolated acceptance run does
         # not modify the production model selection file.
         model = control.profiles[selected_profile]
-        ledger_model = LedgerModel(model, ledger, "bootstrap")
+        provider = getattr(getattr(model, "identity", None), "provider_id", None)
+        ledger.register(
+            FIXED_APPROVAL,
+            provider=str(provider),
+            profile=selected_profile,
+            model=str(getattr(model, "name", "unknown")),
+            max_micros=args.max_paid_micros,
+            max_requests=args.max_requests,
+        )
+        ledger_model = LedgerModel(
+            model, ledger, FIXED_APPROVAL, "bootstrap", profile=selected_profile
+        )
         print("active_profile=", control.active)
         print("acceptance_profile=", selected_profile)
-        provider = getattr(getattr(model, "identity", None), "provider_id", None)
         if args.expect_provider and provider != args.expect_provider:
             print(
                 f"paid_execution=refused: provider is {provider}, expected {args.expect_provider}",

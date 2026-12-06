@@ -1,4 +1,12 @@
-"""Persistent, process-safe budget ledger for D16 provider acceptance."""
+"""Fixed global paid-acceptance ledger for D16.
+
+One absolute database accumulates every approval.  Reservations and settlements
+are serialized with ``BEGIN IMMEDIATE``; the global 1,000,000 microUSD cap and
+each approval's provider/profile/model scope are checked in the same
+transaction.  A reservation is never refunded by a failure or process crash.
+Actual usage above the reservation is recorded as an overrun and freezes all
+future paid calls; it is never truncated to the reservation.
+"""
 
 from __future__ import annotations
 
@@ -8,12 +16,13 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-HARD_LIMIT_MICROS = 1_000_000
-HARD_REQUEST_LIMIT = 20
-HISTORICAL_MICROS = 12_265
-HISTORICAL_REQUESTS = 18
+GLOBAL_LIMIT_MICROS = 1_000_000
+GLOBAL_LIMIT_REQUESTS = 40
+HISTORICAL = (
+    ("historical-mistral", 12_265, 18, "Mistral A/B/C and exploratory attempts"),
+    ("historical-kimi", 26_386, 10, "Kimi A/B/C plus one failed turn_cost_limit attempt"),
+)
 
 
 class LedgerError(RuntimeError):
@@ -24,87 +33,97 @@ class LedgerBudget(LedgerError):
     pass
 
 
+class LedgerOverrun(LedgerError):
+    pass
+
+
+class LedgerFrozen(LedgerError):
+    pass
+
+
 @dataclass(frozen=True)
 class LedgerSummary:
     approval_id: str
-    spent_micros: int
-    reserved_micros: int
-    requests: int
-    remaining_micros: int
-    remaining_requests: int
+    global_spent_micros: int
+    global_requests: int
+    global_remaining_micros: int
+    global_remaining_requests: int
+    approval_spent_micros: int
+    approval_requests: int
+    approval_remaining_micros: int
+    approval_remaining_requests: int
+    frozen: bool
 
 
 class AcceptanceLedger:
-    """One approval-wide ledger. Reservations are committed before a supplier call."""
-
     def __init__(
         self,
         path: Path,
-        approval_id: str,
         *,
-        max_micros: int = HARD_LIMIT_MICROS,
-        max_requests: int = HARD_REQUEST_LIMIT,
+        global_limit_micros: int = GLOBAL_LIMIT_MICROS,
+        global_limit_requests: int = GLOBAL_LIMIT_REQUESTS,
         seed_history: bool = True,
     ) -> None:
-        if not approval_id or len(approval_id) > 96:
-            raise ValueError("approval_id is required")
-        if not 0 < max_micros <= HARD_LIMIT_MICROS:
-            raise ValueError("max_micros is outside the approved hard limit")
-        if not 0 < max_requests <= HARD_REQUEST_LIMIT:
-            raise ValueError("max_requests is outside the approved hard limit")
-        self.path = path
-        self.approval_id = approval_id
-        self.max_micros = max_micros
-        self.max_requests = max_requests
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(path, timeout=30, isolation_level=None)
+        self.path = path.expanduser().absolute()
+        if (
+            global_limit_micros != GLOBAL_LIMIT_MICROS
+            or global_limit_requests > GLOBAL_LIMIT_REQUESTS
+        ):
+            raise LedgerError("global limits cannot be expanded")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=FULL")
         self._init()
         with self._transaction() as db:
-            row = db.execute("SELECT * FROM approval WHERE id=?", (approval_id,)).fetchone()
-            if row is None:
+            db.execute(
+                "INSERT OR IGNORE INTO meta(key,value) VALUES('global_limit_micros',?)",
+                (str(GLOBAL_LIMIT_MICROS),),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO meta(key,value) VALUES('global_limit_requests',?)",
+                (str(GLOBAL_LIMIT_REQUESTS),),
+            )
+            db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('frozen','0')")
+            if seed_history and not self._meta(db, "history_seeded"):
                 db.execute(
-                    "INSERT INTO approval(id,created_at,max_micros,max_requests) VALUES(?,?,?,?)",
-                    (approval_id, int(time.time()), max_micros, max_requests),
+                    "INSERT OR IGNORE INTO approval(id,provider,profile,model,max_micros,max_requests,created_at)"
+                    " VALUES('historical','mixed','mixed','mixed',0,0,?)",
+                    (int(time.time()),),
                 )
-                if seed_history:
+                for name, micros, requests, note in HISTORICAL:
                     db.execute(
-                        "INSERT INTO attempt(id,approval_id,scenario,attempt,provider,profile,model,"
-                        "reserved_micros,settled_micros,input_tokens,output_tokens,status,created_at,note,requests)"
-                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT OR IGNORE INTO attempt(id,approval_id,scenario,provider,profile,model,"
+                        "reserved_micros,actual_micros,input_tokens,output_tokens,status,created_at,requests,note)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (
-                            "historical-" + approval_id,
-                            approval_id,
+                            name,
                             "historical",
                             "historical",
                             "mixed",
                             "mixed",
                             "mixed",
-                            HISTORICAL_MICROS,
-                            HISTORICAL_MICROS,
+                            micros,
+                            micros,
                             0,
                             0,
                             "historical_aggregate",
                             int(time.time()),
-                            "aggregate from prior D16 paid attempts; no per-attempt detail available",
-                            HISTORICAL_REQUESTS,
+                            requests,
+                            note,
                         ),
                     )
-            else:
-                if int(row[2]) != max_micros or int(row[3]) != max_requests:
-                    raise LedgerError("ledger approval limits do not match")
+                db.execute("INSERT INTO meta(key,value) VALUES('history_seeded','1')")
 
     def _init(self) -> None:
         self._db.executescript(
-            "CREATE TABLE IF NOT EXISTS approval("
-            "id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, max_micros INTEGER NOT NULL, "
-            "max_requests INTEGER NOT NULL);"
-            "CREATE TABLE IF NOT EXISTS attempt("
-            "id TEXT PRIMARY KEY, approval_id TEXT NOT NULL, scenario TEXT NOT NULL, "
-            "attempt TEXT NOT NULL, provider TEXT NOT NULL, profile TEXT NOT NULL, model TEXT NOT NULL, "
-            "reserved_micros INTEGER NOT NULL, settled_micros INTEGER, input_tokens INTEGER NOT NULL DEFAULT 0, "
-            "output_tokens INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', requests INTEGER NOT NULL DEFAULT 1);"
+            "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS approval(id TEXT PRIMARY KEY,provider TEXT NOT NULL,profile TEXT NOT NULL,"
+            "model TEXT NOT NULL,max_micros INTEGER NOT NULL,max_requests INTEGER NOT NULL,created_at INTEGER NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS attempt(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,scenario TEXT NOT NULL,"
+            "provider TEXT NOT NULL,profile TEXT NOT NULL,model TEXT NOT NULL,reserved_micros INTEGER NOT NULL,"
+            "actual_micros INTEGER,input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,"
+            "status TEXT NOT NULL,created_at INTEGER NOT NULL,requests INTEGER NOT NULL DEFAULT 1,note TEXT NOT NULL DEFAULT '');"
         )
 
     @contextmanager
@@ -117,33 +136,93 @@ class AcceptanceLedger:
             self._db.execute("ROLLBACK")
             raise
 
-    def summary(self) -> LedgerSummary:
+    @staticmethod
+    def _meta(db, key: str) -> str | None:
+        row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def register(
+        self,
+        approval_id: str,
+        *,
+        provider: str,
+        profile: str,
+        model: str,
+        max_micros: int,
+        max_requests: int,
+    ) -> None:
+        if not approval_id or approval_id in {"historical"}:
+            raise LedgerError("invalid approval id")
+        if (
+            max_micros <= 0
+            or max_micros > GLOBAL_LIMIT_MICROS
+            or not 0 < max_requests <= GLOBAL_LIMIT_REQUESTS
+        ):
+            raise LedgerError("approval limits invalid")
         with self._transaction() as db:
             row = db.execute(
-                "SELECT coalesce(sum(CASE WHEN status IN ('settled','failed') THEN settled_micros ELSE reserved_micros END),0),"
-                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','historical_aggregate') THEN requests ELSE 0 END),0)"
-                " FROM attempt WHERE approval_id=?",
-                (self.approval_id,),
+                "SELECT provider,profile,model,max_micros,max_requests FROM approval WHERE id=?",
+                (approval_id,),
             ).fetchone()
-            spent = int(row[0] or 0)
-            requests = int(row[1] or 0)
+            expected = (provider, profile, model, max_micros, max_requests)
+            if row is None:
+                db.execute(
+                    "INSERT INTO approval(id,provider,profile,model,max_micros,max_requests,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (
+                        approval_id,
+                        provider,
+                        profile,
+                        model,
+                        max_micros,
+                        max_requests,
+                        int(time.time()),
+                    ),
+                )
+            elif tuple(row) != expected:
+                raise LedgerError("approval scope/limits do not match the registered authorization")
+
+    def freeze(self) -> None:
+        with self._transaction() as db:
+            db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('frozen','1')")
+
+    def summary(self, approval_id: str) -> LedgerSummary:
+        with self._transaction() as db:
+            g = db.execute(
+                "SELECT coalesce(sum(coalesce(actual_micros,reserved_micros)),0),"
+                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') THEN requests ELSE 0 END),0)"
+                " FROM attempt"
+            ).fetchone()
             approval = db.execute(
-                "SELECT max_micros,max_requests FROM approval WHERE id=?", (self.approval_id,)
+                "SELECT max_micros,max_requests FROM approval WHERE id=?", (approval_id,)
             ).fetchone()
             if approval is None:
-                raise LedgerError("approval is missing")
+                raise LedgerError("approval is not registered")
+            a = db.execute(
+                "SELECT coalesce(sum(coalesce(actual_micros,reserved_micros)),0),"
+                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') THEN requests ELSE 0 END),0)"
+                " FROM attempt WHERE approval_id=?",
+                (approval_id,),
+            ).fetchone()
+            gl = int(self._meta(db, "global_limit_micros") or GLOBAL_LIMIT_MICROS)
+            gr = int(self._meta(db, "global_limit_requests") or GLOBAL_LIMIT_REQUESTS)
+            frozen = self._meta(db, "frozen") == "1"
             return LedgerSummary(
-                self.approval_id,
-                spent,
-                0,
-                requests,
-                int(approval[0]) - spent,
-                int(approval[1]) - requests,
+                approval_id,
+                int(g[0] or 0),
+                int(g[1] or 0),
+                gl - int(g[0] or 0),
+                gr - int(g[1] or 0),
+                int(a[0] or 0),
+                int(a[1] or 0),
+                int(approval[0]) - int(a[0] or 0),
+                int(approval[1]) - int(a[1] or 0),
+                frozen,
             )
 
     def reserve(
         self,
         *,
+        approval_id: str,
         scenario: str,
         provider: str,
         profile: str,
@@ -156,30 +235,44 @@ class AcceptanceLedger:
             raise ValueError("invalid reservation")
         attempt_id = uuid.uuid4().hex
         with self._transaction() as db:
-            approval = db.execute(
-                "SELECT max_micros,max_requests FROM approval WHERE id=?", (self.approval_id,)
+            if self._meta(db, "frozen") == "1":
+                raise LedgerFrozen("global paid ledger is frozen")
+            row = db.execute(
+                "SELECT provider,profile,model,max_micros,max_requests FROM approval WHERE id=?",
+                (approval_id,),
             ).fetchone()
-            if approval is None:
-                raise LedgerError("approval is missing")
-            used = db.execute(
-                "SELECT coalesce(sum(CASE WHEN status IN ('settled','failed') THEN settled_micros ELSE reserved_micros END),0),"
-                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','historical_aggregate') THEN requests ELSE 0 END),0)"
+            if row is None or (row[0], row[1], row[2]) != (provider, profile, model):
+                raise LedgerError("provider/profile/model does not match the registered approval")
+            max_micros, max_requests = int(row[3]), int(row[4])
+            g = db.execute(
+                "SELECT coalesce(sum(coalesce(actual_micros,reserved_micros)),0),"
+                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') THEN requests ELSE 0 END),0)"
+                " FROM attempt"
+            ).fetchone()
+            a = db.execute(
+                "SELECT coalesce(sum(coalesce(actual_micros,reserved_micros)),0),"
+                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') THEN requests ELSE 0 END),0)"
                 " FROM attempt WHERE approval_id=?",
-                (self.approval_id,),
+                (approval_id,),
             ).fetchone()
-            if int(used[0]) + reserved_micros > int(approval[0]):
+            gl = int(self._meta(db, "global_limit_micros") or GLOBAL_LIMIT_MICROS)
+            gr = int(self._meta(db, "global_limit_requests") or GLOBAL_LIMIT_REQUESTS)
+            if int(g[0]) + reserved_micros > gl:
+                raise LedgerBudget("global microUSD budget exhausted")
+            if int(g[1]) + 1 > gr:
+                raise LedgerBudget("global request budget exhausted")
+            if int(a[0]) + reserved_micros > max_micros:
                 raise LedgerBudget("approval microUSD budget exhausted")
-            if int(used[1]) + 1 > int(approval[1]):
+            if int(a[1]) + 1 > max_requests:
                 raise LedgerBudget("approval request budget exhausted")
             db.execute(
-                "INSERT INTO attempt(id,approval_id,scenario,attempt,provider,profile,model,reserved_micros,"
-                "settled_micros,input_tokens,output_tokens,status,created_at,note,requests) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO attempt(id,approval_id,scenario,provider,profile,model,reserved_micros,"
+                "actual_micros,input_tokens,output_tokens,status,created_at,requests,note)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     attempt_id,
-                    self.approval_id,
+                    approval_id,
                     scenario,
-                    "attempt",
                     provider,
                     profile,
                     model,
@@ -189,8 +282,8 @@ class AcceptanceLedger:
                     output_tokens,
                     "reserved",
                     int(time.time()),
-                    "",
                     1,
+                    "",
                 ),
             )
         return attempt_id
@@ -199,45 +292,62 @@ class AcceptanceLedger:
         self,
         attempt_id: str,
         *,
-        settled_micros: int,
-        input_tokens: int,
-        output_tokens: int,
+        actual_micros: int | None,
+        input_tokens: int | None,
+        output_tokens: int | None,
         status: str = "settled",
     ) -> None:
         if status not in {"settled", "failed"}:
-            raise ValueError("invalid settlement status")
-        if settled_micros < 0:
-            raise ValueError("settled cost cannot be negative")
+            raise ValueError("invalid settlement")
+        problem: str | None = None
         with self._transaction() as db:
             row = db.execute(
-                "SELECT reserved_micros,status FROM attempt WHERE id=? AND approval_id=?",
-                (attempt_id, self.approval_id),
+                "SELECT approval_id,reserved_micros,status FROM attempt WHERE id=?", (attempt_id,)
             ).fetchone()
             if row is None:
                 raise LedgerError("attempt is missing")
-            if row[1] != "reserved":
+            approval_id, reserved, current = row
+            if current != "reserved":
                 raise LedgerError("attempt is already settled")
-            if settled_micros > int(row[0]):
-                raise LedgerError("settled cost exceeds worst-case reservation")
-            db.execute(
-                "UPDATE attempt SET settled_micros=?,input_tokens=?,output_tokens=?,status=? WHERE id=?",
-                (settled_micros, input_tokens, output_tokens, status, attempt_id),
-            )
+            if actual_micros is None or input_tokens is None or output_tokens is None:
+                # Never settle unknown usage as zero. Keep the reservation and
+                # freeze further paid calls; commit this state before raising.
+                db.execute(
+                    "UPDATE attempt SET status='unknown',actual_micros=reserved_micros WHERE id=?",
+                    (attempt_id,),
+                )
+                db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('frozen','1')")
+                problem = "usage is missing; reservation retained and ledger frozen"
+            elif actual_micros < 0:
+                raise ValueError("negative actual cost")
+            elif actual_micros > int(reserved):
+                db.execute(
+                    "UPDATE attempt SET status='overrun',actual_micros=?,input_tokens=?,output_tokens=? WHERE id=?",
+                    (actual_micros, input_tokens, output_tokens, attempt_id),
+                )
+                db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('frozen','1')")
+                problem = f"actual cost {actual_micros} exceeded reservation {reserved}"
+            else:
+                db.execute(
+                    "UPDATE attempt SET status=?,actual_micros=?,input_tokens=?,output_tokens=? WHERE id=?",
+                    (status, actual_micros, input_tokens, output_tokens, attempt_id),
+                )
+        if problem is not None:
+            raise LedgerOverrun(problem)
 
     def fail(self, attempt_id: str, *, input_tokens: int = 0, output_tokens: int = 0) -> None:
-        """A failed call keeps its full reservation; it is never refunded."""
+        """Failed/cancelled calls keep the full reservation; never refunded."""
         with self._transaction() as db:
             row = db.execute(
-                "SELECT reserved_micros,status FROM attempt WHERE id=? AND approval_id=?",
-                (attempt_id, self.approval_id),
+                "SELECT reserved_micros,status FROM attempt WHERE id=?", (attempt_id,)
             ).fetchone()
             if row is None:
                 raise LedgerError("attempt is missing")
             if row[1] != "reserved":
                 raise LedgerError("attempt is already settled")
             db.execute(
-                "UPDATE attempt SET settled_micros=reserved_micros,input_tokens=?,output_tokens=?,status='failed' WHERE id=?",
-                (input_tokens, output_tokens, attempt_id),
+                "UPDATE attempt SET status='failed',actual_micros=?,input_tokens=?,output_tokens=? WHERE id=?",
+                (int(row[0]), input_tokens, output_tokens, attempt_id),
             )
 
     def close(self) -> None:
@@ -245,15 +355,24 @@ class AcceptanceLedger:
 
 
 class LedgerModel:
-    """Delegate a ChatModel, reserving the worst-case cost before every call."""
+    """Reserve worst-case cost before every provider attempt; never truncate overruns."""
 
-    def __init__(self, model: Any, ledger: AcceptanceLedger, scenario: str) -> None:
+    def __init__(
+        self,
+        model,
+        ledger: AcceptanceLedger,
+        approval_id: str,
+        scenario: str,
+        *,
+        profile: str | None = None,
+    ) -> None:
         self._model = model
         self._ledger = ledger
+        self._approval_id = approval_id
         self._scenario = scenario
-        self.reservations: list[str] = []
+        self._profile = profile or getattr(model, "name", "unknown")
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name):
         return getattr(self._model, name)
 
     async def complete(self, messages, *, max_tokens: int, **options):
@@ -261,14 +380,15 @@ class LedgerModel:
 
         identity = getattr(self._model, "identity", None)
         provider = getattr(identity, "provider_id", "unknown")
-        profile = getattr(self._model, "name", "unknown")
+        profile = self._profile
         rates = getattr(self._model, "rates", None)
-        if rates is None:
+        if rates is None or rates.input <= 0 or rates.output <= 0:
             raise LedgerError("model has no trusted rates")
         input_bound = model_input_bound(messages, options)
         output_bound = getattr(self._model, "output_bound", lambda n: n)(max_tokens)
         reserved = rates.cost(input_bound, output_bound)
         attempt = self._ledger.reserve(
+            approval_id=self._approval_id,
             scenario=self._scenario,
             provider=str(provider),
             profile=str(profile),
@@ -277,7 +397,6 @@ class LedgerModel:
             input_tokens=input_bound,
             output_tokens=output_bound,
         )
-        self.reservations.append(attempt)
         try:
             result = await self._model.complete(messages, max_tokens=max_tokens, **options)
         except BaseException:
@@ -291,7 +410,7 @@ class LedgerModel:
         )
         self._ledger.settle(
             attempt,
-            settled_micros=min(actual, reserved),
+            actual_micros=actual,
             input_tokens=int(getattr(result, "prompt_tokens", 0) or 0),
             output_tokens=int(getattr(result, "completion_tokens", 0) or 0),
         )
