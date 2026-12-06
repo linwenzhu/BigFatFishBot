@@ -101,12 +101,13 @@ async def run(tmp_path, enabled=True):
                 0,
                 DailySettings(
                     enabled=True,
+                    auto_enabled=True,
                     per_article=100_000,
                     per_user=100_000,
                     daily_budget=200_000,
                     daily_requests=10,
                     delivery=True,
-                    channels={"qq"},
+                    channels={"qq", "ilink"},
                 ),
             )
         try:
@@ -124,7 +125,14 @@ async def provision_user(channel, user):
     await store.select_persona(user.user, ROLE)
 
 
-async def authorize(channel, user, *, model=True):
+async def grant_auto(channel, user):
+    from bigfatfish.daily_writing.planning import auto_control
+
+    assert "已同意" in await channel.command(user, "delivery on")
+    await auto_control(channel, user.user, True)
+
+
+async def authorize(channel, user, *, model=True, auto=True):
     await provision_user(channel, user)
     notice = await channel.command(user, "on")
     code = notice.rsplit(" ", 1)[-1].strip("。")
@@ -133,9 +141,11 @@ async def authorize(channel, user, *, model=True):
         notice = await channel.command(user, "model")
         code = notice.rsplit(" ", 1)[-1].strip("。")
         assert "已同意该模型" in await channel.command(user, f"confirm-model {code}")
+        if auto:
+            await grant_auto(channel, user)
 
 
-async def capture(directory, channel, user, clock, count=1):
+async def capture(directory, channel, user, clock, count=1, tag=""):
     journal = directory.route(user.channel).journal
     role = await channel.permitted(user.user)
     for i in range(count):
@@ -143,9 +153,9 @@ async def capture(directory, channel, user, clock, count=1):
         inserted = await journal.insert(
             user.channel,
             user.user,
-            f"fp-{i}",
-            f"hash-{i}",
-            f"合成聊天 {i}",
+            f"fp-{tag}{i}",
+            f"hash-{tag}{i}",
+            f"合成聊天 {tag}{i}",
         )
         key = inserted[0]
         await journal.store._write("UPDATE inbound_tasks SET created=? WHERE id=?", (clock(), key))
@@ -194,7 +204,7 @@ async def test_daily_authorization_and_archive(tmp_path):
         assert "没有找到" in await channel.command(
             message(sender="500001"), f"read {key}"
         ) or not await channel.subscription(message(sender="500001").user)
-        assert not await store._rows("SELECT * FROM dw_material")
+        assert await store._rows("SELECT 1 FROM dw_material")
         await store.retract_model_consent(user.user, "kimi@test")
         assert not await store._rows("SELECT * FROM dw_articles")
 
@@ -272,7 +282,7 @@ async def test_qq_outbox_http(tmp_path, outcome):
             auth = {"account": user.account, "instance": instance}
             assert (
                 await post("claim", headers={"Authorization": "Bearer " + "w" * 32})
-            ).status_code == 404
+            ).status_code == 204
             assert (await post("claim", {**auth, "account": "88646"})).status_code == 204
             claim = (await post("claim")).json()
             assert claim["kind"] == "daily_writing"
@@ -418,6 +428,7 @@ async def test_real_inbound_and_receipt_path(tmp_path, monkeypatch):
             notice = await say("/daily-writing model", 2)
             await say("/daily-writing confirm-model " + notice.rsplit(" ", 1)[-1].strip("。"), 3)
             await say("/daily-writing delivery on", 4)
+            await grant_auto(channel, user)
             for i in range(5, 36):
                 await say("第一班列车。" if i == 5 else f"第{i}次。", i)
             assert not fake.calls

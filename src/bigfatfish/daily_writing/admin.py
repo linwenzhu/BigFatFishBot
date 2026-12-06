@@ -1,6 +1,6 @@
 """Authenticated metadata and controls for daily writing."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from time import monotonic
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -11,8 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..model import ModelUnavailable
 from .contracts import Rejected
+from .planning import auto_control, available_days, preflight, queue_manual
 from .settings import DailySettings
-from .storage import window
+from .storage import guard, row
 
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{24}$")]
 
@@ -25,9 +26,20 @@ class Edit(BaseModel):
 
 class Operation(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["disable", "generate", "retry"]
+    action: Literal[
+        "disable",
+        "generate",
+        "retry",
+        "send_existing",
+        "generate_and_send",
+        "auto_on",
+        "auto_off",
+        "cancel_delivery",
+        "delete_article",
+    ]
     channel: Literal["qq", "ilink"]
     user: Key
+    day: date | None = None
     article: Key | None = None
     confirmation: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
 
@@ -78,6 +90,7 @@ def install(route, runtime, session, change, alias):
             rows = await store._rows(
                 """SELECT s.scope,s.channel,s.since,s.model_since,s.delivery_since,s.timezone,
                           j.id,j.day,j.version,j.status,j.reason,j.message_count,j.partial,j.actual,j.updated,
+                          s.auto_due,s.manual_since,s.review_since,j.trigger,j.cutoff,j.currency,
                           EXISTS(SELECT 1 FROM dw_parts p WHERE p.article=j.id AND p.outcome='rejected'
                             AND p.attempts<3 AND NOT EXISTS(SELECT 1 FROM dw_parts prev
                             WHERE prev.article=p.article AND prev.position<p.position AND prev.outcome<>'accepted'))
@@ -88,7 +101,24 @@ def install(route, runtime, session, change, alias):
             )
             for raw in rows:
                 scope, kind, since, model_since, delivery_since, zone = raw[:6]
-                key, day, version, status, reason, count, partial, actual, updated, retry = raw[6:]
+                (
+                    key,
+                    day,
+                    version,
+                    status,
+                    reason,
+                    count,
+                    partial,
+                    actual,
+                    updated,
+                    auto_due,
+                    manual,
+                    review,
+                    trigger,
+                    cutoff,
+                    currency,
+                    retry,
+                ) = raw[6:]
                 local = ZoneInfo(zone)
                 today = datetime.fromtimestamp(now, local).date()
                 when = datetime.combine(today, time.fromisoformat(config.at), local)
@@ -113,7 +143,13 @@ def install(route, runtime, session, change, alias):
                         partial=bool(partial),
                         micros=actual,
                         updated=updated,
-                        retry=bool(retry and kind == "qq"),
+                        retry=bool(retry),
+                        auto_due=auto_due,
+                        manual_since=manual,
+                        review_since=review,
+                        trigger=trigger,
+                        cutoff=cutoff,
+                        currency=currency,
                         eligible=(await channel.permitted(scope)) is not None,
                         next_at=when.isoformat(),
                         next_day=str(when.date() - timedelta(days=1)),
@@ -146,7 +182,9 @@ def install(route, runtime, session, change, alias):
                 if runtime.outbox.supported
                 and runtime.outbox.service.channel_status("qq")["qq"]["online"]
                 else "unavailable",
-                "ilink": "unsupported",
+                "ilink": "conditional"
+                if runtime.outboxes["ilink"].service.channel_status("ilink")["ilink"]["online"]
+                else "waiting_context",
             },
         )
 
@@ -168,10 +206,11 @@ def install(route, runtime, session, change, alias):
             coordinator = runtime.directory.primary.bot.budget.global_budget
             if not settings.global_daily_cost_micros or (coordinator and not coordinator.limits[2]):
                 raise HTTPException(409, "系统总费用上限未设置")
-        if "ilink" in config.channels:
-            raise HTTPException(422, "iLink 主动发送不可用")
         if not await runtime.control.configure(body.revision, config):
             raise HTTPException(409, "配置已变更，请重新加载")
+        now = runtime.clock()
+        for channel in runtime.channels.values():
+            await channel.storage.apply_limits(config, now)
         await audit("configure", "settings")
         return {"ok": True}
 
@@ -187,41 +226,94 @@ def install(route, runtime, session, change, alias):
                 return channel, scope
         raise HTTPException(404, "订阅不存在")
 
-    @route.get("/daily-writing/preview", dependencies=[Depends(session)])
-    async def preview(channel: Literal["qq", "ilink"], user: Key, response: Response):
+    def problem(error):
+        return HTTPException(409, str(error))
+
+    @route.get("/daily-writing/dates", dependencies=[Depends(session)])
+    async def dates(
+        channel: Literal["qq", "ilink"],
+        user: Key,
+        response: Response,
+        page: Annotated[int, Query(ge=1, le=4)] = 1,
+    ):
         response.headers["Cache-Control"] = "no-store"
         owner, scope = await resolve(channel, user)
-        sub = await owner.subscription(scope)
-        if not sub:
-            raise HTTPException(404, "订阅不存在")
-        now = runtime.clock()
-        zone = sub[7]
-        day = datetime.fromtimestamp(now, ZoneInfo(zone)).date() - timedelta(days=1)
-        start, end = window(zone, day)
-        ((count,),) = await owner.bot.store._rows(
-            """SELECT count(*) FROM dw_material WHERE scope=? AND stamp>=? AND stamp<?
-               AND consent=? AND expires>?""",
-            (scope, start, end, sub[6], now),
-        )
-        role = await owner.permitted(scope)
+        return {"dates": await available_days(owner, scope, page)}
+
+    @route.get("/daily-writing/preview", dependencies=[Depends(session)])
+    async def preview(
+        channel: Literal["qq", "ilink"], user: Key, response: Response, day: date | None = None
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        owner, scope = await resolve(channel, user)
+        try:
+            plan = await preflight(owner, scope, day)
+        except Rejected as error:
+            raise problem(error) from None
         return {
-            "day": str(day),
-            "count": count,
-            "version": role.version if role else None,
-            "eligible": bool(role and sub[5] and start < end),
+            key: value
+            for key, value in plan.items()
+            if key not in {"snapshot", "generation", "consent"}
         }
+
+    @route.get("/daily-writing/article", dependencies=[Depends(session)])
+    async def download_article(
+        channel: Literal["qq", "ilink"], user: Key, article: Key, response: Response
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        owner, scope = await resolve(channel, user)
+        if not await owner.permitted(scope):
+            raise HTTPException(404, "作品不可用")
+        records = await owner.bot.store._rows(
+            """SELECT a.title,a.body,a.genre,j.day,j.cutoff FROM dw_articles a JOIN dw_jobs j ON j.id=a.id
+               JOIN dw_subscriptions s ON s.scope=j.scope AND s.revision=j.consent JOIN users u ON u.id=s.scope
+               WHERE a.id=? AND s.scope=? AND s.channel=? AND u.consent=1 AND u.state='allowed'
+               AND a.expires>? AND s.review_since IS NOT NULL AND s.model_since IS NOT NULL
+               AND j.generation=coalesce((SELECT revision FROM data_generation WHERE user_id=s.scope),'')""",
+            (article, scope, channel, runtime.clock()),
+        )
+        if not records:
+            raise HTTPException(404, "作品不可用或未获读稿授权")
+        return dict(zip(("title", "body", "genre", "day", "cutoff"), records[0], strict=True))
 
     @route.post("/daily-writing/confirm")
     async def confirm(body: Operation, csrf: Annotated[str, Depends(change)]):
-        await resolve(body.channel, body.user)
-        now = monotonic()
-        for key in [key for key, value in confirmations.items() if value[0] <= now]:
+        channel, scope = await resolve(body.channel, body.user)
+        stamp = monotonic()
+        for key in [key for key, value in confirmations.items() if value[0] <= stamp]:
             confirmations.pop(key)
         if len(confirmations) >= 256:
             raise HTTPException(429, "待确认操作过多")
+        try:
+            plan = (
+                await preflight(channel, scope, body.day)
+                if body.action
+                in {
+                    "generate",
+                    "generate_and_send",
+                    "send_existing",
+                }
+                else None
+            )
+        except Rejected as error:
+            raise problem(error) from None
+        rev = await runtime.revision()
         token = uuid4().hex
-        confirmations[token] = now + 60, csrf, body.model_dump(exclude={"confirmation"})
-        return {"confirmation": token}
+        confirmations[token] = (
+            stamp + 60,
+            csrf,
+            body.model_dump(exclude={"confirmation"}),
+            rev,
+            plan,
+        )
+        payload = {"confirmation": token}
+        if plan:
+            payload["preview"] = {
+                key: value
+                for key, value in plan.items()
+                if key not in {"snapshot", "generation", "consent"}
+            }
+        return payload
 
     @route.post("/daily-writing/operation")
     async def operation(body: Operation, csrf: Annotated[str, Depends(change)]):
@@ -229,21 +321,62 @@ def install(route, runtime, session, change, alias):
         if (
             not saved
             or saved[0] < monotonic()
-            or saved[1:] != (csrf, body.model_dump(exclude={"confirmation"}))
+            or saved[1:3] != (csrf, body.model_dump(exclude={"confirmation"}))
+            or saved[3] != await runtime.revision()
         ):
             raise HTTPException(409, "请重新确认操作")
         channel, scope = await resolve(body.channel, body.user)
-        if body.action == "disable":
-            await channel.storage.disable(scope)
-        elif body.action == "generate":
-            key = await runtime.schedule(channel, scope, manual=True, execute=False)
-            if not key:
-                raise HTTPException(409, "当前无法排入昨日创作任务")
-        elif (
-            body.channel != "qq"
-            or not body.article
-            or not await runtime.outbox.retry(body.article, scope)
-        ):
-            raise HTTPException(409, "没有可重试的明确拒绝分片")
+        outbox = runtime.outboxes[body.channel]
+        key = None
+        try:
+            if body.action == "disable":
+                await channel.storage.disable(scope)
+            elif body.action in {"auto_on", "auto_off"}:
+                await auto_control(channel, scope, body.action == "auto_on")
+            elif body.action in {"generate", "generate_and_send", "send_existing"}:
+                expected = saved[4]
+                current = await preflight(
+                    channel, scope, date.fromisoformat(expected["day"]), cutoff=expected["cutoff"]
+                )
+                if current != expected:
+                    raise Rejected("snapshot_changed")
+                key = await queue_manual(
+                    channel,
+                    scope,
+                    current,
+                    "generate_only" if body.action == "generate" else body.action,
+                )
+            elif body.action == "cancel_delivery" and body.article:
+                if not await outbox.cancel(body.article, scope):
+                    raise Rejected("article_unavailable")
+            elif body.action == "delete_article" and body.article:
+                store = channel.bot.store
+                async with store.transaction():
+                    db = store.db
+                    allowed = await row(
+                        db,
+                        """SELECT j.generation,j.consent,s.review_since FROM dw_jobs j
+                               JOIN dw_subscriptions s ON s.scope=j.scope WHERE j.id=? AND j.scope=?""",
+                        (body.article, scope),
+                    )
+                    if not allowed or not allowed[2] or not await guard(db, scope, *allowed[:2]):
+                        raise Rejected("article_unavailable")
+                    await db.execute("DELETE FROM dw_articles WHERE id=?", (body.article,))
+                    await db.execute(
+                        "UPDATE dw_jobs SET status='cancelled',reason='admin_deleted' WHERE id=?",
+                        (body.article,),
+                    )
+            elif (
+                body.action != "retry"
+                or not body.article
+                or not await outbox.retry(body.article, scope)
+            ):
+                raise Rejected("no_definitive_rejection")
+        except Rejected as error:
+            raise problem(error) from None
         await audit(body.action, body.user)
-        return {"ok": True}
+        return {
+            "ok": True,
+            "id": key,
+            "already_delivered": bool(saved[4] and saved[4]["state"] == "delivered"),
+        }

@@ -46,9 +46,9 @@ async def prepare_day(bot, role, job, config):
     after = max(start, subscribed, model_since)
     rows = await store._rows(
         """SELECT source,stamp,side,body,version FROM dw_material
-           WHERE scope=? AND generation=? AND consent=? AND stamp>=? AND stamp<?
+           WHERE scope=? AND generation=? AND consent=? AND stamp>=? AND stamp<? AND expires>?
            ORDER BY stamp, rowid LIMIT 1001""",
-        (scope, generation, consent, after, end),
+        (scope, generation, consent, after, end, config[2]),
     )
     if len(rows) > 1000 or any(len(body) > 12000 for _, _, _, body, _ in rows):
         raise Rejected("context_over_budget")

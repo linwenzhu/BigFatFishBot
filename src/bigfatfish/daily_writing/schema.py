@@ -3,6 +3,9 @@
 DAILY_TABLES = frozenset(
     {
         "dw_config",
+        "dw_once",
+        "dw_secret",
+        "dw_coverage",
         "dw_subscriptions",
         "dw_gaps",
         "dw_captures",
@@ -15,6 +18,15 @@ DAILY_TABLES = frozenset(
 )
 
 DAILY_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS dw_secret(
+       id INTEGER PRIMARY KEY CHECK(id=1), secret BLOB NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS dw_once(
+       opaque TEXT NOT NULL, day TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL,
+       expires REAL NOT NULL, PRIMARY KEY(opaque,day))""",
+    """CREATE TABLE IF NOT EXISTS dw_coverage(
+       scope TEXT NOT NULL REFERENCES dw_subscriptions(scope) ON DELETE CASCADE,
+       consent TEXT NOT NULL, revision INTEGER NOT NULL, start REAL NOT NULL, end REAL,
+       PRIMARY KEY(scope,start))""",
     """CREATE TABLE IF NOT EXISTS dw_config(
         id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, value TEXT NOT NULL
     )""",
@@ -94,8 +106,29 @@ DAILY_SCHEMA = (
 # Allow an isolated database opened by an earlier W2/W3 implementation batch
 # to advance using the same additive migration as the published baseline.
 DAILY_ADDITIONS = {
-    "dw_subscriptions": {"profile_key": "TEXT NOT NULL DEFAULT ''"},
-    "dw_jobs": {"actual_model": "TEXT", "flags": "TEXT", "currency": "TEXT NOT NULL DEFAULT 'USD'"},
+    "dw_subscriptions": {
+        "profile_key": "TEXT NOT NULL DEFAULT ''",
+        "manual_since": "REAL",
+        "review_since": "REAL",
+        "auto_due": "REAL",
+        "model_policy": "INTEGER NOT NULL DEFAULT 3",
+        "retention_hours": "INTEGER NOT NULL DEFAULT 72",
+        "article_days": "INTEGER NOT NULL DEFAULT 30",
+        "extended_since": "REAL",
+        "capture_paused": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "dw_jobs": {
+        "actual_model": "TEXT",
+        "flags": "TEXT",
+        "currency": "TEXT NOT NULL DEFAULT 'USD'",
+        "trigger": "TEXT NOT NULL DEFAULT 'legacy'",
+        "intent": "TEXT",
+        "cutoff": "REAL",
+        "snapshot": "TEXT",
+        "delivery_until": "REAL",
+        "article_created": "REAL",
+        "config_revision": "INTEGER",
+    },
     "dw_parts": {"instance": "TEXT", "context_witness": "TEXT"},
     "dw_usage": {
         "blocked": "INTEGER NOT NULL DEFAULT 0",
@@ -105,5 +138,6 @@ DAILY_ADDITIONS = {
         "fx_ppm": "INTEGER",
         "fx_basis": "TEXT",
         "fx_until": "REAL",
+        "created": "REAL",
     },
 }

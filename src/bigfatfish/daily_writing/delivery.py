@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..messages import split_text
 from ..store import fingerprint
+from .contracts import Rejected
 from .skill import digest
 from .storage import guard, row
 
@@ -68,32 +69,105 @@ class Outbox:
             return config
         return None
 
+    async def enqueue(self, key, scope, config, intent):
+        now = self.runtime.clock()
+        if not (
+            config.enabled
+            and config.delivery
+            and self.kind in config.channels
+            and self.runtime.provider.approved
+            and self.runtime.directory.accepting
+        ):
+            raise Rejected("delivery_disabled")
+        role = await self.channel.permitted(scope)
+        if not role:
+            raise Rejected("authorization_changed")
+        async with self.store.transaction():
+            db = self.store.db
+            saved = await row(
+                db,
+                """SELECT j.generation,j.consent,j.version,j.status,CASE WHEN s.model_policy=4 THEN s.manual_since END
+                    FROM dw_articles a JOIN dw_jobs j ON j.id=a.id
+                    JOIN dw_subscriptions s ON s.scope=j.scope
+                    WHERE a.id=? AND j.scope=? AND a.expires>? AND s.channel=?
+                    AND j.profile=?""",
+                (key, scope, now, self.kind, config.profile),
+            )
+            if not saved or not saved[4] or saved[2] != role.version:
+                raise Rejected("manual_delivery_not_consented")
+            if not await guard(db, scope, saved[0], saved[1]):
+                raise Rejected("authorization_changed")
+            if saved[3] == "delivered":
+                return key
+            if await row(
+                db,
+                """SELECT 1 FROM dw_parts WHERE article=?
+                                AND outcome IN ('unknown','leased','sending')""",
+                (key,),
+            ):
+                raise Rejected("delivery_pending_or_unknown")
+            await db.execute(
+                """UPDATE dw_jobs SET intent=?,delivery_until=?,status='generated',reason=NULL WHERE id=?""",
+                (intent, now + config.delivery_hours * 3600, key),
+            )
+            await db.execute(
+                """UPDATE dw_parts SET outcome='ready',retry_at=0
+                   WHERE article=? AND outcome='cancelled' AND attempts<3""",
+                (key,),
+            )
+        return key
+
+    async def cancel(self, key, scope):
+        now = self.runtime.clock()
+        async with self.store.transaction():
+            db = self.store.db
+            exists = await row(db, "SELECT 1 FROM dw_jobs WHERE id=? AND scope=?", (key, scope))
+            if not exists:
+                return False
+            await db.execute(
+                "UPDATE dw_jobs SET delivery_until=?,updated=? WHERE id=?", (now, now, key)
+            )
+            await db.execute(
+                """UPDATE dw_parts SET outcome='cancelled',lease=NULL,instance=NULL WHERE article=?
+                   AND outcome IN ('ready','leased','rejected','waiting_context','waiting_limit')""",
+                (key,),
+            )
+            await self.summarize(db, key, now)
+        return True
+
     async def fill(self, account, config, now):
         candidates = await self.store._rows(
             """SELECT a.id,a.title,a.body,j.scope,j.generation,j.consent,j.version
                FROM dw_articles a JOIN dw_jobs j ON a.id=j.id JOIN dw_subscriptions s ON s.scope=j.scope
-               WHERE j.status='generated' AND s.channel=? AND s.account=? AND s.delivery=1
-               AND s.delivery_since<=j.created AND s.model_since IS NOT NULL AND a.expires>?
+               WHERE j.status='generated' AND s.channel=? AND s.account=?
+               AND s.model_since IS NOT NULL AND s.model_policy=4 AND a.expires>? AND j.delivery_until>?
+               AND ((j.intent='manual' AND s.manual_since IS NOT NULL)
+                    OR (j.intent='auto' AND ? AND s.delivery=1 AND s.auto_due<=?))
                AND j.profile=? ORDER BY j.end LIMIT 5""",
-            (self.kind, account, now, config.profile),
+            (self.kind, account, now, now, config.auto_enabled, now, config.profile),
         )
         for key, title, body, scope, generation, consent, version in candidates:
             if not await self.channel.permitted(scope, version):
                 continue
-            fragments = parts(title, body, config.part_bytes)
+            fragments = parts(
+                title,
+                body,
+                min(config.part_bytes, 900) if self.kind == "ilink" else config.part_bytes,
+            )
             async with self.store.transaction():
                 db = self.store.db
                 if not await guard(db, scope, generation, consent):
                     continue
                 cursor = await db.execute(
                     """UPDATE dw_jobs SET status='delivery_pending',updated=? WHERE id=? AND status='generated'
-                       AND EXISTS(SELECT 1 FROM dw_subscriptions WHERE scope=? AND account=? AND delivery=1
-                                  AND delivery_since<=dw_jobs.created)""",
-                    (now, key, scope, account),
+                       AND EXISTS(SELECT 1 FROM dw_subscriptions WHERE scope=? AND account=? AND (
+                            (dw_jobs.intent='manual' AND manual_since IS NOT NULL)
+                            OR (dw_jobs.intent='auto' AND ? AND delivery=1 AND auto_due<=?)))""",
+                    (now, key, scope, account, config.auto_enabled, now),
                 )
                 if cursor.rowcount:
                     await db.executemany(
-                        """INSERT INTO dw_parts(id,article,position,body,hash,changed) VALUES(?,?,?,?,?,?)""",
+                        """INSERT OR IGNORE INTO dw_parts(id,article,position,body,hash,changed) VALUES(?,?,?,?,?,?)""",
                         [
                             (
                                 digest(f"{key}:{i}".encode())[:24],
@@ -116,12 +190,14 @@ class Outbox:
         candidates = await self.store._rows(
             """SELECT p.id,p.article,p.position,j.scope,j.version,p.context_witness
                FROM dw_parts p JOIN dw_jobs j ON j.id=p.article JOIN dw_subscriptions s ON s.scope=j.scope
-               WHERE s.channel=? AND s.account=? AND s.delivery=1 AND j.profile=?
+               WHERE s.channel=? AND s.account=? AND j.profile=? AND j.delivery_until>?
+                 AND ((j.intent='manual' AND s.manual_since IS NOT NULL)
+                      OR (j.intent='auto' AND ? AND s.delivery=1 AND s.auto_due<=?))
                  AND p.outcome IN ('ready','rejected','waiting_context','waiting_limit') AND p.attempts<3 AND p.retry_at<=?
                  AND NOT EXISTS(SELECT 1 FROM dw_parts prev WHERE prev.article=p.article
                                 AND prev.position<p.position AND prev.outcome<>'accepted')
                ORDER BY j.end,p.position LIMIT 20""",
-            (self.kind, request.account, config.profile, now),
+            (self.kind, request.account, config.profile, now, config.auto_enabled, now, now),
         )
         for part, article, position, scope, version, previous_context in candidates:
             context = request.peers.get(scope) if self.kind == "ilink" else None
@@ -129,6 +205,11 @@ class Outbox:
                 await self.store._write(
                     "UPDATE dw_parts SET outcome='waiting_context' WHERE id=? AND outcome='ready'",
                     (part,),
+                )
+                await self.store._write(
+                    """UPDATE dw_jobs SET status='waiting_context',reason='waiting_context'
+                       WHERE id=? AND status='delivery_pending'""",
+                    (article,),
                 )
                 continue
             if context and previous_context and previous_context == context:
@@ -140,7 +221,7 @@ class Outbox:
             lease = uuid4().hex
             async with self.store.transaction():
                 db = self.store.db
-                match = await self.current(db, part, request.account, now, config.profile)
+                match = await self.current(db, part, request.account, now, config)
                 if not match:
                     continue
                 changed = await db.execute(
@@ -156,17 +237,19 @@ class Outbox:
                     )
         return None
 
-    async def current(self, db, part, account, now, profile):
+    async def current(self, db, part, account, now, config):
         return await row(
             db,
             """SELECT j.id,j.scope,j.generation,j.consent,j.version,s.peer,p.body,p.hash
                FROM dw_parts p JOIN dw_jobs j ON j.id=p.article JOIN dw_articles a ON a.id=j.id
                JOIN dw_subscriptions s ON s.scope=j.scope AND s.revision=j.consent
                JOIN users u ON u.id=j.scope WHERE p.id=? AND s.channel=? AND s.account=?
-               AND a.expires>? AND s.delivery=1 AND s.delivery_since<=j.created AND s.model_since IS NOT NULL
+               AND a.expires>? AND j.delivery_until>? AND s.model_since IS NOT NULL AND s.model_policy=4
+               AND ((j.intent='manual' AND s.manual_since IS NOT NULL)
+                    OR (j.intent='auto' AND ? AND s.delivery=1 AND s.auto_due<=?))
                AND u.state='allowed' AND u.consent=1 AND j.profile=?
                AND j.generation=coalesce((SELECT revision FROM data_generation WHERE user_id=s.scope),'')""",
-            (part, self.kind, account, now, profile),
+            (part, self.kind, account, now, now, config.auto_enabled, now, config.profile),
         )
 
     async def authorize(self, request):
@@ -182,7 +265,7 @@ class Outbox:
             return None
         async with self.store.transaction():
             db = self.store.db
-            match = await self.current(db, request.part, request.account, now, config.profile)
+            match = await self.current(db, request.part, request.account, now, config)
             if not match:
                 return None
             key, scope, _, _, _, sender, body, expected = match
@@ -304,7 +387,8 @@ class Outbox:
             return None
         users = await self.store._rows(
             """SELECT s.scope,s.peer FROM dw_subscriptions s JOIN users u ON u.id=s.scope
-               WHERE s.channel=? AND s.account=? AND s.delivery=1 AND s.model_since IS NOT NULL
+               WHERE s.channel=? AND s.account=? AND (s.delivery=1 OR s.manual_since IS NOT NULL)
+               AND s.model_since IS NOT NULL AND s.model_policy=4
                AND u.state='allowed' AND u.consent=1""",
             (self.kind, request.account),
         )

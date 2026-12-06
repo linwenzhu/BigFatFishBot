@@ -42,7 +42,17 @@ class WritingProfile:
 
 class WritingProvider:
     def __init__(self, settings):
-        self.settings = settings
+        self.dedicated = settings.daily_writing_profiles_file is not None
+        self.settings = (
+            settings.model_copy(
+                update={
+                    "model_profiles_file": settings.daily_writing_profiles_file,
+                    "model_provider": "deepseek",
+                }
+            )
+            if self.dedicated
+            else settings
+        )
 
     def verify(self, config, http):
         models, _ = configured_models(self.settings, http)
@@ -70,6 +80,8 @@ class WritingProvider:
         currency = "CNY" if endpoint == KIMI_CHINA else "USD"
         fx, basis, until = 1_000_000, "USD", None
         if currency == "CNY":
+            if self.approved and not self.dedicated:
+                raise Rejected("writing_profile_not_isolated")
             settings = self.settings
             if not (
                 settings.daily_writing_fx_usd_per_cny_ppm
@@ -136,6 +148,9 @@ class WritingProvider:
                 or payload.get("response_format") != {"type": "json_object"}
             ):
                 raise Rejected("unexpected_egress")
+            authorize = getattr(model, "writing_authorize", None)
+            if authorize is not None and not await authorize():
+                raise Rejected("authorization_changed")
             attempts += 1
 
         proxy = self.proxy_for(config.profile)
