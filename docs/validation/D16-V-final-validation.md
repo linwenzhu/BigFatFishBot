@@ -16,7 +16,7 @@
 | S217 生产环境只读检查 | 完成 | 见下文；未修改/重启生产 |
 | S218 真实模型准备 | 完成（仅准备） | `scripts/d16_pi_provider_acceptance.py` 默认 dry-run；`--approve-paid` 也拒绝执行，等待独立批准 |
 | S219 发布回滚方案 | 完成（文档） | [D16 发布与回滚](../deployment/D16-release-and-rollback.md)；未部署 |
-| S220 全量回归 | 完成 | Python 516 passed / 2 skipped；Worker 20；Bridge 32；RuntimeControl 20；ProviderTranscript 20；Budget 14；S215 2；Playwright 11；Ruff/typecheck/Vite 通过 |
+| S220 全量回归 | 完成 | Python 521 passed / 2 skipped；Worker 20；Bridge 32；RuntimeControl 20；ProviderTranscript 20；Budget 14；S215 2；Playwright 11；Ruff/typecheck/Vite 通过 |
 
 ## S217 生产只读检查
 
@@ -44,7 +44,7 @@
 
 ```text
 env -i HOME="$HOME" PATH="$PATH" PYTHONPATH="$PWD/src" <venv>/bin/python -m pytest -q
-516 passed, 2 skipped
+521 passed, 2 skipped
 
 npm --prefix runtimes/pi test       20 passed
 npm --prefix runtimes/pi run typecheck  passed

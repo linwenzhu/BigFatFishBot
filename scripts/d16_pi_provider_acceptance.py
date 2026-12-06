@@ -56,6 +56,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--max-paid-micros", type=int, default=0)
     parser.add_argument("--max-requests", type=int, default=0)
     parser.add_argument("--result-file", type=Path)
+    parser.add_argument(
+        "--ledger-file", type=Path, default=Path("state/d16-acceptance-ledger.sqlite3")
+    )
+    parser.add_argument("--approval-id", default="d16-p-r1")
+    parser.add_argument("--no-seed-history", action="store_true")
     return parser.parse_args()
 
 
@@ -69,6 +74,7 @@ def _dry_run(args: argparse.Namespace) -> int:
     print("node=", args.node)
     print("max_paid_micros=", max(0, args.max_paid_micros))
     print("max_requests=", max(0, args.max_requests))
+    print("ledger_file=", args.ledger_file)
     print("paid_execution=disabled (requires --approve-paid, positive limits and --env-file)")
     return 0
 
@@ -97,6 +103,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
     # Import only after the approval and input checks: dry-run never touches the
     # provider/key model layer.
     import httpx
+    from d16_acceptance_ledger import AcceptanceLedger, LedgerModel
 
     from bigfatfish.bot import Bot
     from bigfatfish.budget import BudgetExceeded
@@ -110,8 +117,31 @@ async def _run_paid(args: argparse.Namespace) -> int:
     from bigfatfish.store import Store
     from bigfatfish.unified.model_control import ModelControl
 
+    if args.max_paid_micros > 1_000_000 or args.max_requests > 20:
+        print("paid_execution=refused: outside the 1 USD / 20 request approval", file=sys.stderr)
+        return 2
     settings = Settings(_env_file=args.env_file)
     isolated = Path(tempfile.mkdtemp(prefix="d16-paid-acceptance-"))
+    ledger = AcceptanceLedger(
+        args.ledger_file,
+        args.approval_id,
+        max_micros=args.max_paid_micros,
+        max_requests=args.max_requests,
+        seed_history=not args.no_seed_history,
+    )
+    summary = ledger.summary()
+    print("ledger_spent_micros=", summary.spent_micros)
+    print("ledger_requests=", summary.requests)
+    print("ledger_remaining_micros=", summary.remaining_micros)
+    print("ledger_remaining_requests=", summary.remaining_requests)
+    expected_scenarios = args.scenario or list(SCENARIOS)
+    if summary.remaining_requests < len(expected_scenarios):
+        ledger.close()
+        print(
+            "paid_execution=refused: requested scenarios exceed remaining request budget",
+            file=sys.stderr,
+        )
+        return 2
     if args.profile and settings.model_provider != args.profile:
         # A profile assertion is checked after ModelControl resolves the active
         # profile; do not force a selector here.
@@ -151,6 +181,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
         # Selecting an existing profile for this isolated acceptance run does
         # not modify the production model selection file.
         model = control.profiles[selected_profile]
+        ledger_model = LedgerModel(model, ledger, "bootstrap")
         print("active_profile=", control.active)
         print("acceptance_profile=", selected_profile)
         provider = getattr(getattr(model, "identity", None), "provider_id", None)
@@ -162,7 +193,6 @@ async def _run_paid(args: argparse.Namespace) -> int:
             return 2
         rates = getattr(model, "rates", None)
         capabilities = getattr(model, "capabilities", None)
-        expected_scenarios = args.scenario or list(SCENARIOS)
         print("mode=paid")
         print("provider=", provider)
         print("model=", getattr(model, "name", "<unknown>"))
@@ -180,7 +210,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
             scope = getattr(model, "consent_scope", None)
             if scope:
                 await store.grant_model_consent(user, scope)
-            bot = Bot(settings, store, model)
+            bot = Bot(settings, store, ledger_model)
             records: list[dict[str, Any]] = []
 
             async def usage() -> tuple[int, int, int]:
@@ -189,6 +219,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
 
             try:
                 for name in expected_scenarios:
+                    ledger_model._scenario = name
                     before = await usage()
                     before_cost = await store.model_cost_today()
                     if before[0] >= args.max_requests or before_cost >= args.max_paid_micros:
@@ -279,6 +310,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
                 return 0
             finally:
                 await bot.agent.close()
+                ledger.close()
 
 
 def main() -> int:

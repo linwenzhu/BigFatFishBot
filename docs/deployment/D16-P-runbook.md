@@ -1,0 +1,114 @@
+# D16-P 生产候选 Runbook（仅准备，不执行）
+
+以下命令仅用于隔离候选演练；**生产写操作、launchctl 切换和手机验收均未执行**。执行前必须得到用户生产部署批准。
+
+## 固定候选
+
+候选 commit：`b08fe212c9652392f735515ea7dc23e90baaea99`（本轮代码另见最终提交）。不得使用可变 worktree symlink 作为最终工件；应从该 commit 制作固定安装目录。
+
+```bash
+CAND="$HOME/Library/Application Support/BigFatFishBot-D16/<candidate-sha>"
+APP="$CAND/app"
+STATE="$CAND/state"
+NODE="/opt/homebrew/bin/node"
+WORKER="$APP/runtimes/pi/src/main.ts"
+```
+
+候选校验：
+
+```bash
+cd "$APP"
+uv run --frozen pytest -q
+npm --prefix runtimes/pi ci
+npm --prefix runtimes/pi run typecheck
+npm --prefix runtimes/pi test
+npm --prefix web ci
+npm --prefix web run typecheck
+npm --prefix web run build
+```
+
+Worker 无 build 命令，直接使用 `src/main.ts`；Pi SDK 必须为 1.8.0。
+
+## 候选配置
+
+```text
+AGENT_RUNTIME=legacy
+PI_RUNTIME_ENABLED=true
+PI_WORKER_COMMAND=/opt/homebrew/bin/node
+PI_WORKER_SCRIPT=<CAND>/app/runtimes/pi/src/main.ts
+PI_MAX_CONCURRENT_RUNS=2
+DATA_DIR=<CAND>/state
+```
+
+`PI_RUNTIME_ENABLED=true` 只表示具备切换能力；默认仍 Legacy。共享 `agent-runtime.json` 不得预先写成 Pi。
+
+## 隔离启动（无生产适配器）
+
+```bash
+cd "$APP/web"
+BFF_E2E_PORT=18881 .venv/bin/python e2e/start_candidate.py
+```
+
+该进程只用于候选健康/管理台/Worker 验证；不启动 QQ/iLink 消费者。
+
+## 生产切换命令模板（未执行）
+
+实际 label：`com.bigfatfishbot.v2.candidate.core`、`.qq`、`.ilink`。实际生产根：`$HOME/Library/Application Support/BigFatFishBot-D14/3614b03`。
+
+```bash
+# 1. 停止接收：先停适配器
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.qq.plist
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.ilink.plist
+# 2. 等待队列排空；确认无 pending/receipt 任务
+# 3. 最终一致性备份：SQLite backup API / WAL checkpoint，不覆盖旧备份
+# 4. 停止旧 Core
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.core.plist
+# 5. 切换 services.json / 候选 plist 到固定候选
+# 6. 启动候选 Core，等待 /health
+launchctl bootstrap gui/$(id -u) <candidate-core.plist>
+# 7. 启动唯一 QQ/iLink 适配器
+launchctl bootstrap gui/$(id -u) <candidate-qq.plist>
+launchctl bootstrap gui/$(id -u) <candidate-ilink.plist>
+```
+
+每步失败立即停止；不得双开适配器。`launchd` PATH 不含 `/opt/homebrew/bin`，候选必须使用绝对 Node，或显式修正 PATH。
+
+## 健康检查
+
+```bash
+curl --fail http://127.0.0.1:8810/health
+# 管理台登录；Runtime 页面 configured=Legacy, effective=Legacy
+# QQ/iLink 各自合成消息，收发一次，不重复
+# Core 关闭后：无 Pi Worker PID、pending RPC 和 callback task
+```
+
+## 回滚
+
+一级：
+
+```bash
+# 管理台 Runtime 切回 Legacy；或写共享 agent-runtime.json 为 legacy
+# 验证新任务 executed_runtime=Legacy；空闲 Worker 可保留，但 Core 关闭必须回收
+```
+
+二级：
+
+```bash
+launchctl bootout gui/$(id -u) <candidate-adapters-and-core>
+launchctl bootstrap gui/$(id -u) <old-core.plist>
+launchctl bootstrap gui/$(id -u) <old-qq.plist>
+launchctl bootstrap gui/$(id -u) <old-ilink.plist>
+```
+
+保留候选期间最新权威数据库与 receipt，不自动恢复过期备份；回滚后核对无丢失、无重复、旧程序可读。
+
+## 手机验收（生产切换批准后）
+
+- 微信、QQ 各一条合成消息，用户配合发送。
+- 检查收发、人格、渠道隔离、登录、receipt、去重、无意外 Worker。
+- 未经同意不向其他好友发消息；未完成则标记待验收。
+
+## 禁止
+
+- 本轮不执行上述生产命令。
+- 不自动修改模型选择、不启用 Pi、不修改人格、不部署 D17。
