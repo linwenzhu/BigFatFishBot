@@ -591,7 +591,7 @@ class DailyRuntime:
                 input_tokens,
                 output_tokens,
                 measured,
-                profile.model_id,
+                profile.model_id if result.model_version == profile.model_id else None,
                 cache,
                 write,
                 reasoning,

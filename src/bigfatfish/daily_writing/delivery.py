@@ -217,14 +217,24 @@ class Outbox:
 
     @staticmethod
     async def summarize(db, key, now):
-        accepted, count, unknown = await row(
+        accepted, count, unknown, exhausted, cancelled = await row(
             db,
-            """SELECT sum(outcome='accepted'),count(*),max(outcome='unknown')
-                   FROM dw_parts WHERE article=?""",
+            """SELECT sum(outcome='accepted'),count(*),max(outcome='unknown'),
+                      max(outcome='rejected' AND attempts>=3),max(outcome='cancelled')
+               FROM dw_parts WHERE article=?""",
             (key,),
         )
         if not count:
             return
+        reason = (
+            "delivery_unknown"
+            if unknown
+            else "delivery_rejected"
+            if exhausted
+            else "delivery_cancelled"
+            if cancelled
+            else None
+        )
         status = (
             "delivered"
             if accepted == count
@@ -232,11 +242,15 @@ class Outbox:
             if accepted
             else "unknown"
             if unknown
+            else "failed"
+            if exhausted
+            else "cancelled"
+            if cancelled
             else "delivery_pending"
         )
         await db.execute(
             "UPDATE dw_jobs SET status=?,reason=?,updated=? WHERE id=?",
-            (status, "delivery_unknown" if unknown else None, now, key),
+            (status, reason, now, key),
         )
 
     async def maintain(self):
@@ -244,7 +258,7 @@ class Outbox:
             db = self.store.db
             async with db.execute(
                 """SELECT DISTINCT p.article FROM dw_parts p JOIN dw_jobs j ON j.id=p.article
-                   WHERE p.outcome='unknown' AND j.status='delivering'"""
+                   WHERE p.outcome IN ('unknown','cancelled') AND j.status IN ('delivering','delivery_pending','partial') AND j.reason IS NULL"""
             ) as cursor:
                 keys = await cursor.fetchall()
             for (key,) in keys:
