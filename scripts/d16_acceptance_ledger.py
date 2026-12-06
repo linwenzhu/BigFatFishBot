@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GLOBAL_LIMIT_MICROS = 1_000_000
-GLOBAL_LIMIT_REQUESTS = 40
+GLOBAL_LIMIT_REQUESTS = 48  # 20 Mistral-era + 20 kimi-r1 + 8 kimi-r2; money cap is the real control
 HISTORICAL = (
     ("historical-mistral", "historical", 12_265, 18, "Mistral A/B/C and exploratory attempts"),
     (
@@ -34,6 +34,10 @@ KIMI_MAX_MICROS = 987_735
 KIMI_MAX_REQUESTS = 20
 # Independently verified search authorization: DeepSeek REST search/fetch is
 # billed per successful request (REST_PRICE_MICROS); the task caps it at 0.10 USD.
+# Round-2 Kimi sub-authorization approved by the user after kimi-r1 was exhausted.
+KIMI_R2_APPROVAL = "kimi-r2"
+KIMI_R2_MAX_MICROS = 300_000
+KIMI_R2_MAX_REQUESTS = 8
 SEARCH_APPROVAL = "search-r1"
 SEARCH_MAX_MICROS = 100_000
 SEARCH_MAX_REQUESTS = 8
@@ -99,6 +103,12 @@ class AcceptanceLedger:
                 "INSERT OR IGNORE INTO meta(key,value) VALUES('global_limit_requests',?)",
                 (str(GLOBAL_LIMIT_REQUESTS),),
             )
+            # The request cap only tracks per-approval ceilings; the money cap is
+            # the budget control and never changes.
+            db.execute(
+                "UPDATE meta SET value=? WHERE key='global_limit_requests' AND CAST(value AS INTEGER)<?",
+                (str(GLOBAL_LIMIT_REQUESTS), GLOBAL_LIMIT_REQUESTS),
+            )
             db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('frozen','0')")
             if seed_history and not self._meta(db, "history_seeded"):
                 db.execute(
@@ -155,6 +165,11 @@ class AcceptanceLedger:
                     KIMI_MAX_MICROS,
                     KIMI_MAX_REQUESTS,
                 ),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO approval(id,provider,profile,model,max_micros,max_requests,created_at)"
+                " VALUES(?,'kimi','kimi','kimi-k3.1-pro',?,?,?)",
+                (KIMI_R2_APPROVAL, KIMI_R2_MAX_MICROS, KIMI_R2_MAX_REQUESTS, int(time.time())),
             )
             # Independently verified search sub-authorization (0.10 USD cap).
             db.execute(

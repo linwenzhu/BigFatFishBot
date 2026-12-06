@@ -31,8 +31,12 @@
 
 ## S253 联合真实验收
 
-已按既有批准额度执行真实 DF（Kimi 6 次、搜索 3,000 micro，均在上限内）。剩余：全局 855,434 micro / 3 次模型请求；Kimi 子授权 1 次；搜索子授权 4 次/97,000 micro。
-**申请**：为取得一次单次全绿的 DF 正式报告，需追加 Kimi 4 次请求（最坏约 0.03 USD，仍在 1 USD 总额内）。未批准前不再发起真实请求。
+用户追加批准 Kimi 请求后，登记 `kimi-r2` 子授权（8 次 / 0.30 USD，从 1 USD 总额扣除），使用隔离状态、合成用户、公开资料、真实 Kimi、真实 `deepseek_rest`、真实 SillyTavern Native：
+
+- **DF 联合场景：PASS（exit 0）**。Pi 实际执行 `web_search`×1 + `read_url`×3 + `calculator`×2；6 个真实 `api-docs.deepseek.com` 来源进入最终提示；4 条证据各一次；无 `run_id`/协议字段泄漏；实际引擎 `sillytavern`（非 fallback）；回执 accepted 且幂等；单个临时事件；Pi 以 `tool call limit exceeded` 预算停止，最终回复保留。消耗 Kimi 3 次、搜索 2 次。
+- **F 独立场景：FAIL**。实际引擎 `sillytavern`、calculator→datetime 顺序规划、第二次规划读取前一步结果、datetime 真实、证据各一次、回执均通过；但 Kimi 在 Pi 内重复调用 `calculator` 3 次，触发「不重复工具」规则。消耗 Kimi 4 次、搜索 0 次。
+- 之前两次 DF 运行：运行 1 Pi `web_search`×2 全链路通过但被旧判定误判；运行 2 判定修正但模型未在 Pi 内发 `web_search`。均保留在账本。
+- 未重复 Mistral/Kimi A/B/C；E 仅离线。
 
 ## S254 可执行生产配置与 Runbook
 
@@ -57,13 +61,13 @@ Ruff/format、Worker tsc、Vue typecheck、Vite build: passed
 
 ## 账本（实读固定账本）
 
-- 全局：**37 次 / 144,566 microUSD**，剩余 **855,434 microUSD / 3 次模型请求**，未冻结
-- Kimi 子授权 `kimi-r1`：已用 19 次/129,301 micro（含历史 10 次），剩余 **1 次**
-- 搜索子授权 `search-r1`：已用 4 次/3,000 micro，剩余 4 次/97,000 micro
+- 全局：**44 次 / 179,259 microUSD**，剩余 **820,741 microUSD / 4 次模型请求**，未冻结
+- `kimi-r1`：20 次/129,301 micro（已用尽）；`kimi-r2`：已用 7 次/33,193 micro，剩余 1 次
+- 搜索 `search-r1`：已用 6 次/4,500 micro，剩余 2 次/95,500 micro
 - Mistral 历史 18 次/12,265 保留；所有估算非供应商账单
 
 ## 发布申请
 
-- **完整 Pi 发布：不批准**。真实 DF 两次运行各差一项，无单次全绿 PASS；需追加 4 次 Kimi 请求完成正式验收。
+- **完整 Pi 发布：不批准**。DF 联合场景已正式 PASS，但独立 F 因模型重复调用 calculator 判 FAIL；需追加 Kimi 请求重跑 F（约 4 次/0.03 USD）或由用户接受「重复工具调用不影响证据与回复」的受限说明。
 - **受限 Legacy 发布**：可申请。生产业务保持 Legacy，Pi 不启用；S254 候选/Runbook/回滚证据已就绪，但仍需用户明确批准部署和手机验收。
 - 生产未执行任何写操作、未重启、未修改人格、未开发 D17/D18。

@@ -34,7 +34,7 @@ FIXED_LEDGER = (
     Path.home()
     / "Library/Application Support/BigFatFishBot-D16/state/d16-acceptance-ledger.sqlite3"
 )
-FIXED_APPROVAL = "kimi-r1"
+FIXED_APPROVAL = "kimi-r2"
 DEFAULT_WORKER_SCRIPT = Path(__file__).resolve().parents[1] / "runtimes/pi/src/main.ts"
 PAID_SCENARIOS = frozenset({"A", "B", "C", "D", "F", "DF"})  # E is offline-only
 HTTP_SCENARIOS = (
@@ -97,7 +97,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-requests", type=int, default=0)
     parser.add_argument("--result-file", type=Path)
     parser.add_argument("--ledger-file", type=Path, help="ignored; global ledger path is fixed")
-    parser.add_argument("--approval-id", default="kimi-r1")
+    parser.add_argument("--approval-id", default="kimi-r2")
     parser.add_argument("--no-seed-history", action="store_true", help="rejected for paid mode")
     return parser.parse_args(argv)
 
