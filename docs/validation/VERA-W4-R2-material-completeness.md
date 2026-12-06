@@ -49,7 +49,7 @@ R1 基线 39（QQ37 + iLink2）→ 本轮 38（QQ36 + iLink2）：差值 -1 为�
 
 ```text
 QQ  dates: 2026-12-07 · 50 条；12-07 preview count=50 partial=true reason=null
-    2026-12-06 · 324 条；preview count=324 reason=role_version_changed（旧版素材保留但不可用）
+    2026-12-06 · 324 条；preview count=324 partial=true reason=null（versions 7–13，历史版本兼容）
 iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=null
     12-07 preview count=0 reason=material_unavailable
 ```
@@ -71,12 +71,12 @@ iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=nul
 - 重复跳过：17 轮已在 `turns` 中存在（34 条）。
 - 总素材：QQ 374 条（12-06 324 / 12-07 50），iLink 2 条。
 - 12-07 由 v13 素材组成，preview `count=50 reason=null`，可生成。
-- 12-06 由 v7–v12 与 v13 混合，preview `count=324 reason=role_version_changed`；旧版本保留真实版本，不篡改为 v13，缺当时人物上下文时不可作为创作输入。
+- 12-06 由 v7–v12 与 v13 混合，preview `count=324 reason=null`：使用当前最新 VERA 人物书创作，历史版本仅作为同一 VERA 的素材，保留原始版本/时间/来源，不修改历史记录、不恢复旧人物书、不注入当时未知隐藏剧情。
 - 真实模型请求 0、文章发送 0；自动任务仍关闭。
 
 ## 剩余限制
 
-- 12-06 旧版本素材因缺少当时人物资料/边界不可用；如要使用，需另行提供可核实的历史人物上下文。
+- 12-06 日期已可用；历史素材仍标 partial，不声称整日完整捕获。
 - 已归档的入站/出站正文无法恢复；不再扩大留存或恢复已删除内容。
 
 ## friend1 质量语料授权补充（2026-12-07 02:12）
@@ -85,3 +85,10 @@ iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=nul
 - friend1 历史 `quality_turns` 为 0，因此本轮导入新增 0；其仍存在的 1 轮 VERA 正文（2 条）已在写作素材中。
 - 后续普通聊天会按质量语料策略进入 `quality_turns`（30 天质量留存）；维护导入器已允许在 `quality_writing=true` 时读取，届时可再次补录。
 - 真实模型请求 0、文章发送 0；自动任务仍关闭。
+
+## 历史版本兼容修复（2026-12-07 02:20）
+
+- `planning.preflight`：仅拒绝版本号无效/高于当前人物书的素材（`role_version_unknown`）；低于当前版本的同一 VERA 素材允许使用，返回 `versions` 与 `historical_versions` 供管理端显示，日期保持 partial。
+- `material.prepare_day`：不再因历史版本号不同拒绝；以当前最新 VERA 人物书生成，旧版本素材仅作为文本上下文，原 version/stamp/source 不变。
+- 生产 release：`releases/7a03602d`；源码 `7a03602d21e6c9dec88a59da45a7eeda631b0028`；管理端预览：QQ 12-06 `count=324 reason=null versions=[7..13]`，12-07 `count=50 reason=null`；iLink 12-06 `count=2 reason=null`。
+- 仍不生成文章、不发送、不开启自动任务；预算与聊天配置不变。
