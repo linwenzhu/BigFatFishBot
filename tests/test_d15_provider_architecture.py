@@ -616,3 +616,26 @@ def test_provider_proxy_is_restricted_to_loopback(tmp_path):
     ):
         with pytest.raises(ValidationError):
             Connection(**base, proxy=invalid)
+
+
+async def test_compatible_strips_message_names(tmp_path):
+    path, config = configuration(tmp_path)
+    atomic_write(path, json.dumps(config))
+    inbox = []
+
+    def wire(request):
+        payload = json.loads(request.content)
+        inbox.append(payload)
+        return response(payload, model="shared-model", content="ok")
+
+    messages = [
+        {"role": "system", "name": "example_user", "content": "示例"},
+        {"role": "user", "content": "你好"},
+    ]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
+        model = build_model(settings_for(tmp_path, path), http, "east-chat")
+        await model.complete(messages, max_tokens=32)
+    assert inbox[-1]["messages"] == [
+        {"role": "system", "content": "示例"},
+        {"role": "user", "content": "你好"},
+    ]

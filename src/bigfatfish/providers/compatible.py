@@ -218,8 +218,16 @@ class CompatibleProvider:
             parameters["response_format"] = {"type": "json_schema", "json_schema": json_schema}
         elif json_mode:
             parameters["response_format"] = {"type": "json_object"}
+        safe_messages = [
+            {key: value for key, value in message.items() if key != "name"}
+            if isinstance(message, dict)
+            else message
+            for message in messages
+        ]
         result = await self.request(
-            "POST", "/chat/completions", json=dict(model=self.name, messages=messages, **parameters)
+            "POST",
+            "/chat/completions",
+            json=dict(model=self.name, messages=safe_messages, **parameters),
         )
         model_id = actual_id(result.get("model"))
         if model_id not in self.allowed_ids:
