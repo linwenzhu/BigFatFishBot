@@ -468,3 +468,110 @@ async def test_interrupted_request_blocks_more_spending_and_is_never_replayed(tm
         assert await another.channels["ilink"].bot.store._rows("SELECT reason FROM dw_jobs") == [
             ("budget_denied",)
         ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 307, 429])
+async def test_production_connector_mock_transport(monkeypatch, status):
+    import json
+
+    import httpx
+
+    from bigfatfish.daily_writing.provider import WritingProvider
+    from bigfatfish.model import ModelUnavailable
+    from bigfatfish.settings import Settings
+
+    outbound = []
+
+    def receive(request):
+        outbound.append(request)
+        if status != 200:
+            return httpx.Response(status, headers={"Location": "https://invalid.example"})
+        return httpx.Response(
+            200,
+            json={
+                "id": "fixture",
+                "created": 1,
+                "object": "chat.completion",
+                "model": "kimi-k3.1-pro",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": "{}",
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 800, "completion_tokens": 40, "total_tokens": 840},
+            },
+        )
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **kwargs: httpx.MockTransport(receive))
+    settings = Settings(_env_file=None, kimi_api_key="offline-placeholder")
+    async with WritingProvider(settings).open(DailySettings()) as (_, model):
+        args = ([{"role": "user", "content": "合成内容"}],)
+        if status == 200:
+            await model.complete(*args, max_tokens=1800, json_mode=True)
+        else:
+            with pytest.raises(ModelUnavailable):
+                await model.complete(*args, max_tokens=1800, json_mode=True)
+        with pytest.raises(ModelUnavailable):
+            await model.complete(*args, max_tokens=1800, json_mode=True)
+    (sent,) = outbound
+    payload = json.loads(sent.content)
+    assert payload["max_completion_tokens"] == 2568
+    assert "tools" not in payload and payload["response_format"]["type"] == "json_object"
+
+
+@pytest.mark.asyncio
+async def test_multipart_recovery_keeps_the_confirmed_prefix(tmp_path):
+    import asyncio
+
+    from bigfatfish.daily_writing.delivery import Claim, Confirmation, Part
+    from bigfatfish.unified.service import AdapterReport
+
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        qq = message()
+        channel = daily.channels["qq"]
+        revision, config = await daily.control.config()
+        await daily.control.configure(revision, config.model_copy(update={"part_bytes": 256}))
+        await authorize(channel, qq)
+        await channel.command(qq, "delivery on")
+        await capture(directory, channel, qq, clock)
+        clock.advance(hours=7)
+        await daily.tick()
+        store = channel.bot.store
+        await store._write("UPDATE dw_articles SET body=?", ("离线文学片段。\n" * 70,))
+        instance = "a" * 32
+        report = AdapterReport(instance=instance, version="development", accounts=1, bindings=1)
+        directory.route("qq").heartbeat("qq", True, report)
+        outbox = daily.outbox
+        owner = Claim(account=qq.account, instance=instance)
+        claims = await asyncio.gather(outbox.claim(owner), outbox.claim(owner))
+        (first,) = [entry for entry in claims if entry]
+        assert first["index"] == 0
+        identity = dict(
+            account=qq.account, instance=instance, part=first["id"], lease=first["lease"]
+        )
+        packet = await outbox.authorize(Part(**identity))
+        assert packet["text"].startswith("[1/")
+        assert len(packet["text"].encode()) <= 256
+        assert await outbox.receipt(Confirmation(**identity, outcome="accepted"))
+        second = await outbox.claim(owner)
+        assert second["index"] == 1
+        assert await outbox.authorize(
+            Part(account=qq.account, instance=instance, part=second["id"], lease=second["lease"])
+        )
+        clock.advance(seconds=91)
+        restarted = directory.daily = DailyRuntime(directory, provider=fake, clock=clock)
+        await restarted.tick()
+        assert await restarted.outbox.claim(owner) is None
+        outcomes = await store._rows("SELECT outcome FROM dw_parts ORDER BY position")
+        assert outcomes[:2] == [("accepted",), ("unknown",)]
+        assert all(outcome == ("ready",) for outcome in outcomes[2:])
+        assert await store._rows("SELECT status,reason FROM dw_jobs") == [
+            ("partial", "delivery_unknown")
+        ]
+        assert len(fake.calls) == 1

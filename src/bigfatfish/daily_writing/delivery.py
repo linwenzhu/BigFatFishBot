@@ -39,7 +39,7 @@ def parts(title, body, limit):
 class Outbox:
     def __init__(self, runtime):
         self.runtime = runtime
-        self.service = runtime.directory.route("qq")
+        self.service = runtime.directory.services.get("qq", runtime.directory.primary)
         self.channel = self.service.daily
         self.store = self.channel.bot.store
         self.supported = False
