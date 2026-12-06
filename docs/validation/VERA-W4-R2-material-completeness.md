@@ -92,3 +92,11 @@ iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=nul
 - `material.prepare_day`：不再因历史版本号不同拒绝；以当前最新 VERA 人物书生成，旧版本素材仅作为文本上下文，原 version/stamp/source 不变。
 - 生产 release：`releases/7a03602d`；源码 `7a03602d21e6c9dec88a59da45a7eeda631b0028`；管理端预览：QQ 12-06 `count=324 reason=null versions=[7..13]`，12-07 `count=50 reason=null`；iLink 12-06 `count=2 reason=null`。
 - 仍不生成文章、不发送、不开启自动任务；预算与聊天配置不变。
+
+## 上下文预算修复（2026-12-07 02:30）
+
+- 现象：生成按钮提示 `context_over_budget`。原因不是版本，而是 `MAX_INPUT=24,000` 装不下 324 条消息；两次“仅生成”留下 `skipped/context_over_budget` 任务，预检又把旧任务原因当作阻塞。
+- 修复：日创作输入上限提高到 **64,000**（Kimi 1M 上下文，1 元预算仍可覆盖）；单篇报价按 48,000 输入估算；清理 2 条未调用模型、无 usage 的 skipped 任务（不删除任何正文/文章）。
+- 结果：QQ 12-06 preview `count=324 reason=null`、12-07 `count=50 reason=null`；iLink 12-06 `count=2 reason=null`；报价 CNY 798,624 微单位（约 0.80 元）< 1 元。
+- 生产 release `releases/c1e1346b`；源码 `c1e1346b9a6d219598eaa992f23132d6b90fdc63`；manifest 520 项，SHA-256 `ecfc76ad1999d73ff551555665df42ee0cae170d716f0fd021fe4aa06afa288e`。
+- 未生成文章、未调用创作模型、未发送；`dw_jobs=0`、`dw_usage=0`、自动任务关闭。
