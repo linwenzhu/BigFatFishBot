@@ -90,7 +90,9 @@ async def capture_reply(db, part, now, retention):
                FROM outbound_parts p JOIN dw_captures c ON c.anchor=p.task_id
                JOIN dw_subscriptions s ON s.scope=c.scope AND s.revision=c.consent
                JOIN users u ON u.id=c.scope
-               WHERE p.id=? AND p.outcome='accepted' AND p.body IS NOT NULL AND u.consent=1
+               JOIN task_commits t ON t.task_id=p.task_id
+               WHERE t.proposal IS NOT NULL AND json_valid(t.proposal)
+                 AND json_extract(t.proposal,'$.version')=c.version AND p.id=? AND p.outcome='accepted' AND p.body IS NOT NULL AND u.consent=1
                  AND u.state='allowed' AND c.generation=coalesce(
                  (SELECT revision FROM data_generation WHERE user_id=c.scope),'')""",
             (now, now, retention, part),

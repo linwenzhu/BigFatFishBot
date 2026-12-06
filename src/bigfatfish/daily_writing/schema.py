@@ -1,5 +1,19 @@
 """Additive V11 migration. Old applications can open the same databases."""
 
+DAILY_TABLES = frozenset(
+    {
+        "dw_config",
+        "dw_subscriptions",
+        "dw_gaps",
+        "dw_captures",
+        "dw_material",
+        "dw_jobs",
+        "dw_articles",
+        "dw_parts",
+        "dw_usage",
+    }
+)
+
 DAILY_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS dw_config(
         id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, value TEXT NOT NULL
@@ -46,12 +60,12 @@ DAILY_SCHEMA = (
         id TEXT PRIMARY KEY, article TEXT NOT NULL REFERENCES dw_articles(id) ON DELETE CASCADE,
         position INTEGER NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL,
         outcome TEXT NOT NULL DEFAULT 'ready', attempts INTEGER NOT NULL DEFAULT 0,
-        lease TEXT, instance TEXT, authorized INTEGER NOT NULL DEFAULT 0, changed REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0,
+        lease TEXT, instance TEXT, changed REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0,
         UNIQUE(article,position)
     )""",
     """CREATE TABLE IF NOT EXISTS dw_usage(
         attempt TEXT PRIMARY KEY, day TEXT NOT NULL, scope_key TEXT NOT NULL,
-        reserved INTEGER NOT NULL, actual INTEGER
+        reserved INTEGER NOT NULL, actual INTEGER, blocked INTEGER NOT NULL DEFAULT 0
     )""",
     """CREATE INDEX IF NOT EXISTS dw_usage_day ON dw_usage(day,scope_key)""",
     """CREATE TRIGGER IF NOT EXISTS dw_privacy AFTER UPDATE OF consent,state ON users
@@ -75,3 +89,13 @@ DAILY_SCHEMA = (
         for action in ("INSERT", "UPDATE")
     ),
 )
+
+
+# Allow an isolated database opened by an earlier W2/W3 implementation batch
+# to advance using the same additive migration as the published baseline.
+DAILY_ADDITIONS = {
+    "dw_subscriptions": {"profile_key": "TEXT NOT NULL DEFAULT ''"},
+    "dw_jobs": {"actual_model": "TEXT", "flags": "TEXT"},
+    "dw_parts": {"instance": "TEXT"},
+    "dw_usage": {"blocked": "INTEGER NOT NULL DEFAULT 0"},
+}

@@ -49,6 +49,17 @@ class FakeProvider:
         )
 
 
+class ChatFixture(SyntheticModel):
+    rates = ModelRates(100, 100)
+
+    async def complete(self, messages, **options):
+        self.calls.append(messages)
+        text = "知道啦。"
+        if options.get("json_mode"):
+            text = '{"reply":"知道啦。"}'
+        return Completion(text, 30, 6)
+
+
 class Clock:
     now = datetime(2026, 12, 5, 10, tzinfo=timezone.utc).timestamp()
 
@@ -77,7 +88,7 @@ async def run(tmp_path, enabled=True):
             channel: CoreService(
                 settings,
                 await stack.enter_async_context(Store.open(tmp_path / f"{channel}.db")),
-                SyntheticModel(),
+                ChatFixture(),
             )
             for channel in ("qq", "ilink")
         }
@@ -139,6 +150,7 @@ async def capture(directory, channel, user, clock, count=1):
         key = inserted[0]
         await journal.store._write("UPDATE inbound_tasks SET created=? WHERE id=?", (clock(), key))
         await journal.begin([key], ROLE, daily=await channel.capture_args(user, role))
+        await journal.propose(key, {"version": role.version})
         parts = await journal.stage(key, [f"收到 {i}", "未知部分"])
         for (part, *_), outcome in zip(parts, ("accepted", "unknown"), strict=True):
             await journal.transition(part, "ready", "sending")
@@ -307,3 +319,152 @@ async def test_reset_and_forget(tmp_path):
         await store.reset(user.user, forget=True)
         assert not await store._rows("SELECT * FROM dw_subscriptions")
         assert not await store._rows("SELECT * FROM dw_articles")
+
+
+@pytest.mark.asyncio
+async def test_admin_config_auth_and_metadata(tmp_path):
+    import httpx
+
+    from bigfatfish.unified.api import create_app
+
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        user = message()
+        await authorize(daily.channels["qq"], user)
+        key = "writing-admin-isolated-fixture1234567890".replace("-", "")
+        key += "a" * 12
+        app = create_app(directory, {"qq": "q" * 32, "ilink": "w" * 32}, admin_key=key)
+        origin = "http://127.0.0.1:8810"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=origin
+        ) as client:
+            path = "/v2/admin/daily-writing"
+            assert (await client.get(path)).status_code == 401
+            logged = await client.post(
+                "/v2/admin/login", json={"credential": key}, headers={"Origin": origin}
+            )
+            csrf = {"Origin": origin, "X-CSRF-Token": logged.json()["csrf"]}
+            view = (await client.get(path)).json()
+            (entry,) = view["entries"]
+            assert user.user not in str(view) and user.sender not in str(view)
+            assert entry["model_since"] is not None
+            edit = {"revision": view["revision"], "config": {**view["config"], "history": 2}}
+            assert (await client.post(path + "/config", json=edit)).status_code == 403
+            assert (await client.post(path + "/config", json=edit, headers=csrf)).status_code == 200
+            assert (await client.post(path + "/config", json=edit, headers=csrf)).status_code == 409
+            assert (await client.get(path)).json()["config"]["history"] == 2
+            operation = {"action": "disable", "channel": "qq", "user": entry["user"]}
+            assert (
+                await client.post(path + "/operation", json=operation, headers=csrf)
+            ).status_code == 409
+            ok = await client.post(path + "/confirm", json=operation, headers=csrf)
+            assert (
+                await client.post(path + "/operation", json=operation | ok.json(), headers=csrf)
+            ).status_code == 200
+            assert not (await client.get(path)).json()["entries"]
+            assert not fake.calls
+
+
+@pytest.mark.asyncio
+async def test_real_inbound_and_receipt_path(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx
+
+    from bigfatfish.unified import journal
+    from bigfatfish.unified.api import create_app
+    from bigfatfish.unified.channel import RemoteChannel
+
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        user = message()
+        channel = daily.channels["qq"]
+        await provision_user(channel, user)
+        monkeypatch.setattr(journal, "time", SimpleNamespace(time=clock))
+        app = create_app(directory, {"qq": "q" * 32, "ilink": "w" * 32})
+        delivery = []
+
+        async def reply(text, _index):
+            delivery.append(text)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": "Bearer " + "q" * 32},
+        ) as http:
+            adapter = RemoteChannel(http, "qq", poll_seconds=0.002)
+
+            async def say(text, i):
+                clock.advance(seconds=1)
+                before = len(delivery)
+                sent = await adapter.submit(
+                    user.model_copy(
+                        update={
+                            "text": text,
+                            "message_id": str(i),
+                            "reply": reply,
+                        }
+                    )
+                )
+                await asyncio.wait_for(sent, 3)
+                for _ in range(50):
+                    if len(delivery) > before:
+                        break
+                    await asyncio.sleep(0.002)
+                assert len(delivery) > before
+                return delivery[-1]
+
+            notice = await say("/daily-writing on", 0)
+            await say("/daily-writing confirm " + notice.rsplit(" ", 1)[-1].strip("。"), 1)
+            notice = await say("/daily-writing model", 2)
+            await say("/daily-writing confirm-model " + notice.rsplit(" ", 1)[-1].strip("。"), 3)
+            await say("/daily-writing delivery on", 4)
+            for i in range(5, 36):
+                await say("第一班列车。" if i == 5 else f"第{i}次。", i)
+            assert not fake.calls
+            assert "知道啦。" in delivery
+            store = channel.bot.store
+            await store._write("UPDATE inbound_tasks SET payload=NULL")
+            assert (await store._rows("SELECT count(*) FROM dw_material WHERE side='user'")) == [
+                (31,)
+            ]
+            assert not [
+                body
+                for (body,) in await store._rows("SELECT body FROM dw_material")
+                if body.startswith("/")
+            ]
+            clock.advance(hours=7)
+            await daily.tick()
+            assert len(fake.calls) == 1, await store._rows("SELECT reason FROM dw_jobs")
+            (work,) = await store._rows("SELECT id FROM dw_articles")
+            assert "数扇窗" in await say(f"/daily-writing read {work[0]}", 37)
+            assert not await store._rows("SELECT 1 FROM turns WHERE answer LIKE '%数扇窗%'")
+            await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_interrupted_request_blocks_more_spending_and_is_never_replayed(tmp_path):
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        import asyncio
+
+        qq, wx = message(), message("ilink")
+        for user in (qq, wx):
+            channel = daily.channels[user.channel]
+            await authorize(channel, user)
+            await capture(directory, channel, user, clock)
+        clock.advance(hours=7)
+
+        async def interrupted():
+            raise asyncio.CancelledError
+
+        fake.hook = interrupted
+        with pytest.raises(asyncio.CancelledError):
+            await daily.schedule(daily.channels["qq"], qq.user)
+        assert await daily.channels["qq"].bot.store._rows("SELECT status FROM dw_jobs") == [
+            ("unknown",)
+        ]
+        another = directory.daily = DailyRuntime(directory, provider=fake, clock=clock)
+        await another.tick()
+        assert len(fake.calls) == 1
+        assert await another.channels["ilink"].bot.store._rows("SELECT reason FROM dw_jobs") == [
+            ("budget_denied",)
+        ]

@@ -89,6 +89,24 @@ class WritingProvider:
         ) as http:
             yield self.verify(config, http)
 
+    async def options(self, config):
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as http:
+            try:
+                models, _ = configured_models(self.settings, http)
+            except (OSError, ValueError):
+                return []
+            options = []
+            for name, entry in models.items():
+                if entry.identity.adapter_type != "kimi":
+                    continue
+                try:
+                    self.verify(config.model_copy(update={"profile": name}), http)
+                    verified = True
+                except (Rejected, ValueError):
+                    verified = False
+                options.append({"profile": name, "model": entry.model_id, "verified": verified})
+            return options
+
     @property
     def approved(self):
         return self.settings.daily_writing_production_approved

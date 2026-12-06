@@ -179,7 +179,7 @@ class Outbox:
             if expected != digest(body.encode()):
                 return None
             cursor = await db.execute(
-                """UPDATE dw_parts SET outcome='sending',authorized=1,attempts=attempts+1,changed=?
+                """UPDATE dw_parts SET outcome='sending',attempts=attempts+1,changed=?
                    WHERE id=? AND outcome='leased' AND lease=? AND instance=? AND changed>?""",
                 (now, request.part, request.lease, request.instance, now - 30),
             )

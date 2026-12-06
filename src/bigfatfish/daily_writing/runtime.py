@@ -491,7 +491,7 @@ class DailyRuntime:
                 db,
                 """SELECT coalesce(sum(coalesce(actual,reserved)),0),
                        coalesce(sum(CASE WHEN scope_key=? THEN coalesce(actual,reserved) END),0),
-                       count(*),coalesce(max(actual>reserved),0) FROM dw_usage WHERE day=?""",
+                       count(*),coalesce(max(blocked OR actual>reserved),0) FROM dw_usage WHERE day=?""",
                 (scope_key, str(day)),
             )
             if (
@@ -502,7 +502,7 @@ class DailyRuntime:
             ):
                 return None
             await db.execute(
-                "INSERT INTO dw_usage VALUES(?,?,?,?,NULL)", (attempt, str(day), scope_key, cost)
+                "INSERT INTO dw_usage VALUES(?,?,?,?,NULL,1)", (attempt, str(day), scope_key, cost)
             )
         store = channel.bot.store
         async with store.transaction():
@@ -613,6 +613,7 @@ class DailyRuntime:
             raise Rejected("usage_exceeds_reservation")
         if result.model_version != profile.model_id:
             raise Rejected("unexpected_model_identity")
+        await self.control.store._write("UPDATE dw_usage SET blocked=0 WHERE attempt=?", (attempt,))
         if (
             result.tool_calls
             or result.provider_web_steps
