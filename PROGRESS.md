@@ -1,3 +1,4 @@
+- 2026-12-07：完成 W4-R1 历史素材补录：QQ 12-07 37 条、iLink 12-06 2 条；修复日期过滤；dry-run 幂等；未调用模型/未发送。
 - 2026-12-07：诊断手动创作禁用原因为 material_unavailable（授权后无新聊天）；开启文章投递总开关，UI 改名并显示禁用原因，auto 仍关闭。
 - 2026-12-07：开通 QQ owner 与 iLink friend1 的 W4 创作/采集/手动推送订阅，自动推送保持关闭，预算 1 元不变，真实生成与发送 0。
 - 2026-12-07：用户授权 1 元人民币后开通 W4 Daily Writing（enabled=true，CNY 预算 1 元，auto/capture/delivery 关闭，真实请求 0）。
