@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import {
-  ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElLoading, ElOption, ElProgress, ElSelect, ElTable, ElTableColumn,
+  ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElLoading, ElOption, ElProgress, ElSelect, ElSwitch, ElTable, ElTableColumn,
 } from 'element-plus'
 import 'element-plus/dist/index.css'
 import App from './App.vue'
@@ -16,7 +16,7 @@ const router = createRouter({
 const app = createApp(App).use(router).directive('loading', ElLoading.directive)
 const components = [
   ElAlert, ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption,
-  ElProgress, ElSelect, ElTable, ElTableColumn,
+  ElProgress, ElSelect, ElSwitch, ElTable, ElTableColumn,
 ]
 for (const component of components) {
   app.component(component.name!, component)
