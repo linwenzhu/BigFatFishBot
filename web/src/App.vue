@@ -5,17 +5,19 @@ import { ElMessageBox, ElNotification } from 'element-plus'
 import { ApiError, request } from './api'
 import type { EngineProfile, Event, Overview, Persona, ReplyDelivery, Task, Usage, User } from './api'
 const QualityPanel = defineAsyncComponent(() => import('./QualityPanel.vue'))
+const DailyWritingPanel = defineAsyncComponent(() => import('./DailyWritingPanel.vue'))
+const dailyWriting = ref<InstanceType<typeof DailyWritingPanel>>()
 const ModelPanel = defineAsyncComponent(() => import('./ModelPanel.vue'))
 const RuntimePanel = defineAsyncComponent(() => import('./RuntimePanel.vue'))
 
 const nav = [
   ['overview', '运行总览', '◫'], ['channels', '渠道管理', '⇄'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
-  ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['models', '模型配置', '◇'], ['runtime', 'Agent Runtime', '◈'], ['quality', '质量管理', '◎'], ['events', '操作日志', '☷'],
+  ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['models', '模型配置', '◇'], ['runtime', 'Agent Runtime', '◈'], ['quality', '质量管理', '◎'], ['daily-writing', '每日文学创作', '✎'], ['events', '操作日志', '☷'],
 ]
 const titles: Record<string, string> = {
   overview: '运行总览', channels: '渠道管理', users: '用户管理', personas: '人格管理',
   tasks: '消息任务', usage: '费用与记忆', models: '模型配置', runtime: 'Agent Runtime',
-  quality: '质量管理', events: '操作日志',
+  quality: '质量管理', 'daily-writing': '每日文学创作', events: '操作日志',
 }
 const channels: Record<string, string> = { qq: 'QQ', ilink: '微信 iLink', unknown: '未标记' }
 const states: Record<string, string> = {
@@ -93,6 +95,7 @@ async function load() {
     }
     if (page.value === 'personas') personaRows.value = await request<Persona[]>('personas')
     if (page.value === 'tasks') taskRows.value = await request<Task[]>('tasks' + (taskChannel.value ? '?channel=' + taskChannel.value : ''))
+    if (page.value === 'daily-writing') await dailyWriting.value?.refresh()
     if (page.value === 'events') events.value = await request<Event[]>('events')
     if (page.value === 'usage') usage.value = await request<Usage>('usage?days=' + days.value)
   } catch (e) {
@@ -517,6 +520,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
         </el-table>
       </section>
       <ModelPanel v-if="page === 'models'" />
+      <DailyWritingPanel v-if="page === 'daily-writing'" ref="dailyWriting" />
       <RuntimePanel v-if="page === 'runtime'" @unauthorized="unauthorized" />
       <QualityPanel v-if="page === 'quality'" />
       <section v-if="page === 'events'" class="sheet details">

@@ -430,3 +430,27 @@ test('真实后端：Runtime 切换、忙碌拒绝、握手失败保留配置与
     }
   }
 })
+
+test('每日文学创作配置持久化、部署批准限制与窄屏', async ({ page }) => {
+  await page.goto('/admin/')
+  await page.locator('#admin-username').fill(adminUser)
+  await page.locator('#admin-password').fill(adminPassword)
+  await page.getByRole('button', { name: '登录' }).click()
+  await page.getByRole('link', { name: /每日文学创作/ }).click()
+  await expect(page.getByRole('heading', { name: '每日文学创作', exact: true })).toBeVisible()
+  await expect(page.getByText('暂无订阅')).toBeVisible()
+  await expect(page.getByText('iLink 仅支持主动取稿。')).toBeVisible()
+  await expect(page.getByRole('switch').first()).toBeDisabled()
+  const zone = page.getByTestId('daily-writing-zone')
+  await zone.fill('Asia/Tokyo')
+  await page.getByRole('button', { name: '保存配置' }).click()
+  await expect(page.getByText('配置已保存')).toBeVisible()
+  await page.reload()
+  await expect(page.getByTestId('daily-writing-zone')).toHaveValue('Asia/Tokyo')
+  await page.setViewportSize({ width: 390, height: 850 })
+  await expect(page.getByRole('button', { name: '保存配置' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '订阅与最近任务' })).toBeVisible()
+  await page.getByTestId('daily-writing-zone').fill('Asia/Shanghai')
+  await page.getByRole('button', { name: '保存配置' }).click()
+  await expect(page.getByText('配置已保存')).toBeVisible()
+})
