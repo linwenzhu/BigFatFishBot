@@ -45,3 +45,13 @@
 - 设置生产密码并确认用户名。
 - 部署新代码与 web/dist。
 - 验证旧脚本 key 登录、新用户名密码登录、记住登录、退出、错误密码限流、Core 重启会话恢复。
+
+## 生产验证（2026-12-06 17:41–17:44）
+
+- 发布：`b49b0ad5efe34ea170f7bf090fe034df89e6beef`；Core PID `64201`，QQ `64253`，iLink `64313`，SillyTavern `71235`。
+- 生产认证文件：`/Users/Admin1/Library/Application Support/BigFatFishBot-D11/f7b6e9e/qq/core/admin-auth.json`，0600；会话文件同目录 `admin-sessions.json`，0600。用户名由作者设置，不写入仓库。
+- 新登录页已部署：`/admin/` 引用 `assets/index-C6dh4V11.js`。
+- 已验证：旧 `credential` 登录 200；错误密码 401；登录 cookie、CSRF；Core 重启后 `/session` 200；退出后 401；`admin-sessions.json` 只保存哈希。
+- 双渠道在线、积压 0，release 一致；VERA v13 未受影响。
+- 未由代理执行真实密码登录（密码仅作者知道）；请作者在浏览器用自定义用户名登录确认自动填充与“记住登录 30 天”。
+- 回滚：恢复 `state/backups/pre-admin-auth-20261206-173645/` 的程序/配置/前端，删除 `admin-auth.json` 与 `admin-sessions.json`，重启 Core；旧 key 不受影响。
