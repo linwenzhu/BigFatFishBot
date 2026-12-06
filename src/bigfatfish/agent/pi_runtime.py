@@ -380,6 +380,8 @@ class PiRuntime:
             state = "stopped"
         elif self._starting or not info:
             state = "starting"
+        elif self._validated_identity != (bridge.pid, bridge.restarts) if bridge else True:
+            state = "starting"
         elif bridge and bridge.last_error:
             state = "failed"
         elif health.get("status") != "ok" or health.get("initialized") is not True:
