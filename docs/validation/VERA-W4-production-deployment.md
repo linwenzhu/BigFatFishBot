@@ -63,3 +63,11 @@ Pi Worker：20 passed、tsc passed
 - 写作费用/人民币预算、逐用户模型与投递授权未批准；真实创作 0。
 - 自动推送默认关闭，保持关闭。
 - 整份 Playwright spec 串跑的两条登录超时需后续测试隔离修复（单例通过）。
+
+## 创作开通（2026-12-07 01:35，用户授权 1 元）
+
+- 私有 core.env：`DAILY_WRITING_PRODUCTION_APPROVED=true`、`GLOBAL_DAILY_COST_MICROS=1000000`，修正 `PI_WORKER_SCRIPT` 指向 W4 release；重启 W4 Core。
+- 管理端配置：`enabled=true`，`currency=CNY`，`profile=kimi-cn`，预算 `per_article=per_user=daily_budget=1,000,000`（1 元人民币微单位），`daily_requests=2`；`capture/auto/delivery` 仍关闭。
+- 模型：`kimi-cn`、`https://api.moonshot.cn/v1`、`kimi-k3.1-pro`、CNY 13/68/1.3/13 每百万 Token；FX 0.16 USD/CNY。
+- 开通后状态：QQ online/accounts=1、iLink online/accounts=3、backlog=0；`active=pi/effective=pi`；今日 usage 0 次/0 micros，真实创作与发送均为 0。
+- 自动推送、采集、投递保持关闭；真实创作用户仍可在管理端手动发起。
