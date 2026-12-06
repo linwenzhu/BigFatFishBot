@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from collections.abc import Mapping
 
 import httpx
 
@@ -104,55 +103,66 @@ class CompatibleProvider:
         return parameters
 
     async def request(self, method, path, **options):
-        try:
-            async with asyncio.timeout(self.timeout):
-                response = await self.http.request(
-                    method,
-                    self.base + path,
-                    headers=self.headers,
-                    follow_redirects=False,
-                    timeout=self.timeout,
-                    **options,
-                )
-            if response.status_code == 429:
-                raise ModelRateLimited("rate_limited")
-            response.raise_for_status()
-            result = response.json()
-        except httpx.HTTPStatusError as error:
-            detail = {}
+        for attempt in range(2):
             try:
-                payload = error.response.json()
-                detail = payload.get("error") if isinstance(payload, dict) else {}
-            except (ValueError, TypeError):
-                pass
-            log.warning(
-                "provider_http_error",
-                extra={
-                    "error_type": str(detail.get("type") or "upstream_http")[:80],
-                    "http_status": error.response.status_code,
-                    "platform_code": str(detail.get("code", ""))[:80],
-                    "platform_error_code": str(
-                        detail.get("message") or error.response.headers.get("content-type", "")
-                    )[:160],
-                },
-            )
-            raise ModelUnavailable("upstream_request_failed") from None
-        except (httpx.TimeoutException, TimeoutError):
-            raise ModelTimeout("request_timeout") from None
-        except httpx.HTTPError as error:
-            log.warning(
-                "provider_transport_error",
-                extra={
-                    "provider": getattr(self, "provider", ""),
-                    "error_type": type(error).__name__,
-                },
-            )
-            raise ModelUnavailable("upstream_request_failed") from None
-        except ValueError:
-            raise ModelUnavailable("upstream_request_failed") from None
-        if not isinstance(result, Mapping):
-            raise ModelUnavailable("invalid_upstream_response")
-        return result
+                async with asyncio.timeout(self.timeout):
+                    response = await self.http.request(
+                        method,
+                        self.base + path,
+                        headers=self.headers,
+                        follow_redirects=False,
+                        timeout=self.timeout,
+                        **options,
+                    )
+                if response.status_code == 429:
+                    raise ModelRateLimited("rate_limited")
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code >= 500 and attempt == 0:
+                    await asyncio.sleep(0.6)
+                    continue
+                detail = {}
+                try:
+                    payload = error.response.json()
+                    detail = payload.get("error") if isinstance(payload, dict) else {}
+                except (ValueError, TypeError):
+                    pass
+                log.warning(
+                    "provider_http_error",
+                    extra={
+                        "error_type": str(detail.get("type") or "upstream_http")[:80],
+                        "http_status": error.response.status_code,
+                        "platform_code": str(detail.get("code", ""))[:80],
+                        "platform_error_code": str(
+                            detail.get("message") or error.response.headers.get("content-type", "")
+                        )[:160],
+                    },
+                )
+                raise ModelUnavailable("upstream_request_failed") from None
+            except (httpx.TimeoutException, TimeoutError):
+                if attempt == 0:
+                    await asyncio.sleep(0.6)
+                    continue
+                raise ModelTimeout("request_timeout") from None
+            except httpx.HTTPError as error:
+                if attempt == 0:
+                    await asyncio.sleep(0.6)
+                    continue
+                log.warning(
+                    "provider_transport_error",
+                    extra={
+                        "provider": getattr(self, "provider", ""),
+                        "error_type": type(error).__name__,
+                    },
+                )
+                raise ModelUnavailable("upstream_request_failed") from None
+            except ValueError:
+                if attempt == 0:
+                    await asyncio.sleep(0.6)
+                    continue
+                raise ModelUnavailable("upstream_request_failed") from None
+        raise ModelUnavailable("upstream_request_failed")
 
     async def catalog(self):
         if not self.capabilities.model_catalog:
