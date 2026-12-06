@@ -492,6 +492,91 @@ async def test_dual_channel_pi_workers_are_isolated(tmp_path):
             assert len(await qq.history("qq-user", 10)) == 1
             assert len(await wx.history("wx-user", 10)) == 1
             assert await wx.history("qq-user", 10) == []
+
+            import os
+            import signal
+
+            os.kill(qq_pid, signal.SIGKILL)
+            await asyncio.sleep(0.3)
+            assert wx_bot.agent.pi_runtime.status()["pid"] == wx_pid
+            assert wx_bot.agent.pi_runtime.status()["running"] is True
+            assert qq_bot.agent.pi_runtime.status()["running"] is False
+            await qq_bot.agent.pi_runtime.validate()
+            assert qq_bot.agent.pi_runtime.status()["initialized_pid"] != qq_pid
+            assert wx_bot.agent.pi_runtime.status()["pid"] == wx_pid
         finally:
             await qq_bot.agent.close()
             await wx_bot.agent.close()
+
+
+class TwoRoundBlockingPiModel(SequentialPiModel):
+    def __init__(self):
+        super().__init__()
+        self.first = asyncio.Event()
+        self.second = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def complete(self, messages, **options):
+        self.calls.append((messages, options))
+        tools = options.get("tools") or []
+        tool_messages = [message for message in messages if message.get("role") == "tool"]
+        if tools and not tool_messages:
+            self.first.set()
+            return Completion(
+                "",
+                10,
+                2,
+                (ToolCall("two-calc", "calculator", '{"expression":"8*8"}'),),
+                model_version="sequential-pi-test",
+                finish_reason="tool_calls",
+            )
+        if tools and len(tool_messages) == 1:
+            self.second.set()
+            await self.release.wait()
+            return Completion(
+                "",
+                10,
+                2,
+                (ToolCall("two-date", "datetime", '{"action":"now"}'),),
+                model_version="sequential-pi-test",
+                finish_reason="tool_calls",
+            )
+        if tools:
+            return Completion("planning", 10, 2, model_version="sequential-pi-test")
+        return Completion("should not be sent", 10, 2, model_version="sequential-pi-test")
+
+
+async def test_consent_withdrawal_between_planning_rounds_stops_second_tool(tmp_path):
+    from test_agent_tools import approved
+
+    from bigfatfish.bot import Bot
+
+    settings = Settings(
+        _env_file=None,
+        pi_runtime_enabled=True,
+        agent_runtime="pi",
+        agent_tools_enabled=True,
+        pi_worker_script=SCRIPT,
+        agent_timeout=10,
+        agent_model_loops=3,
+        agent_tool_calls=4,
+        agent_turn_total_requests=8,
+        conversation_turn_tokens=1_000_000,
+        conversation_turn_cost_micros=1_000_000,
+    )
+    async with Store.open(":memory:") as db:
+        await approved(db, "a")
+        model = TwoRoundBlockingPiModel()
+        bot = Bot(settings, db, model)
+        try:
+            task = asyncio.create_task(bot.chat("a", "比较两个方案的成本差额 8*8"))
+            await asyncio.wait_for(model.first.wait(), 5)
+            await asyncio.wait_for(model.second.wait(), 5)
+            await db.set_state("a", "blocked")
+            reply = await asyncio.wait_for(task, 5)
+            assert reply == ""
+            assert len(model.calls) == 2
+            assert not model.release.is_set()
+        finally:
+            model.release.set()
+            await bot.agent.close()

@@ -27,6 +27,7 @@ function runtimeFixture(activeRuns: number) {
           recent: [
             {
               run_id: 'turn-abc123', status: 'ok', stop_reason: 'end_turn',
+              configured_runtime: 'pi', executed_runtime: 'pi',
               model_calls: 2, tool_calls: 1, input_tokens: 60, output_tokens: 20,
               trusted_cost_micros: 700, elapsed_ms: 2000,
               events: [
@@ -76,6 +77,7 @@ test('Runtime 面板显示配置/生效与指标，事件轨迹只含脱敏元�
   await expect(qq.getByText('1.8.0', { exact: true })).toBeVisible()
   await expect(qq.getByText('正常', { exact: true })).toBeVisible()
   await expect(qq.getByText('1 / 2', { exact: true })).toBeVisible()
+  await expect(qq.getByText('Pi', { exact: true })).toBeVisible()
   await expect(qq.getByText('4 / 3', { exact: true })).toBeVisible()
   await expect(qq.getByText('120 / 45', { exact: true })).toBeVisible()
   await expect(qq.getByText('$0.0012', { exact: true })).toBeVisible()
