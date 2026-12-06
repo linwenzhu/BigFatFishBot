@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     conversation_turn_requests: int = Field(2, ge=1, le=4)
     conversation_turn_tokens: int = Field(80_000, ge=128, le=1_000_000)
     conversation_turn_cost_micros: int = Field(50_000, ge=1, le=1_000_000)
+    agent_turn_total_requests: int = Field(4, ge=1, le=8)
+    agent_turn_final_reserved_requests: int = Field(1, ge=0, le=4)
     sillytavern_url: str = ""
     sillytavern_chromium: Path | None = None
     sillytavern_parallel: int = Field(2, ge=1, le=8)
@@ -121,6 +123,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def cost_rates_required(self):
+        if self.agent_turn_final_reserved_requests > self.agent_turn_total_requests:
+            raise ValueError("最终回复预留请求数不能超过整轮模型请求上限")
         if self.conversation_engine_by_persona.get("default", "legacy") != "legacy":
             raise ValueError("Default 人格必须使用 Legacy")
         if (

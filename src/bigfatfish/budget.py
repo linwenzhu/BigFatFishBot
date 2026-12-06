@@ -2,9 +2,9 @@ import asyncio
 import logging
 from collections import deque
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from time import perf_counter
+from time import monotonic, perf_counter
 from uuid import uuid4
 
 from openai.types.chat import ChatCompletionMessageParam
@@ -21,6 +21,124 @@ usage_persona: ContextVar[str] = ContextVar("usage_persona", default="unattribut
 
 class BudgetExceeded(Exception):
     pass
+
+
+# The conversation engine's own answer consumes the reserved final-reply slot.
+FINAL_REPLY_PURPOSES = frozenset({"chat", "final_reply"})
+
+
+@dataclass(frozen=True)
+class TurnReservation:
+    tokens: int
+    cost_micros: int
+    final_reply: bool
+
+
+@dataclass
+class TurnExecutionBudget:
+    """One merged Bot turn shared by planning, tools and the final reply.
+
+    Reservations happen synchronously before a provider call, so a failed or
+    cancelled attempt keeps both its request and its token/cost reservation.
+    ``final_reply_reserved_requests`` protects the answer from planning loops.
+    """
+
+    turn_id: str
+    request_limit: int
+    token_limit: int
+    cost_limit_micros: int
+    final_reply_reserved_requests: int = 1
+    deadline: float | None = None
+    request_attempts: int = 0
+    reserved_tokens: int = 0
+    reserved_cost_micros: int = 0
+    per_purpose: dict[str, int] = field(default_factory=dict)
+    final_reply_hold_tokens: int = 0
+    final_reply_hold_cost_micros: int = 0
+    final_reply_hold: bool = False
+    final_reply_hold_consumed: bool = False
+    planning_disabled: bool = False
+
+    def __post_init__(self):
+        if min(self.request_limit, self.token_limit, self.cost_limit_micros) < 0:
+            raise ValueError("turn budget limits cannot be negative")
+        self.final_reply_reserved_requests = max(
+            0, min(self.final_reply_reserved_requests, self.request_limit)
+        )
+
+    @property
+    def remaining_requests(self) -> int:
+        return max(0, self.request_limit - self.request_attempts)
+
+    @property
+    def purpose_counts(self) -> dict[str, int]:
+        return self.per_purpose
+
+    def planning_closed(self) -> bool:
+        return self.planning_disabled or (self.deadline is not None and monotonic() > self.deadline)
+
+    def skip_planning(self) -> None:
+        """Use evidence already gathered instead of starting another planning call."""
+        self.planning_disabled = True
+
+    def hold_final_reply(self, tokens: int, cost_micros: int) -> bool:
+        """Reserve the answer before planning can spend its request or budget."""
+        tokens = max(0, tokens)
+        cost_micros = max(0, cost_micros)
+        if self.final_reply_hold or self.final_reply_hold_consumed:
+            return True
+        if self.final_reply_reserved_requests < 1:
+            # Planning may use every request; the operator disabled the reserve.
+            return True
+        if self.request_attempts + 1 > self.request_limit:
+            return False
+        if self.reserved_tokens + tokens > self.token_limit:
+            return False
+        if self.reserved_cost_micros + cost_micros > self.cost_limit_micros:
+            return False
+        self.final_reply_hold = True
+        self.final_reply_hold_tokens = tokens
+        self.final_reply_hold_cost_micros = cost_micros
+        self.reserved_tokens += tokens
+        self.reserved_cost_micros += cost_micros
+        return True
+
+    def reserve(self, purpose: str, tokens: int, cost_micros: int) -> TurnReservation:
+        """Count an attempt and reserve its worst case before the provider call."""
+        final_reply = purpose in FINAL_REPLY_PURPOSES
+        if not final_reply and self.planning_closed():
+            raise BudgetExceeded("turn_planning_closed")
+        use_hold = final_reply and self.final_reply_hold and not self.final_reply_hold_consumed
+        # When the answer consumes its hold, replace the estimate with this request.
+        base_tokens = self.reserved_tokens - (self.final_reply_hold_tokens if use_hold else 0)
+        base_cost = self.reserved_cost_micros - (
+            self.final_reply_hold_cost_micros if use_hold else 0
+        )
+        reserved_slots = 0 if self.final_reply_hold_consumed else self.final_reply_reserved_requests
+        if final_reply:
+            allowed = self.request_attempts + 1 <= self.request_limit
+        else:
+            allowed = self.request_attempts + 1 + reserved_slots <= self.request_limit
+        if not allowed:
+            raise BudgetExceeded("turn_request_limit")
+        if base_tokens + tokens > self.token_limit:
+            raise BudgetExceeded("turn_token_limit")
+        if base_cost + cost_micros > self.cost_limit_micros:
+            raise BudgetExceeded("turn_cost_limit")
+        self.request_attempts += 1
+        self.reserved_tokens = base_tokens + tokens
+        self.reserved_cost_micros = base_cost + cost_micros
+        if use_hold:
+            self.final_reply_hold_consumed = True
+        self.per_purpose[purpose] = self.per_purpose.get(purpose, 0) + 1
+        return TurnReservation(tokens, cost_micros, final_reply)
+
+    def settle(self, reservation: TurnReservation, tokens: int, cost_micros: int) -> None:
+        """Replace a successful reservation with the provider-reported actuals."""
+        self.reserved_tokens = max(0, self.reserved_tokens - reservation.tokens + max(0, tokens))
+        self.reserved_cost_micros = max(
+            0, self.reserved_cost_micros - reservation.cost_micros + max(0, cost_micros)
+        )
 
 
 class GlobalModelBudget:
@@ -116,6 +234,7 @@ class ModelBudget:
         purpose: str = "chat",
         input_reserve: int = 0,
         snapshot: ModelSnapshot | None = None,
+        turn: TurnExecutionBudget | None = None,
         **options,
     ) -> Completion:
         snapshot = snapshot or self.snapshot()
@@ -139,6 +258,8 @@ class ModelBudget:
             raise ModelUnavailable("model_rates_unavailable")
         tokens = input_bound + output_bound
         cost = snapshot.rates.cost(input_bound, output_bound)
+        # The shared turn budget reserves before the daily ledgers and the provider.
+        turn_reservation = turn.reserve(purpose, tokens, cost) if turn is not None else None
         meter = (
             (
                 uuid4().hex,
@@ -187,6 +308,12 @@ class ModelBudget:
             if isinstance(error, EmptyCompletion) and error.prompt_tokens > 0:
                 actual_cost = snapshot.measured_cost(error)
                 error.estimated_micros = actual_cost
+                if turn is not None and turn_reservation is not None:
+                    turn.settle(
+                        turn_reservation,
+                        error.prompt_tokens + error.completion_tokens,
+                        actual_cost,
+                    )
                 await self.store.settle_model(
                     day,
                     user,
@@ -226,6 +353,8 @@ class ModelBudget:
         if result.prompt_tokens > 0:
             actual_tokens = result.prompt_tokens + result.completion_tokens
             actual_cost = snapshot.measured_cost(result)
+            if turn is not None and turn_reservation is not None:
+                turn.settle(turn_reservation, actual_tokens, actual_cost)
             if meter:
                 await self.store.settle_model(
                     day,

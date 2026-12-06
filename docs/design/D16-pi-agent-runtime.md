@@ -108,3 +108,10 @@ web/src/RuntimePanel.vue     # 管理台
 - **Worker 资源**：健康状态暴露 SDK/协议/PID/active/max/restarts/error；`PI_MAX_CONCURRENT_RUNS` 通过受限环境变量传至每个 Worker；Core 关闭两个 Worker。
 - **管理台**：configured vs effective、fallback、Worker 健康、指标、费用（仅可信来源）、事件轨迹、刷新和重新登录；只渲染安全元数据。
 - **真实链路**：新增真实 Node Worker + Fake Provider + Core Bot/Executor/Engine 的集成测试；普通闲聊和确定性工具不启动 Worker。
+
+## R3 发布前加固
+
+- Worker 握手：严格 protocol/SDK/能力/health 校验，`_starting` try/finally，PID/generation 绑定，取消先于 health，崩溃不自动拉起。
+- 整轮预算：`TurnExecutionBudget` 由 Bot 每轮创建，原生搜索/规划/最终回复共享；`AGENT_TURN_TOTAL_REQUESTS=4`、最终预留 1；保留 ModelBudget 每日三层限制。
+- 运行记录：configured/executed/fallback/failure_stage/tool_success 进入 Pi 状态与 Legacy 回退记录。
+- 仍有 S209 用例 B/C/E 与真实 Provider/手机验收未完成，见 release-readiness。

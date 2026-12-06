@@ -3,7 +3,7 @@
 ## D16 Pi Agent Runtime 候选（2026-12-06）
 
 - Pi Agent Core/ai 1.8.0（MIT，Node ≥22.19）；真实 Agent Loop + 自定义 streamFn/Tool execute，不重写循环。
-- Pi Worker 20 项、Python Bridge 28 项、Python 全量 460 passed / 2 skipped；Ruff、TypeScript、Vite 通过。
+- Pi Worker 20 项、Python Bridge 28 项、Python 全量 502 passed / 2 skipped；Ruff、TypeScript、Vite 通过。
 - 真实 Node Worker + Python fake model/tool 冒烟：2 次模型调用、1 次工具调用，事件/结果正确。
 - 未启用生产、默认 Legacy；真实模型付费、Provider tool-call、真实网页、浏览器 RuntimePanel 和手机送达未验。
 

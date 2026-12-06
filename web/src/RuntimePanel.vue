@@ -24,6 +24,8 @@ interface RunView {
   id?: string
   status?: string
   stopReason?: string
+  configuredRuntime?: string
+  executedRuntime?: string
   fallback: boolean
   modelCalls?: number
   toolCalls?: number
@@ -294,6 +296,8 @@ function normalizeRun(raw: unknown): RunView {
     id: safeIdentifier(pick(record, ['run_id', 'runId', 'id']))?.slice(0, 48),
     status: safeCategory(pick(record, ['status', 'outcome', 'state'])),
     stopReason: safeCategory(pick(record, ['stop_reason', 'stopReason', 'finish_reason', 'finishReason'])),
+    configuredRuntime: asRuntime(pick(record, ['configured_runtime', 'configuredRuntime'])),
+    executedRuntime: asRuntime(pick(record, ['executed_runtime', 'executedRuntime'])),
     fallback: asBool(pick(record, ['fallback', 'fallback_active', 'fallbackActive', 'fell_back', 'degraded'])) === true,
     modelCalls: asNumber(pick(record, ['model_calls', 'modelCalls'])),
     toolCalls: asNumber(pick(record, ['tool_calls', 'toolCalls'])),
@@ -634,6 +638,7 @@ onMounted(() => { void load() })
                 <span class="runtime-tag" :class="statusTone(run.status)">{{ statusLabel(run.status) }}</span>
                 <span class="runtime-run-title">{{ run.id || `运行 ${index + 1}` }}</span>
                 <span v-if="run.fallback" class="runtime-tag warn">回退</span>
+                <span v-if="run.executedRuntime" class="runtime-tag">{{ run.executedRuntime === 'pi' ? 'Pi' : 'Legacy' }}</span>
                 <span v-if="run.error" class="runtime-tag bad">{{ errorLabel(run.error) }}</span>
                 <span class="runtime-run-meta">
                   <span>停止 {{ stopLabel(run.stopReason) }}</span>

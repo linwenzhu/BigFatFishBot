@@ -11,7 +11,12 @@ from typing import Protocol
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
-from .budget import BudgetExceeded, ModelBudget, model_input_bound
+from .budget import (
+    BudgetExceeded,
+    ModelBudget,
+    TurnExecutionBudget,
+    model_input_bound,
+)
 from .conversation_budget import PromptUse
 from .conversation_context import ConversationContext, TurnLimits
 from .model import Completion, ModelUnavailable
@@ -72,10 +77,17 @@ class EngineProfile(BaseModel):
 class TurnBudget:
     """Give an engine only the authorized user's budget, with a fixed request limit."""
 
-    def __init__(self, budget: ModelBudget, request: GenerationRequest):
+    def __init__(
+        self,
+        budget: ModelBudget,
+        request: GenerationRequest,
+        execution: TurnExecutionBudget | None = None,
+    ):
         self._budget = budget
         self._snapshot = budget.snapshot()
         self._request = request
+        self.execution = execution
+        self._execution = execution
         self.requests = self.tokens = self.cost = 0
 
     async def complete(self, user, messages, *, max_tokens, purpose="chat", **options):
@@ -109,6 +121,7 @@ class TurnBudget:
             max_tokens=max_tokens,
             purpose=purpose,
             snapshot=self._snapshot,
+            turn=self._execution,
             **options,
         )
 
@@ -225,6 +238,7 @@ class EngineManager:
         *,
         cancel: asyncio.Event | None = None,
         pilot: bool = False,
+        execution: TurnExecutionBudget | None = None,
     ) -> GenerationResult:
         cancel = cancel or request.cancel
         if self.closed or (cancel and cancel.is_set()):
@@ -243,7 +257,7 @@ class EngineManager:
         self.active[key] += 1
         try:
             async with asyncio.timeout(self.timeout):
-                result = await self._wait(instance, request, budget, cancel)
+                result = await self._wait(instance, request, budget, cancel, execution)
         except TimeoutError:
             self.errors[request.persona]["timeout"] += 1
             raise ModelUnavailable("Conversation engine timed out") from None
@@ -276,8 +290,8 @@ class EngineManager:
         )
 
     @staticmethod
-    async def _wait(instance, request, budget, cancel):
-        bounded = TurnBudget(budget, request)
+    async def _wait(instance, request, budget, cancel, execution=None):
+        bounded = TurnBudget(budget, request, execution)
         if cancel is None:
             return await instance.generate(request, bounded)
         generation = asyncio.create_task(instance.generate(request, bounded))

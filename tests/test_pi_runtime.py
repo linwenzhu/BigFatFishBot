@@ -1,10 +1,20 @@
 import asyncio
+import os
 import shutil
+import signal
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from bigfatfish.agent.pi_runtime import PiRuntime, completion_payload, pi_messages_to_chat
+from bigfatfish.agent.pi_runtime import (
+    PiRuntime,
+    PiUnavailable,
+    completion_payload,
+    pi_messages_to_chat,
+    validate_handshake,
+)
 from bigfatfish.model import Completion, ToolCall
 from bigfatfish.settings import Settings
 
@@ -22,6 +32,158 @@ def settings() -> Settings:
         agent_timeout=15,
         agent_model_loops=3,
         agent_tool_calls=3,
+    )
+
+
+def fake_settings() -> Settings:
+    """Settings that satisfy ``available`` without starting a real Worker."""
+    return Settings(
+        _env_file=None,
+        pi_runtime_enabled=True,
+        pi_worker_script=Path(__file__).resolve(),
+        pi_worker_command=sys.executable,
+        agent_timeout=5,
+        agent_model_loops=2,
+        agent_tool_calls=2,
+    )
+
+
+def handshake_info(**overrides) -> dict:
+    info = {
+        "protocol_version": "1.0",
+        "pi_agent_core_version": "1.8.0",
+        "pi_ai_version": "1.8.0",
+        "versions_match_pin": True,
+        "capabilities": {
+            "model_rpc": "model.complete",
+            "tool_rpc": "tool.execute",
+            "cancel": True,
+        },
+    }
+    info.update(overrides)
+    return info
+
+
+def handshake_health(**overrides) -> dict:
+    health = {"status": "ok", "initialized": True, "shutting_down": False}
+    health.update(overrides)
+    return health
+
+
+class FakeWorkerBridge:
+    """Bridge-shaped fake used for protocol and lifecycle failures."""
+
+    def __init__(self, info=None, health=None, *, pid: int = 4321) -> None:
+        self.info = handshake_info() if info is None else info
+        self.health_payload = handshake_health() if health is None else health
+        self.pid = pid
+        self.restarts = 0
+        self.running = False
+        self.last_error = None
+        self.active_runs = 0
+        self.pending = 0
+        self.start_calls = 0
+        self.initialize_calls = 0
+        self.health_calls = 0
+        self.close_calls = 0
+        self.start_gate: asyncio.Event | None = None
+        self.initialize_gate: asyncio.Event | None = None
+        self.health_gate: asyncio.Event | None = None
+        self.initialize_error: Exception | None = None
+        self.health_error: Exception | None = None
+
+    async def start(self) -> None:
+        self.start_calls += 1
+        if self.start_gate is not None:
+            await self.start_gate.wait()
+        self.running = True
+
+    def status(self):
+        return SimpleNamespace(
+            running=self.running,
+            pid=self.pid if self.running else None,
+            restarts=self.restarts,
+            last_error=self.last_error,
+            active_runs=self.active_runs,
+            pending=self.pending,
+        )
+
+    async def initialize(self):
+        self.initialize_calls += 1
+        if self.initialize_error is not None:
+            raise self.initialize_error
+        if self.initialize_gate is not None:
+            await self.initialize_gate.wait()
+        return dict(self.info)
+
+    async def health(self):
+        self.health_calls += 1
+        if self.health_error is not None:
+            raise self.health_error
+        if self.health_gate is not None:
+            await self.health_gate.wait()
+        return dict(self.health_payload)
+
+    async def close(self) -> None:
+        self.close_calls += 1
+        self.running = False
+
+    def crash(self) -> None:
+        self.running = False
+        self.last_error = "worker exited unexpectedly"
+
+    def revive(self, *, pid: int, restarts: int, info=None, health=None) -> None:
+        self.running = True
+        self.pid = pid
+        self.restarts = restarts
+        self.last_error = None
+        if info is not None:
+            self.info = info
+        if health is not None:
+            self.health_payload = health
+
+
+def fake_runtime(bridge: FakeWorkerBridge) -> PiRuntime:
+    runtime = PiRuntime(fake_settings())
+    runtime.bridge = bridge
+    return runtime
+
+
+async def wait_until(predicate, timeout: float = 3.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if predicate():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("condition was not met before timeout")
+
+
+async def run_fake_plan(runtime: PiRuntime, run_id: str):
+    async def model(messages, tools, max_tokens):
+        return {
+            "text": "ok",
+            "tool_calls": [],
+            "usage": {"input": 1, "output": 1},
+            "model": "fake",
+            "finish_reason": "stop",
+        }
+
+    async def tool(name, arguments):
+        return {"content": "", "is_error": False}
+
+    return await runtime.plan(
+        run_id=run_id,
+        messages=[
+            {"role": "system", "content": "test"},
+            {"role": "user", "content": "hello"},
+        ],
+        tools=[],
+        model_complete=model,
+        tool_execute=tool,
+        max_model_calls=1,
+        max_tool_calls=1,
+        max_tokens=16,
     )
 
 
@@ -586,3 +748,364 @@ async def test_pi_failure_stage_controls_legacy_fallback(status, stage, should_f
     await agent.plan("u", target, ctx, registry, evidence, invoke, authorized, 1)
     assert evidence.fallback is should_fallback
     assert calls["model"] == (1 if should_fallback else 0)
+
+
+def test_validate_handshake_binds_pid_and_generation():
+    result = validate_handshake(handshake_info(), handshake_health(), pid=123, generation=4)
+    assert result == {
+        "pid": 123,
+        "generation": 4,
+        "protocol_version": "1.0",
+        "pi_agent_core_version": "1.8.0",
+        "pi_ai_version": "1.8.0",
+        "versions_match_pin": True,
+    }
+    with pytest.raises(PiUnavailable):
+        validate_handshake(handshake_info(), handshake_health(), pid=None, generation=4)
+    with pytest.raises(PiUnavailable):
+        validate_handshake(handshake_info(), handshake_health(), pid=123, generation=0)
+
+
+async def test_validate_twice_keeps_both_ready():
+    runtime = PiRuntime(settings())
+    try:
+        first = await runtime.validate()
+        assert runtime._starting is False
+        assert runtime.status()["health"] == "ready"
+        second = await runtime.validate()
+        assert runtime._starting is False
+        assert second["validation"]["pid"] == first["validation"]["pid"]
+        status = runtime.status()
+        assert status["initialized"] is True
+        assert status["health"] == "ready"
+        assert status["health_state"] == "ready"
+        assert status["initialized_pid"] == status["pid"]
+    finally:
+        await runtime.close()
+
+
+async def test_three_tasks_leave_runtime_ready():
+    runtime = PiRuntime(settings())
+    try:
+        expected = None
+        for index in range(3):
+            result = await run_fake_plan(runtime, f"ready-{index}")
+            assert result.status == "completed"
+            assert runtime._starting is False
+            status = runtime.status()
+            assert status["health"] == "ready"
+            assert status["initialized"] is True
+            if expected is None:
+                expected = status
+            else:
+                assert status["pid"] == expected["pid"]
+                assert status["worker_generation"] == expected["worker_generation"]
+                assert status["restarts"] == expected["restarts"]
+    finally:
+        await runtime.close()
+
+
+async def test_initialize_exception_clears_starting_flag():
+    bridge = FakeWorkerBridge()
+    bridge.initialize_error = RuntimeError("synthetic initialize failure")
+    runtime = fake_runtime(bridge)
+    try:
+        with pytest.raises(RuntimeError, match="synthetic initialize failure"):
+            await runtime.validate()
+        assert runtime._starting is False
+        status = runtime.status()
+        assert status["initialized"] is False
+        assert status["health"] != "ready"
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize("stage", ["start", "initialize", "health"])
+async def test_cancelled_handshake_clears_starting_flag(stage):
+    bridge = FakeWorkerBridge()
+    gate = asyncio.Event()
+    setattr(bridge, f"{stage}_gate", gate)
+    runtime = fake_runtime(bridge)
+    try:
+        task = asyncio.create_task(runtime.validate())
+        await wait_until(lambda: getattr(bridge, f"{stage}_calls") == 1)
+        assert runtime._starting is True
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert runtime._starting is False
+        status = runtime.status()
+        assert status["initialized"] is False
+        assert status["health"] != "ready"
+    finally:
+        await runtime.close()
+
+
+async def test_worker_exit_does_not_leave_initialized_state():
+    runtime = PiRuntime(settings())
+    try:
+        await runtime.validate()
+        pid = runtime.status()["initialized_pid"]
+        assert pid
+        os.kill(pid, signal.SIGKILL)
+        await wait_until(lambda: runtime.bridge is not None and not runtime.bridge.running)
+        status = runtime.status()
+        assert status["initialized"] is False
+        assert status["initialized_pid"] is None
+        assert status["sdk_version"] is None
+        assert status["protocol_version"] is None
+        assert status["validated_at"] is None
+        assert status["health"] != "ready"
+        assert status["health"] in {"stopped", "starting"}
+        assert runtime._starting is False
+        # Observing status must never respawn the crashed Worker.
+        await asyncio.sleep(0.1)
+        assert runtime.bridge is not None
+        assert runtime.bridge.running is False
+    finally:
+        await runtime.close()
+
+
+async def test_cancelled_task_skips_health_and_starts_no_worker():
+    runtime = PiRuntime(settings())
+    try:
+        await runtime.validate()
+        first = runtime.status()
+        health_calls: list[int] = []
+        original_health = runtime.bridge.health
+
+        async def recording_health(*args, **kwargs):
+            health_calls.append(1)
+            return await original_health(*args, **kwargs)
+
+        runtime.bridge.health = recording_health
+        health_calls.clear()
+        model_started = asyncio.Event()
+
+        async def model(messages, tools, max_tokens):
+            model_started.set()
+            await asyncio.Event().wait()
+
+        async def tool(name, arguments):
+            return {"content": "", "is_error": False}
+
+        task = asyncio.create_task(
+            runtime.plan(
+                run_id="cancelled-task",
+                messages=[
+                    {"role": "system", "content": "test"},
+                    {"role": "user", "content": "hello"},
+                ],
+                tools=[],
+                model_complete=model,
+                tool_execute=tool,
+                max_model_calls=1,
+                max_tool_calls=1,
+                max_tokens=16,
+            )
+        )
+        await asyncio.wait_for(model_started.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert health_calls == []
+        assert runtime._starting is False
+        await asyncio.sleep(0.1)
+        status = runtime.status()
+        assert status["running"] is True
+        assert status["pid"] == first["pid"]
+        assert status["restarts"] == first["restarts"]
+        assert status["worker_generation"] == first["worker_generation"]
+        assert status["health"] == "ready"
+    finally:
+        await runtime.close()
+
+
+async def test_crashed_worker_restarts_only_on_next_task():
+    runtime = PiRuntime(settings())
+    try:
+        await runtime.validate()
+        first = runtime.status()
+        os.kill(first["initialized_pid"], signal.SIGKILL)
+        await wait_until(lambda: runtime.bridge is not None and not runtime.bridge.running)
+        await asyncio.sleep(0.1)
+        assert runtime.bridge is not None
+        assert runtime.bridge.running is False
+        assert runtime.status()["initialized"] is False
+
+        result = await run_fake_plan(runtime, "after-crash-task")
+        assert result.status == "completed"
+        status = runtime.status()
+        assert status["running"] is True
+        assert status["initialized"] is True
+        assert status["pid"] != first["pid"]
+        assert status["worker_generation"] > first["worker_generation"]
+    finally:
+        await runtime.close()
+
+
+async def test_auto_restart_with_incompatible_protocol_is_rejected():
+    bridge = FakeWorkerBridge(handshake_info(), handshake_health())
+    runtime = fake_runtime(bridge)
+    try:
+        await runtime.validate()
+        first = runtime.status()
+        assert first["health"] == "ready"
+        bridge.crash()
+        assert runtime.status()["initialized"] is False
+        bridge.revive(
+            pid=9001,
+            restarts=1,
+            info=handshake_info(protocol_version="2.0"),
+        )
+        with pytest.raises(PiUnavailable):
+            await runtime.validate()
+        assert bridge.start_calls == 2
+        assert runtime._starting is False
+        status = runtime.status()
+        assert status["initialized"] is False
+        assert status["health"] != "ready"
+        assert status["pid"] == 9001
+        # A rejected handshake never advances the validated generation.
+        assert status["worker_generation"] == first["worker_generation"]
+    finally:
+        await runtime.close()
+
+
+async def test_force_validate_bypasses_cached_handshake():
+    bridge = FakeWorkerBridge()
+    runtime = fake_runtime(bridge)
+    try:
+        first = await runtime.validate()
+        assert bridge.initialize_calls == 1
+        assert bridge.health_calls == 1
+        cached = await runtime.validate()
+        assert bridge.initialize_calls == 1
+        assert bridge.health_calls == 1
+        assert cached["validation"]["pid"] == first["validation"]["pid"]
+        assert runtime.status()["health"] == "ready"
+
+        forced = await runtime.validate(force=True)
+        assert bridge.initialize_calls == 2
+        assert bridge.health_calls == 2
+        assert forced["validation"]["generation"] == first["validation"]["generation"]
+        assert runtime._starting is False
+        assert runtime.status()["health"] == "ready"
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize(
+    ("info", "health"),
+    [
+        (handshake_info(protocol_version="2.0"), handshake_health()),
+        (handshake_info(protocol_version=1), handshake_health()),
+        (handshake_info(pi_agent_core_version="1.7.0"), handshake_health()),
+        (handshake_info(pi_ai_version="1.7.0"), handshake_health()),
+        (handshake_info(versions_match_pin=False), handshake_health()),
+        (
+            {key: value for key, value in handshake_info().items() if key != "pi_ai_version"},
+            handshake_health(),
+        ),
+        (
+            handshake_info(
+                capabilities={
+                    "model_rpc": "model.complete",
+                    "tool_rpc": "tool.execute",
+                    "cancel": False,
+                }
+            ),
+            handshake_health(),
+        ),
+        (
+            handshake_info(capabilities={"model_rpc": "model.complete", "cancel": True}),
+            handshake_health(),
+        ),
+        (handshake_info(), handshake_health(status="degraded")),
+        (handshake_info(), handshake_health(initialized=False)),
+        (handshake_info(), handshake_health(shutting_down=True)),
+        (handshake_info(), {"status": "ok", "initialized": True}),
+        (handshake_info(), {"status": "ok", "shutting_down": False}),
+    ],
+)
+async def test_validate_rejects_incomplete_or_incompatible_handshake(info, health):
+    bridge = FakeWorkerBridge(info, health)
+    runtime = fake_runtime(bridge)
+    try:
+        with pytest.raises(PiUnavailable):
+            await runtime.validate()
+        assert runtime._starting is False
+        status = runtime.status()
+        assert status["initialized"] is False
+        assert status["health"] != "ready"
+    finally:
+        await runtime.close()
+
+
+async def test_health_exception_clears_starting_flag():
+    bridge = FakeWorkerBridge()
+    bridge.health_error = RuntimeError("synthetic health failure")
+    runtime = fake_runtime(bridge)
+    try:
+        with pytest.raises(RuntimeError, match="synthetic health failure"):
+            await runtime.validate()
+        assert runtime._starting is False
+        assert runtime.status()["initialized"] is False
+        assert runtime.status()["health"] != "ready"
+    finally:
+        await runtime.close()
+
+
+async def test_worker_crash_during_task_does_not_auto_restart():
+    runtime = PiRuntime(settings())
+    try:
+        await runtime.validate()
+        first = runtime.status()
+        model_started = asyncio.Event()
+
+        async def model(messages, tools, max_tokens):
+            model_started.set()
+            await asyncio.Event().wait()
+
+        async def tool(name, arguments):
+            return {"content": "", "is_error": False}
+
+        task = asyncio.create_task(
+            runtime.plan(
+                run_id="crash-during-task",
+                messages=[
+                    {"role": "system", "content": "test"},
+                    {"role": "user", "content": "hello"},
+                ],
+                tools=[],
+                model_complete=model,
+                tool_execute=tool,
+                max_model_calls=1,
+                max_tool_calls=1,
+                max_tokens=16,
+            )
+        )
+        await asyncio.wait_for(model_started.wait(), timeout=5)
+        os.kill(first["pid"], signal.SIGKILL)
+        outcome = await task
+        assert outcome.status != "completed"
+        await wait_until(lambda: runtime.bridge is not None and not runtime.bridge.running)
+        await asyncio.sleep(0.1)
+        status = runtime.status()
+        assert status["running"] is False
+        assert status["initialized"] is False
+        assert status["pid"] is None
+        assert status["restarts"] == first["restarts"]
+        assert runtime.bridge is not None
+        assert runtime.bridge.running is False
+
+        # Only a new valid task may restart the crashed Worker.
+        result = await run_fake_plan(runtime, "after-crash-run")
+        assert result.status == "completed"
+        status = runtime.status()
+        assert status["running"] is True
+        assert status["initialized"] is True
+        assert status["pid"] != first["pid"]
+        assert status["worker_generation"] > first["worker_generation"]
+    finally:
+        await runtime.close()

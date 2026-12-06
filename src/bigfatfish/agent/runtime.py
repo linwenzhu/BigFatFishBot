@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ..budget import BUSINESS_TZ, BudgetExceeded, ModelBudget
+from ..budget import BUSINESS_TZ, BudgetExceeded, ModelBudget, TurnExecutionBudget
 from ..files import read_private
 from ..model import ModelUnavailable
 from ..persona.knowledge import KnowledgeIndex
@@ -365,13 +365,24 @@ class AgentRuntime:
             await self.pi_runtime.close()
 
     async def model_request(
-        self, user, messages, authorized, revision, *, model=None, snapshot=None, **options
+        self,
+        user,
+        messages,
+        authorized,
+        revision,
+        *,
+        model=None,
+        snapshot=None,
+        turn: TurnExecutionBudget | None = None,
+        **options,
     ):
         snapshot = snapshot or self.budget.snapshot(model)
         async with self.model_slots:
             if not await authorized():
                 raise ModelUnavailable("authorization_changed")
-            response = await self.budget.complete(user, messages, snapshot=snapshot, **options)
+            response = await self.budget.complete(
+                user, messages, snapshot=snapshot, turn=turn, **options
+            )
             await self.store.add_agent_usage(
                 user,
                 revision,
@@ -403,7 +414,17 @@ class AgentRuntime:
         )
 
     async def run(
-        self, user, persona, target: Route, *, protected, visible, perspective, authorized, revision
+        self,
+        user,
+        persona,
+        target: Route,
+        *,
+        protected,
+        visible,
+        perspective,
+        authorized,
+        revision,
+        turn: TurnExecutionBudget | None = None,
     ) -> EvidenceContext:
         result = EvidenceContext(external=target.kind in EXTERNAL, verified=target.verified)
         _, zone = await self.store.tool_preferences(user)
@@ -446,6 +467,7 @@ class AgentRuntime:
                 max_tokens=180,
                 purpose="web_retrieval",
                 model=self.native_model,
+                turn=turn,
                 tools=[{"type": "deepseek_web_search"}],
                 input_reserve=self.settings.agent_native_input_reserve,
             )
@@ -706,7 +728,15 @@ class AgentRuntime:
                     and allowed_external(target.raw, protected)
                 ):
                     await self.plan(
-                        user, target, ctx, registry, result, invoke, authorized, revision
+                        user,
+                        target,
+                        ctx,
+                        registry,
+                        result,
+                        invoke,
+                        authorized,
+                        revision,
+                        turn=turn,
                     )
         except TimeoutError:
             result.results.append((target.kind, Result(error="turn_timeout")))
@@ -741,6 +771,8 @@ class AgentRuntime:
         authorized,
         revision,
         options,
+        *,
+        turn: TurnExecutionBudget | None = None,
     ):
         assert self.pi_runtime is not None
         model_name = getattr(self.budget.model, "name", "model")
@@ -789,6 +821,7 @@ class AgentRuntime:
                 purpose="tool_plan",
                 tools=openai_tools,
                 snapshot=snapshot,
+                turn=turn,
             )
             transcript.record(response)
             evidence.model_calls += 1
@@ -826,6 +859,7 @@ class AgentRuntime:
                 max_model_calls=max(1, self.settings.agent_model_loops),
                 max_tool_calls=max(1, ctx.remaining),
                 max_tokens=384,
+                configured_runtime=getattr(self, "runtime_mode", "pi"),
             )
         finally:
             transcript.close()
@@ -836,7 +870,19 @@ class AgentRuntime:
         )
         return outcome
 
-    async def plan(self, user, target, ctx, registry, evidence, invoke, authorized, revision):
+    async def plan(
+        self,
+        user,
+        target,
+        ctx,
+        registry,
+        evidence,
+        invoke,
+        authorized,
+        revision,
+        *,
+        turn: TurnExecutionBudget | None = None,
+    ):
         capabilities = getattr(self.budget.model, "capabilities", None)
         if capabilities and not capabilities.function_calling:
             return
@@ -849,6 +895,7 @@ class AgentRuntime:
         )
         if not options:
             return
+        fallback_reason: str | None = None
         if self.runtime_mode == "pi":
             if self.pi_runtime is None or not self.pi_runtime.available:
                 if (
@@ -861,6 +908,7 @@ class AgentRuntime:
                 ):
                     return
                 evidence.fallback = True
+                fallback_reason = "startup"
                 log.info("pi_plan_fallback", extra={"reason": "startup"})
             else:
                 try:
@@ -874,6 +922,7 @@ class AgentRuntime:
                         authorized,
                         revision,
                         options,
+                        turn=turn,
                     )
                 except PiUnavailable as error:
                     log.warning("pi_plan_unavailable", extra={"error_type": type(error).__name__})
@@ -887,6 +936,7 @@ class AgentRuntime:
                     ):
                         return
                     evidence.fallback = True
+                    fallback_reason = "startup"
                     log.info("pi_plan_fallback", extra={"reason": "startup"})
                 except PiLimitError:
                     return
@@ -904,6 +954,7 @@ class AgentRuntime:
                     if not safe_fallback:
                         return
                     evidence.fallback = True
+                    fallback_reason = outcome.failure_stage or "startup"
                     log.info("pi_plan_fallback", extra={"reason": outcome.failure_stage})
         messages = [
             {
@@ -934,6 +985,7 @@ class AgentRuntime:
                     max_tokens=384,
                     purpose="tool_plan",
                     tools=[registry.tools[name].specification() for name in sorted(options)],
+                    turn=turn,
                 )
             except (BudgetExceeded, ModelUnavailable):
                 log.info("agent_plan_fallback")
@@ -985,6 +1037,20 @@ class AgentRuntime:
                         "content": json.dumps(data.packet(), ensure_ascii=False),
                     }
                 )
+        if (
+            fallback_reason
+            and self.pi_runtime is not None
+            and hasattr(self.pi_runtime, "record_legacy")
+        ):
+            self.pi_runtime.record_legacy(
+                run_id=ctx.request_id,
+                reason=fallback_reason,
+                model_attempts=evidence.model_attempt_count,
+                tool_attempts=evidence.tool_attempt_count,
+                tool_success_count=evidence.tool_success_count,
+                input_tokens=evidence.extra_input,
+                output_tokens=evidence.extra_output,
+            )
         log.info("agent_plan_complete")
 
     async def command(self, user, persona, command, arg, admin):

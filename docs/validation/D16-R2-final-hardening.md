@@ -31,7 +31,7 @@
 ## S204 整轮预算
 
 - 保留 ModelBudget 三层预算；Pi 模型请求仍经 `AgentRuntime.model_request`；工具规划调用上限沿用 `AGENT_MODEL_LOOPS`，最终人格回复仍由 TurnBudget/ModelBudget 校验；回退不重置额度的逻辑保持。
-- **限制**：本轮没有新增独立的“最终回复预留”计数器，也没有改变用户/渠道/全局每日金额上限；真实统一预算 A/B 仍待验证。现有预算测试继续通过。
+- R2 当时未新增独立的“最终回复预留”计数器；**该限制已由 D16-R3 的 `TurnExecutionBudget` 实现**（见 R3 验收）。每日金额上限仍未改变，真实统一预算 A/B 仍待验证。
 
 ## S205 真实集成
 
@@ -44,5 +44,6 @@
 ## S206 文档与验证
 
 - 更新 D16 设计/验收、PROGRESS、TEST_REPORT 和本文件。
-- 最终验证：Python **460 passed, 2 skipped**；Pi Bridge **28 passed**；Pi Worker **20 passed**；RuntimeControl **19 passed**；ProviderTranscript **20 passed**；Playwright RuntimePanel **4 passed**；Ruff、Worker typecheck、Vue typecheck、Vite build 通过。
+- R2 当时最终验证：Python **460 passed, 2 skipped**；Pi Bridge **28 passed**；Pi Worker **20 passed**；RuntimeControl **19 passed**；ProviderTranscript **20 passed**；Playwright RuntimePanel **4 passed**；Ruff、Worker typecheck、Vue typecheck、Vite build 通过。
 - 真实 Provider、真实网页、手机送达和真实付费 A/B 未执行；Pi 默认未启用，生产仍为 Legacy。
+- 后续 R3 新增整轮预算与更多握手/集成测试；当前全量见 [D16-R3 验收](D16-R3-release-readiness.md)。
