@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +111,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
     from bigfatfish.unified.model_control import ModelControl
 
     settings = Settings(_env_file=args.env_file)
+    isolated = Path(tempfile.mkdtemp(prefix="d16-paid-acceptance-"))
     if args.profile and settings.model_provider != args.profile:
         # A profile assertion is checked after ModelControl resolves the active
         # profile; do not force a selector here.
@@ -125,22 +127,32 @@ async def _run_paid(args: argparse.Namespace) -> int:
             "agent_turn_final_reserved_requests": 1,
             "agent_model_loops": 3,
             "agent_tool_calls": 4,
-            "global_daily_requests": min(settings.global_daily_requests, args.max_requests),
-            "user_daily_requests": min(settings.user_daily_requests, args.max_requests),
-            "global_daily_cost_micros": min(
-                settings.global_daily_cost_micros or args.max_paid_micros, args.max_paid_micros
-            ),
+            "global_daily_requests": args.max_requests,
+            "user_daily_requests": args.max_requests,
+            "global_daily_cost_micros": args.max_paid_micros,
+            "data_dir": isolated,
+            "persona_dir": None,
+            "plot_dir": None,
+            "reply_delivery_file": isolated / "reply-delivery.json",
+            "sillytavern_url": "",
+            "sillytavern_chromium": None,
+            "agent_web_enabled": True,
         }
     )
     async with httpx.AsyncClient(trust_env=False, timeout=120) as http:
         control = ModelControl(settings, http)
-        if args.profile and control.active != args.profile:
+        selected_profile = args.profile or control.active
+        if selected_profile not in control.profiles:
             print(
-                f"paid_execution=refused: active profile is {control.active}, expected {args.profile}",
+                f"paid_execution=refused: profile {selected_profile} has no usable provider",
                 file=sys.stderr,
             )
             return 2
-        model = control.model
+        # Selecting an existing profile for this isolated acceptance run does
+        # not modify the production model selection file.
+        model = control.profiles[selected_profile]
+        print("active_profile=", control.active)
+        print("acceptance_profile=", selected_profile)
         provider = getattr(getattr(model, "identity", None), "provider_id", None)
         if args.expect_provider and provider != args.expect_provider:
             print(
@@ -152,7 +164,6 @@ async def _run_paid(args: argparse.Namespace) -> int:
         capabilities = getattr(model, "capabilities", None)
         expected_scenarios = args.scenario or list(SCENARIOS)
         print("mode=paid")
-        print("active_profile=", control.active)
         print("provider=", provider)
         print("model=", getattr(model, "name", "<unknown>"))
         print("rates_configured=", bool(rates and rates.input > 0 and rates.output > 0))
@@ -166,6 +177,9 @@ async def _run_paid(args: argparse.Namespace) -> int:
             await store.register(user)
             await store.set_state(user, "allowed")
             await store.consent(user)
+            scope = getattr(model, "consent_scope", None)
+            if scope:
+                await store.grant_model_consent(user, scope)
             bot = Bot(settings, store, model)
             records: list[dict[str, Any]] = []
 
@@ -224,6 +238,12 @@ async def _run_paid(args: argparse.Namespace) -> int:
                                 "cost_micros_delta": max(0, after_cost - before_cost),
                                 "tool_calls": last.tool_calls if last else 0,
                                 "model_calls": last.model_calls if last else 0,
+                                "tool_success_count": last.tool_success_count if last else 0,
+                                "tool_names": [
+                                    event.get("toolName")
+                                    for event in (last.events if last else ())
+                                    if event.get("type") == "tool_execution_start"
+                                ],
                                 "executed_runtime": last.executed_runtime if last else None,
                                 "fallback": last.fallback if last else False,
                             }

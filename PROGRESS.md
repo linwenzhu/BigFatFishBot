@@ -4,7 +4,7 @@
 
 - 固定 Pi Agent Core / AI **1.8.0**（MIT，Node ≥22.19）；新增常驻 Node Worker、Python 双向 JSON-RPC Bridge、Model/Tool Gateway、Runtime 选择与 Legacy/Pi 切换。
 - Pi 只替换 `Route.plan` 的工具规划循环；普通闲聊、确定性工具、SillyTavern/Legacy 人格、D15 Provider、预算、记忆、权限、渠道均不变。
-- 默认 Legacy，未启用 Pi，未部署生产。离线新增 Pi Worker 20 项、Bridge 31 项、Python Runtime/管理测试；全量 515 passed / 2 skipped。
+- 默认 Legacy，未启用 Pi，未部署生产。离线新增 Pi Worker 20 项、Bridge 32 项、Python Runtime/管理测试；全量 516 passed / 2 skipped。
 - 真实 Provider/付费对照、真实网页、浏览器 RuntimePanel、手机送达待独立验收。[调研](docs/research/R14-pi-agent-runtime.md) · [设计](docs/design/D16-pi-agent-runtime.md) · [验收](docs/validation/D16-pi-agent-runtime.md)
 
 ## D15 模型供应商与时间感知合并

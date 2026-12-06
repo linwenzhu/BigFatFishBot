@@ -581,3 +581,19 @@ async def test_health_existing_rejects_a_changed_generation(bridge: PiBridge):
     with pytest.raises(WorkerExited):
         await bridge.health_existing(old.pid, old.restarts)
     assert bridge.status().pid == new.pid
+
+
+async def test_health_existing_timeout_is_typed_and_cleans_pending(bridge: PiBridge, monkeypatch):
+    await bridge.initialize()
+    status = bridge.status()
+
+    async def hung_send(*args, **kwargs):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(bridge, "_send", hung_send)
+    with pytest.raises(BridgeTimeout):
+        await bridge.health_existing(status.pid, status.restarts, timeout=0.02)
+    assert bridge.status().pending == 0
+    assert bridge.status().running is True
+    assert bridge.status().restarts == 0
+    assert bridge._pending == {}

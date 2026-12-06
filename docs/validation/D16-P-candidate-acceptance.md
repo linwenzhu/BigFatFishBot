@@ -8,6 +8,12 @@
 - Worker 采用 `npm ci` + `npm run typecheck` + `npm test`；没有 build 命令，不依赖 `dist`；Pi Agent Core/AI 固定 1.8.0。
 - 回退：停止使用 Pi 不等于立即结束空闲 Worker；Core 正常关闭必须回收全部 Worker、pending RPC 和 callback task。已更新 [发布回滚文档](../deployment/D16-release-and-rollback.md)。
 
+### S221 健康超时与 watcher
+
+- `health_existing` 将 `asyncio.wait_for` 的 `TimeoutError` 转为 `BridgeTimeout`，清理 pending，不调用 `_ensure_ready`。
+- 新增 `test_health_existing_timeout_is_typed_and_cleans_pending`：真实存活 Worker 上模拟不响应，断言 typed timeout、pending=0、无重启。
+- Agent 授权 watcher 捕获 `authorized()` 异常并取消 Agent，不再静默失效。
+
 ## S222 SillyTavern 离线集成
 
 新增 [test_pi_sillytavern_evidence.py](../../tests/test_pi_sillytavern_evidence.py)：
@@ -78,7 +84,7 @@
 ## S226 发布前验收
 
 - 候选环境：已准备，未部署。
-- Python 全量：**515 passed, 2 skipped**。
+- Python 全量：**516 passed, 2 skipped**。
 - Pi Worker：20 passed；TypeScript 通过。
 - Pi Bridge：31 passed；RuntimeControl：20 passed；ProviderTranscript：20 passed；TurnExecutionBudget：14 passed。
 - Playwright：**11 passed**（6 mock admin + 1 real-backend + 4 mock Runtime）。
@@ -88,3 +94,41 @@
 ## 发布批准状态
 
 **未批准生产发布。** 需先完成 S225 真实模型矩阵、双渠道手机验收，并处理生产 launchd PATH/Worker 安装；本轮不部署。
+
+## 真实模型验收执行记录（用户批准 1 USD）
+
+用户在本轮明确批准：AIHubMix Mistral 验收总费用硬上限 `1000000` microUSD，最多 20 次请求，仅隔离候选、合成输入，不部署生产。实际执行使用既有 profile `mistral-large-3`（provider `aihubmix`），不修改生产模型选择文件（生产 active 仍为 Kimi）。未打印 API Key。
+
+### 已执行
+
+| 场景 | 请求 | 输入/输出 Token | 估算费用 | Tool 结果 |
+|---|---:|---:|---:|---|
+| A 普通聊天（不进入 Pi） | 1 | 592 / 11 | 313 micro | 未启动 Pi |
+| B calculator | 2 | 1,443 / 127 | 2,279 micro | `calculator` 1 次成功 |
+| C calculator + datetime | 3 | 2,102 / 275 | 1,464 micro | `calculator`、`datetime` 各 1 次成功 |
+
+- 实际执行 Runtime：A 为 Legacy；B/C 为 Pi，configured=pi、executed=pi、fallback=false。
+- 实测合计：**6 次请求**、输入 **4,137**、输出 **413**、估算 **4,056 microUSD**（约 0.0041 USD），远低于 1 USD 上限。
+- 工具名称与成功次数来自真实 `PiRunResult` 事件；最终回复均成功。
+- 供应商可能按不同口径计费，以上为本项目费率估算，不是供应商账单。
+
+### 未执行（不得标记通过）
+
+- D：实际 web_search 与来源处理未执行；需要单独确认搜索 Provider 和费用。
+- E：工具错误/整轮预算真实付费场景未执行；由离线 Fake Provider 预算测试覆盖。
+- F：真实 SillyTavern 浏览器 PromptManager 未执行；Pi 证据进入 ST 的离线集成已通过。
+- 真实手机 QQ/微信送达、生产 launchd 切换、S226 状态迁移/回滚演练未执行。
+
+### 真实模型执行器
+
+`scripts/d16_pi_provider_acceptance.py` 已支持：
+
+- 默认 dry-run，不导入 Provider/HTTP/密钥层。
+- `--approve-paid` + 正数 `--max-paid-micros` + 正数 `--max-requests` + 存在 `--env-file` 才允许真实调用。
+- 使用现有 ModelControl/ModelBudget/Bot/AgentRuntime/真实 Pi Worker/Executor；选择既有 profile 不修改生产选择文件。
+- 达到请求/费用上限停止，失败不返还，报告请求/Token/费用/工具/Runtime/fallback。
+- 拒绝无可信费率、无 Worker/Node 或超出总额的配置。
+
+### 发布批准状态
+
+仍为 **未批准生产部署**：真实 D/E/F、手机验收、生产迁移/回滚演练尚未完成；生产当前 Legacy，未部署候选。

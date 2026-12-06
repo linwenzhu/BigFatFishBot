@@ -941,7 +941,11 @@ class Bot:
 
             async def watch_agent() -> None:
                 while not agent_task.done():
-                    if not await authorized():
+                    try:
+                        permitted = await authorized()
+                    except Exception:
+                        permitted = False
+                    if not permitted:
                         cancellation.set()
                         agent_task.cancel()
                         return

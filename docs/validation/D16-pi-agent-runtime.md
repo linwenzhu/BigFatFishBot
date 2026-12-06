@@ -33,7 +33,7 @@
 
 | 项 | 结果 |
 |---|---|
-| Python 全量 | **515 passed, 2 skipped** |
+| Python 全量 | **516 passed, 2 skipped** |
 | Pi Bridge 专项 | **31 passed** |
 | Pi Worker 专项 | **20 passed** |
 | Worker TypeScript | `tsc --noEmit` 通过 |

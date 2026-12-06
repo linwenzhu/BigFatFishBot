@@ -650,6 +650,12 @@ class PiBridge:
                 expected_generation=expected_generation,
             )
             result = await asyncio.wait_for(future, effective_timeout)
+        except TimeoutError as exc:
+            self._pending.pop(request_id, None)
+            self._pending_methods.pop(request_id, None)
+            if not future.done():
+                future.cancel()
+            raise BridgeTimeout("worker.health timed out") from exc
         except BaseException:
             self._pending.pop(request_id, None)
             self._pending_methods.pop(request_id, None)
