@@ -32,3 +32,13 @@
 4. 现有预算以保守 Token 估算预留。缺用量保留预留，费用估算用于应用限额及对账。生产集中切换与回退见 [开发和运维指南](../design/D15-provider-development.md)。
 
 [研究与源码路径](../research/R13-model-provider-architecture.md) · [设计](../design/D15-provider-architecture.md)
+
+## 生产整合与发布（DSH，2026-12-06）
+
+- 生产基线为时间感知热修 `2872f14`；Codex 分支 `385b637` 已合并该基线。部署分支追加 `e36119c`，仅修正仓库 VERA v11 源卡的 `profile.identity.version` 10→11（测试基线；生产角色 v13 未改）。
+- 本机全量：**364 passed, 2 skipped**；Ruff lint/format 通过；`npm ci` + `vite build` 通过。
+- 生产 `core.env` 下 `ModelControl` 的 active 为 `deepseek`，模型 `deepseek-flash`，费率 300,000 / 1,200,000 微美元每百万 Token；无需新增环境变量。`validate_active` 在 QQ 300k 金额上限下通过。
+- 两端生产 DB 副本执行新代码：新增 `d14_model_labels`、`d15_model_usage`、`model_consent`，`turns` 数量不变（QQ 47、微信 49）。
+- 生产发布 `e36119c0…`：原地更新 app/src、重装包、替换 web/dist、更新 release；重启 Core/QQ/iLink。管理台 release 一致，双渠道在线、积压 0，VERA v13 正常。
+- 模型面板：active=deepseek、key/budget ready；Kimi 未配置；`can_switch=false`。限流保持 QQ `[500,1M,300k]`、微信 `[2500,5M,0]`。
+- 回滚：恢复 `state/backups/pre-provider-20261206-155057/` 的 app/src、site-packages、web/dist、services/dual 后重启 Core；新增表可保留。真实模型、Mistral/Kimi 账户和手机送达仍未验证。
