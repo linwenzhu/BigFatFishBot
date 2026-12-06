@@ -1,5 +1,11 @@
 import { test, expect } from '@playwright/test'
 
+/*
+ * Frontend contract tests: every case below intercepts /v2/admin/runtime with
+ * page.route. They do not talk to the real backend. The real RuntimeControl
+ * switch/handshake case lives in admin.spec.ts and boots start_candidate.py.
+ */
+
 const session = { csrf: 'runtime-panel-synthetic-session' }
 const overview = { ready: true, tasks: [], channels: {} }
 
@@ -43,6 +49,8 @@ function runtimeFixture(activeRuns: number) {
             {
               run_id: 'turn-def456', status: 'timeout', stop_reason: 'timeout',
               error_category: 'timeout', model_calls: 1, tool_calls: 0, elapsed_ms: 9000,
+              configured_runtime: 'pi', executed_runtime: 'legacy', fallback: true,
+              fallback_reason: 'timeout',
               events: [{
                 type: 'error', error_category: 'timeout',
                 raw_error: 'Error: leaked secret text', message: '绝密消息内容',
@@ -74,6 +82,7 @@ test('Runtime 面板显示配置/生效与指标，事件轨迹只含脱敏元�
 
   const qq = page.getByTestId('runtime-service-qq')
   await expect(qq.getByTestId('runtime-fallback-qq')).toBeVisible()
+  await expect(qq.getByText('原因：Worker 不可用', { exact: true })).toBeVisible()
   await expect(qq.getByText('1.8.0', { exact: true })).toBeVisible()
   await expect(qq.getByText('正常', { exact: true })).toBeVisible()
   await expect(qq.getByText('1 / 2', { exact: true })).toBeVisible()
@@ -96,6 +105,11 @@ test('Runtime 面板显示配置/生效与指标，事件轨迹只含脱敏元�
   ]) {
     await expect(page.getByText(secret, { exact: false })).toHaveCount(0)
   }
+
+  const summaries = qq.locator('details.runtime-run summary')
+  await expect(summaries.first()).toContainText('Pi')
+  await expect(summaries.nth(1)).toContainText('回退')
+  await expect(summaries.nth(1)).toContainText('Legacy')
 
   const before = calls
   activeRuns = 0

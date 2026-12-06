@@ -1,8 +1,55 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type APIRequestContext } from '@playwright/test'
+import { spawn } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 
 const adminUser = 'uiadmin'
 const adminPassword = 'PlaywrightAdminPassword2026'
+const realOrigin = 'http://127.0.0.1:18735'
+const channelAuth = { Authorization: 'Bearer ' + 'q'.repeat(48) }
+const e2eAccount = 'e2e-account'
+const e2eSender = 'e2e-sender'
 
+type TaskView = { id: string; state: string; reply_ready: boolean }
+
+async function waitForReply(request: APIRequestContext, id: string): Promise<TaskView> {
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    const response = await request.get(`/v2/tasks/${id}`, { headers: channelAuth })
+    expect(response.ok()).toBeTruthy()
+    const view = (await response.json()) as TaskView
+    if (view.reply_ready) return view
+    if (view.state !== 'pending') throw new Error(`task ${id} left pending without a reply`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  throw new Error(`task ${id} did not become ready`)
+}
+
+async function waitForCompletion(request: APIRequestContext, id: string): Promise<void> {
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    const response = await request.get(`/v2/tasks/${id}`, { headers: channelAuth })
+    expect(response.ok()).toBeTruthy()
+    const view = (await response.json()) as TaskView
+    if (view.state !== 'pending') return
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  throw new Error(`task ${id} did not complete`)
+}
+
+async function claimAndReceipt(request: APIRequestContext, id: string): Promise<void> {
+  const claim = await request.post(`/v2/tasks/${id}/reply`, { headers: channelAuth })
+  if (claim.status() === 204) return
+  expect(claim.status()).toBe(200)
+  const reply = (await claim.json()) as { id: string }
+  const receipt = await request.post(`/v2/tasks/${id}/receipt`, {
+    headers: channelAuth,
+    data: { reply_id: reply.id, outcome: 'accepted' },
+  })
+  expect(receipt.status()).toBe(204)
+}
+
+// Mocked frontend contract: every admin API used by this case is intercepted.
 test('模型页验证目录、确认双端切换并显示用量', async ({ page }) => {
   let active = 'deepseek'
   let catalog = false
@@ -46,6 +93,8 @@ test('模型页验证目录、确认双端切换并显示用量', async ({ page 
   await expect(page.getByText('当前模型配置 kimi')).toBeVisible()
 })
 
+// The cases below run against the real start_candidate backend on :18734;
+// the final case boots an isolated real candidate on :18735.
 test('管理台真实登录、审批、脱敏审计与退出', async ({ page, request }, info) => {
   expect((await request.get('/v2/admin/overview')).status()).toBe(401)
   expect((await request.get('/v2/admin/overview', {
@@ -183,4 +232,201 @@ test('质量列表脱敏、详情受控以及审计导出', async ({ page, reque
   expect((await download).suggestedFilename()).toBe('bigfatfish-quality.jsonl')
   await page.getByRole('link', { name: '操作日志' }).click()
   await expect(page.getByRole('cell', { name: 'quality_export', exact: true })).toBeVisible()
+})
+
+/*
+ * This is the only case in this suite that talks to the real candidate API.
+ * It boots its own start_candidate.py process on 127.0.0.1:18735 so the real
+ * login, session cookie, CSRF gate, RuntimeControl switch, Pi handshake and
+ * task queue are not mixed with the mocked cases above. No page.route mock is
+ * used anywhere below, and no network/production service is contacted.
+ */
+test('真实后端：Runtime 切换、忙碌拒绝、握手失败保留配置与持久会话', async ({ browser }) => {
+  test.setTimeout(180_000)
+  const python = fileURLToPath(new URL('../../.venv/bin/python', import.meta.url))
+  const webRoot = fileURLToPath(new URL('..', import.meta.url))
+  const candidate = fileURLToPath(new URL('./start_candidate.py', import.meta.url))
+  const server = spawn(python, [candidate], {
+    cwd: webRoot,
+    env: { ...process.env, BFF_E2E_PORT: '18735' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let logs = ''
+  const workerPids: number[] = []
+  server.stdout?.on('data', chunk => { logs += String(chunk) })
+  server.stderr?.on('data', chunk => { logs += String(chunk) })
+
+  try {
+    const deadline = Date.now() + 30_000
+    let healthy = false
+    while (Date.now() < deadline) {
+      if (server.exitCode !== null) throw new Error('candidate server exited:\n' + logs)
+      try {
+        if ((await fetch(realOrigin + '/health')).ok) {
+          healthy = true
+          break
+        }
+      } catch {
+        // The candidate is still starting.
+      }
+      await delay(100)
+    }
+    if (!healthy) throw new Error('candidate server did not become healthy:\n' + logs)
+
+    const context = await browser.newContext({ baseURL: realOrigin })
+    const page = await context.newPage()
+    try {
+      const anonymous = await browser.newContext()
+      const anonymousPage = await anonymous.newPage()
+      await anonymousPage.goto(realOrigin + '/admin/#/runtime')
+      await expect(anonymousPage.getByLabel('用户名')).toBeVisible()
+      await expect(anonymousPage.getByRole('button', { name: '登录', exact: true })).toBeVisible()
+      await anonymous.close()
+
+      expect(
+        (await page.request.post('/__e2e__/pi-worker', { data: { mode: 'fail' } })).ok(),
+      ).toBeTruthy()
+      await page.goto('/admin/')
+      await page.getByLabel('用户名').fill(adminUser)
+      await page.getByLabel('密码').fill(adminPassword)
+      await page.getByRole('button', { name: '登录', exact: true }).click()
+      await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
+
+      // The real HttpOnly session cookie survives a reload.
+      await page.reload()
+      await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
+      const session = await page.request.get('/v2/admin/session')
+      expect(session.ok()).toBeTruthy()
+      const { csrf } = (await session.json()) as { csrf: string }
+      expect(csrf.length).toBeGreaterThan(16)
+
+      // A high-risk operation without the CSRF token is rejected by the real API.
+      const forged = await page.request.post('/v2/admin/operations', {
+        headers: { Origin: realOrigin },
+        data: { action: 'runtime_switch', runtime: 'pi', confirmation: 'forged-nonce' },
+      })
+      expect(forged.status()).toBe(403)
+
+      await page.goto('/admin/#/runtime')
+      await expect(page.getByTestId('effective-runtime')).toHaveText('Legacy Runtime')
+
+      const initial = (await (await page.request.get('/v2/admin/runtime')).json()) as {
+        services: Record<string, { worker_available: boolean }>
+      }
+      test.skip(
+        !Object.values(initial.services).length
+          || Object.values(initial.services).some(service => service.worker_available !== true),
+        'candidate Pi worker dependencies are unavailable',
+      )
+
+      // A failed handshake must be rejected and must not be persisted.
+      await page.getByRole('button', { name: '切换到 Pi', exact: true }).click()
+      await expect(page.getByRole('dialog')).toContainText('确认将全部渠道切换到 Pi Runtime')
+      await page.getByRole('button', { name: '确认切换', exact: true }).click()
+      await expect(page.locator('.el-alert').filter({ hasText: /Pi Runtime/ })).toBeVisible()
+      await expect(page.getByTestId('effective-runtime')).toHaveText('Legacy Runtime')
+      let runtime = (await (await page.request.get('/v2/admin/runtime')).json()) as {
+        configured_runtime: string
+        effective_runtime: string
+        services: Record<string, { pi: { health: string; pid: number; sdk_version: string } }>
+      }
+      expect(runtime.configured_runtime).toBe('legacy')
+      expect(runtime.effective_runtime).toBe('legacy')
+
+      // The real pinned Pi worker now completes the handshake for both channels.
+      expect(
+        (await page.request.post('/__e2e__/pi-worker', { data: { mode: 'ok' } })).ok(),
+      ).toBeTruthy()
+      await page.getByRole('button', { name: '切换到 Pi', exact: true }).click()
+      await page.getByRole('button', { name: '确认切换', exact: true }).click()
+      await expect(page.getByText('已切换到 Pi Runtime', { exact: true })).toBeVisible()
+      await expect(page.getByTestId('configured-runtime')).toHaveText('Pi Agent Core')
+      await expect(page.getByTestId('effective-runtime')).toHaveText('Pi Agent Core')
+      for (const channel of ['qq', 'ilink']) {
+        const card = page.getByTestId(`runtime-service-${channel}`)
+        await expect(card.getByText('1.8.0', { exact: true })).toBeVisible()
+        await expect(card.getByText('正常', { exact: true })).toBeVisible()
+      }
+      runtime = (await (await page.request.get('/v2/admin/runtime')).json()) as typeof runtime
+      expect(runtime.configured_runtime).toBe('pi')
+      expect(runtime.effective_runtime).toBe('pi')
+      const channelPids: number[] = []
+      for (const channel of ['qq', 'ilink']) {
+        const status = runtime.services[channel].pi
+        expect(status.health).toBe('ready')
+        expect(status.pid).toBeGreaterThan(0)
+        expect(status.sdk_version).toBe('1.8.0')
+        channelPids.push(status.pid)
+      }
+      expect(new Set(channelPids).size).toBe(2)
+      workerPids.push(...channelPids)
+
+      // The persisted selection and the browser session both survive reload.
+      await page.reload()
+      await expect(page.getByTestId('configured-runtime')).toHaveText('Pi Agent Core')
+      await expect(page.getByTestId('effective-runtime')).toHaveText('Pi Agent Core')
+      await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0)
+
+      // Leave one real task waiting for its adapter receipt; a switch is busy.
+      const submitted = await page.request.post('/v2/messages', {
+        headers: channelAuth,
+        data: {
+          account: e2eAccount,
+          sender: e2eSender,
+          message_id: 'e2e-busy-' + Date.now().toString(36),
+          text: '你好',
+        },
+      })
+      expect(submitted.status()).toBe(202)
+      const job = (await submitted.json()) as TaskView
+      await waitForReply(page.request, job.id)
+
+      await page.getByRole('button', { name: '回退 Legacy', exact: true }).click()
+      await page.getByRole('button', { name: '确认回退', exact: true }).click()
+      await expect(page.locator('.el-alert').filter({ hasText: '渠道仍有任务' })).toBeVisible()
+      await expect(page.getByTestId('effective-runtime')).toHaveText('Pi Agent Core')
+      runtime = (await (await page.request.get('/v2/admin/runtime')).json()) as typeof runtime
+      expect(runtime.configured_runtime).toBe('pi')
+      expect(runtime.effective_runtime).toBe('pi')
+
+      // Acknowledge the reply like a real adapter, then the switch can proceed.
+      await claimAndReceipt(page.request, job.id)
+      await waitForCompletion(page.request, job.id)
+      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: '回退 Legacy', exact: true }).click()
+      await page.getByRole('button', { name: '确认回退', exact: true }).click()
+      await expect(page.getByText('已回退到 Legacy Runtime', { exact: true })).toBeVisible()
+      await expect(page.getByTestId('effective-runtime')).toHaveText('Legacy Runtime')
+      runtime = (await (await page.request.get('/v2/admin/runtime')).json()) as typeof runtime
+      expect(runtime.configured_runtime).toBe('legacy')
+      expect(runtime.effective_runtime).toBe('legacy')
+    } finally {
+      await context.close()
+    }
+  } finally {
+    if (server.exitCode === null) {
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(() => {
+          server.kill('SIGKILL')
+          resolve()
+        }, 15_000)
+        server.once('exit', () => {
+          clearTimeout(timer)
+          resolve()
+        })
+        server.kill('SIGTERM')
+      })
+    }
+    // Core close must stop both channel-owned Pi workers; a surviving PID is a leak.
+    for (const pid of workerPids) {
+      await expect.poll(() => {
+        try {
+          process.kill(pid, 0)
+          return true
+        } catch {
+          return false
+        }
+      }).toBe(false)
+    }
+  }
 })

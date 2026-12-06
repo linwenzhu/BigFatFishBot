@@ -3,11 +3,15 @@
 import asyncio
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
 
 from bigfatfish.files import atomic_write
 from bigfatfish.store import Store, fingerprint
@@ -20,7 +24,11 @@ async def seed(db: Path, channel: str):
         if channel == "ilink":
             await store.register(fingerprint("ui-fixture", channel, "friend-a")[:32])
             return
-        pilot = fingerprint("ui-fixture", channel, "pilot")[:32]
+        pilot = (
+            fingerprint(channel, "e2e-account", "e2e-sender")[:32]
+            if channel == "qq"
+            else fingerprint("ui-fixture", channel, "pilot")[:32]
+        )
         await store.register(pilot)
         await store.set_state(pilot, "allowed")
         await store.consent(pilot)
@@ -47,6 +55,28 @@ async def seed(db: Path, channel: str):
                 [6],
             ),
         )
+
+
+def install_pi_mode(app, control: Path) -> None:
+    """Add a candidate-only switch for the deterministic Pi handshake test.
+
+    The endpoint exists only in this Playwright entry point. It writes the
+    fake-worker mode consumed by ``pi_worker_e2e.mjs``; no production module
+    imports or exposes it.
+    """
+
+    @app.post("/__e2e__/pi-worker")
+    async def pi_worker_mode(request: Request):
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+        mode = payload.get("mode") if isinstance(payload, dict) else None
+        if mode not in {"ok", "fail"}:
+            return JSONResponse({"detail": "mode must be ok or fail"}, status_code=422)
+        control.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(control, json.dumps({"mode": mode}))
+        return {"mode": mode}
 
 
 with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
@@ -78,6 +108,27 @@ with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
         root / "admin-auth.json",
         AdminCredentials.create("uiadmin", "PlaywrightAdminPassword2026"),
     )
+    # Candidate-only Pi wiring: use the real pinned worker by default, with a
+    # deterministic failing handshake for the preserve-config test. Production
+    # settings are untouched; this env exists only inside the Playwright server.
+    repo = Path(__file__).resolve().parents[2]
+    worker = Path(__file__).with_name("pi_worker_e2e.mjs").resolve()
+    real_worker = repo / "runtimes/pi/src/main.ts"
+    pi_dependency = repo / "runtimes/pi/node_modules/@earendil-works/pi-agent-core/package.json"
+    control = Path(__file__).resolve().parent.parent / "test-results/pi-worker-control.json"
+    control.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(control, '{"mode":"ok"}')
+    node = shutil.which("node")
+    pi_usable = bool(
+        node and worker.is_file() and real_worker.is_file() and pi_dependency.is_file()
+    )
+    os.environ["PI_RUNTIME_ENABLED"] = "true" if pi_usable else "false"
+    os.environ["AGENT_RUNTIME"] = "legacy"
+    os.environ["PI_MAX_CONCURRENT_RUNS"] = "2"
+    if pi_usable:
+        os.environ["PI_WORKER_COMMAND"] = str(node)
+        os.environ["PI_WORKER_SCRIPT"] = str(worker)
+    port = os.environ.get("BFF_E2E_PORT", "18734")
     sys.argv = [
         "bigfatfish-v2",
         "core",
@@ -85,10 +136,18 @@ with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
         str(config),
         "--demo",
         "--port",
-        "18734",
+        port,
         "--admin-dist",
         str(Path("dist").resolve()),
     ]
-    from bigfatfish.unified.cli import main
+    import bigfatfish.unified.cli as cli
 
-    main()
+    original_create_app = cli.create_app
+
+    def create_app_with_pi_mode(*args, **kwargs):
+        app = original_create_app(*args, **kwargs)
+        install_pi_mode(app, control)
+        return app
+
+    cli.create_app = create_app_with_pi_mode
+    cli.main()

@@ -39,7 +39,7 @@
 
 ## S211 验证
 
-- Python 全量：**511 passed, 2 skipped**
+- Python 全量：**515 passed, 2 skipped**
 - Pi Worker：**20 passed**
 - Pi Bridge：**31 passed**
 - RuntimeControl：**19 passed**

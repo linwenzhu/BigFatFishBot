@@ -309,7 +309,17 @@ class SequentialPiModel:
         return Completion("结论：106.25。", 10, 2, model_version="sequential-pi-test")
 
 
-async def _submit_and_receipt(tmp_path, model, *, key, text, loops=3):
+async def _submit_and_receipt(
+    tmp_path,
+    model,
+    *,
+    key,
+    text,
+    loops=3,
+    token_limit=None,
+    cost_limit=None,
+    require_reply=True,
+):
     from test_d13_unified_fastapi import KEY, TOKENS, client, create_app, setup_core
     from test_unified_core_v2 import BOT, provision
 
@@ -325,6 +335,8 @@ async def _submit_and_receipt(tmp_path, model, *, key, text, loops=3):
             "agent_timeout": 15,
             "agent_model_loops": loops,
             "agent_tool_calls": 5,
+            **({"conversation_turn_tokens": token_limit} if token_limit is not None else {}),
+            **({"conversation_turn_cost_micros": cost_limit} if cost_limit is not None else {}),
         }
     )
     qq_cm = Store.open(tmp_path / "qq.sqlite3")
@@ -355,6 +367,8 @@ async def _submit_and_receipt(tmp_path, model, *, key, text, loops=3):
                 break
             await asyncio.sleep(0.03)
         assert task
+        if not require_reply:
+            return directory, qq, wx, qq_cm, wx_cm, task
         reply = await q.post(f"/v2/tasks/{task_id}/reply")
         assert reply.status_code == 200
         receipt = await q.post(
@@ -477,6 +491,8 @@ async def test_dual_channel_pi_workers_are_isolated(tmp_path):
         qq_model, wx_model = MarkerModel("qq-marker"), MarkerModel("wx-marker")
         qq_bot, wx_bot = Bot(settings, qq, qq_model), Bot(settings, wx, wx_model)
         try:
+            await qq_bot.memories.remember("qq-user", "default", 1, "qq-private-marker")
+            await wx_bot.memories.remember("wx-user", "default", 1, "wx-private-marker")
             await asyncio.gather(
                 qq_bot.chat("qq-user", "比较两个方案的成本差额 6*7"),
                 wx_bot.chat("wx-user", "比较两个方案的成本差额 6*7"),
@@ -488,6 +504,8 @@ async def test_dual_channel_pi_workers_are_isolated(tmp_path):
             wx_prompts = str(wx_model.calls)
             assert "wx-marker" not in qq_prompts
             assert "qq-marker" not in wx_prompts
+            assert "wx-private-marker" not in qq_prompts
+            assert "qq-private-marker" not in wx_prompts
             assert "6*7" in qq_prompts and "6*7" in wx_prompts
             assert len(await qq.history("qq-user", 10)) == 1
             assert len(await wx.history("wx-user", 10)) == 1
@@ -580,3 +598,86 @@ async def test_consent_withdrawal_between_planning_rounds_stops_second_tool(tmp_
         finally:
             model.release.set()
             await bot.agent.close()
+
+
+async def test_consent_withdrawal_cancels_running_tool(tmp_path, monkeypatch):
+    from test_agent_tools import approved
+
+    from bigfatfish.agent import runtime as runtime_module
+    from bigfatfish.bot import Bot
+
+    started = asyncio.Event()
+
+    async def blocked_tool(args):
+        started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(runtime_module, "calculate", blocked_tool)
+    settings = Settings(
+        _env_file=None,
+        pi_runtime_enabled=True,
+        agent_runtime="pi",
+        agent_tools_enabled=True,
+        pi_worker_script=SCRIPT,
+        agent_timeout=10,
+        agent_model_loops=3,
+        agent_tool_calls=4,
+        agent_turn_total_requests=8,
+        conversation_turn_tokens=1_000_000,
+        conversation_turn_cost_micros=1_000_000,
+    )
+    async with Store.open(":memory:") as db:
+        await approved(db, "a")
+        model = PiFlowModel()
+        bot = Bot(settings, db, model)
+        try:
+            task = asyncio.create_task(bot.chat("a", "比较两个方案的成本差额 125*0.85"))
+            await asyncio.wait_for(started.wait(), 5)
+            await db.set_state("a", "blocked")
+            reply = await asyncio.wait_for(task, 5)
+            assert reply == ""
+            assert len(model.calls) == 1
+            assert await db.history("a", 10) == []
+        finally:
+            await bot.agent.close()
+
+
+async def test_cancelling_one_channel_does_not_stop_the_other(tmp_path):
+    from test_agent_tools import approved
+
+    from bigfatfish.bot import Bot
+
+    settings = Settings(
+        _env_file=None,
+        pi_runtime_enabled=True,
+        agent_runtime="pi",
+        agent_tools_enabled=True,
+        pi_worker_script=SCRIPT,
+        agent_timeout=15,
+        agent_model_loops=3,
+        agent_tool_calls=4,
+        agent_turn_total_requests=8,
+        conversation_turn_tokens=1_000_000,
+        conversation_turn_cost_micros=1_000_000,
+    )
+    async with Store.open(tmp_path / "qq.sqlite3") as qq, Store.open(tmp_path / "wx.sqlite3") as wx:
+        await approved(qq, "qq-user")
+        await approved(wx, "wx-user")
+        qq_model = BlockingPiModel()
+        wx_model = MarkerModel("wx-marker")
+        qq_bot, wx_bot = Bot(settings, qq, qq_model), Bot(settings, wx, wx_model)
+        try:
+            task = asyncio.create_task(qq_bot.chat("qq-user", "比较两个方案的成本差额 125*0.85"))
+            await asyncio.wait_for(qq_model.started.wait(), 5)
+            qq_pid = qq_bot.agent.pi_runtime.status()["pid"]
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            wx_reply = await wx_bot.chat("wx-user", "比较两个方案的成本差额 6*7")
+            assert wx_reply
+            assert wx_bot.agent.pi_runtime.status()["running"] is True
+            assert wx_bot.agent.pi_runtime.status()["pid"] != qq_pid
+        finally:
+            qq_model.release.set()
+            await qq_bot.agent.close()
+            await wx_bot.agent.close()
