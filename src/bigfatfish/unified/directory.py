@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..budget import GlobalModelBudget
+from ..daily_writing.runtime import DailyRuntime
 from .service import Channel, CoreService
 
 
@@ -77,6 +78,7 @@ class CoreDirectory:
         self.primary = self.services.get("qq") or next(iter(self.services.values()))
         self.release = release
         self.model_control = None
+        self.daily = DailyRuntime(self)
 
     def route(self, channel: Channel) -> CoreService:
         return self.services[channel] if self.isolated else self.primary

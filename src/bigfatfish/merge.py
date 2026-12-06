@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import NAMESPACE_OID, uuid5
 
+from .daily_writing.schema import DAILY_TABLES
 from .files import atomic_write, backup_database
 from .store import Store
 
@@ -109,12 +110,14 @@ def counts(connection):
             "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )
     ]
-    if set(tables) - set(ORDER) - V2_OPERATION_TABLES:
+    if set(tables) - set(ORDER) - V2_OPERATION_TABLES - DAILY_TABLES:
         raise ValueError("输入数据库含未知表")
     result = {
         table: connection.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
         for table in tables
     }
+    if any(result.get(name) for name in DAILY_TABLES):
+        raise ValueError("旧人格合并工具不能合并每日创作数据或配置")
     if any(result.get(name) for name in V2_OPERATION_TABLES):
         raise ValueError("旧人格合并工具不能合并含有 V2 运行记录的数据库")
     return result

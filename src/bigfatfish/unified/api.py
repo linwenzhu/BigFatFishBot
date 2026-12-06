@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from ..daily_writing.delivery import Claim, Confirmation, Outbox, Part
 from .admin import install_admin
 from .directory import CoreDirectory
 from .service import (
@@ -52,13 +53,18 @@ def create_app(
             while True:
                 await asyncio.sleep(10)
                 await directory.prune()
+                await directory.daily.maintain()
+                for outbox in directory.daily.outboxes.values():
+                    await outbox.maintain()
 
         maintenance = asyncio.create_task(clean())
+        writing = asyncio.create_task(directory.daily.serve())
         try:
             yield
         finally:
             maintenance.cancel()
-            await asyncio.gather(maintenance, return_exceptions=True)
+            writing.cancel()
+            await asyncio.gather(maintenance, writing, return_exceptions=True)
             await directory.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -121,6 +127,33 @@ def create_app(
         if channel != "qq":
             raise HTTPException(404, "not available")
         return await directory.route(channel).restore_qq(account)
+
+    async def daily_outbox(channel: Annotated[Channel, Depends(authenticate)]):
+        if channel == "ilink":
+            _, config = await directory.daily.control.config()
+            if "ilink" not in config.channels:
+                raise HTTPException(404, "proactive delivery unavailable")
+        return directory.daily.outboxes[channel]
+
+    @app.post("/v2/channel/daily/context")
+    async def daily_context(body: Claim, outbox: Annotated[Outbox, Depends(daily_outbox)]):
+        result = await outbox.contexts(body)
+        return result if result is not None else Response(status_code=204)
+
+    @app.post("/v2/channel/daily/claim")
+    async def daily_claim(body: Claim, outbox: Annotated[Outbox, Depends(daily_outbox)]):
+        result = await outbox.claim(body)
+        return result if result else Response(status_code=204)
+
+    @app.post("/v2/channel/daily/authorize")
+    async def daily_authorize(body: Part, outbox: Annotated[Outbox, Depends(daily_outbox)]):
+        result = await outbox.authorize(body)
+        return result if result else Response(status_code=204)
+
+    @app.post("/v2/channel/daily/receipt", status_code=204, response_class=Response)
+    async def daily_receipt(body: Confirmation, outbox: Annotated[Outbox, Depends(daily_outbox)]):
+        if not await outbox.receipt(body):
+            raise HTTPException(409, "article receipt conflict")
 
     @app.get("/v2/tasks/{job_id}")
     async def status(job: Annotated[Task, Depends(lookup)]) -> TaskView:

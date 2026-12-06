@@ -4,6 +4,7 @@ from pathlib import Path
 
 import aiosqlite
 
+from .daily_writing.schema import DAILY_ADDITIONS, DAILY_SCHEMA
 from .files import backup_database
 from .unified.journal import SCHEMA as TASK_SCHEMA
 
@@ -435,6 +436,25 @@ async def migrate(connection: aiosqlite.Connection, path: Path | str) -> None:
             await connection.execute(statement)
         await connection.execute(MODEL_CONSENT)
         await connection.execute(REVOKE_MODEL_CONSENT)
+        if version == SCHEMA_VERSION and not needs_dialogue and path != ":memory:":
+            async with connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dw_config'"
+            ) as rows:
+                needs_daily = not await rows.fetchone()
+            if needs_daily:
+                source = Path(path)
+                destination = (
+                    source.parent / "backups" / f"pre-daily-writing-{time.time_ns()}.sqlite3"
+                )
+                await asyncio.to_thread(backup_database, source, destination)
+        for statement in DAILY_SCHEMA:
+            await connection.execute(statement)
+        for table, additions in DAILY_ADDITIONS.items():
+            async with connection.execute(f"PRAGMA table_info({table})") as rows:
+                columns = {row[1] for row in await rows.fetchall()}
+            for name, definition in additions.items():
+                if name not in columns:
+                    await connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         await connection.commit()
     except BaseException:
         await connection.rollback()

@@ -4,6 +4,8 @@ import json
 import time
 from uuid import uuid4
 
+from ..daily_writing.storage import capture_inbound, capture_reply
+
 BODY_TTL = 24 * 3600
 KEY_TTL = 7 * 24 * 3600
 
@@ -113,7 +115,7 @@ class Journal:
             (account, int(time.time()) - BODY_TTL, limit),
         )
 
-    async def begin(self, identifiers, persona_id):
+    async def begin(self, identifiers, persona_id, *, daily=None):
         placeholders = ",".join("?" for _ in identifiers)
         async with self.store.transaction():
             async with self.store.db.execute(
@@ -131,6 +133,8 @@ class Journal:
                     "WHERE id IN (" + selection + ")",
                     (ordered[-1], persona_id, int(time.time()), *ordered),
                 )
+                if daily:
+                    await capture_inbound(self.store.db, ordered, **daily)
         return eligible
 
     async def refresh_control(self, identifier, generation, privacy_ack):
@@ -171,7 +175,16 @@ class Journal:
             )
         return await self.parts(identifier)
 
-    async def transition(self, part, before, after, *, local_availability=True):
+    async def transition(self, part, before, after, *, local_availability=True, daily=None):
+        if after == "accepted" and daily:
+            async with self.store.transaction():
+                cursor = await self.store.db.execute(
+                    "UPDATE outbound_parts SET outcome=? WHERE id=? AND outcome=?",
+                    (after, part, before),
+                )
+                if cursor.rowcount:
+                    await capture_reply(self.store.db, part, *daily)
+                return bool(cursor.rowcount)
         guard = ""
         if after == "sending":
             guard = """

@@ -58,6 +58,16 @@ def snapshot(path: Path) -> dict:
             uncommitted = connection.execute(
                 "SELECT count(*) FROM task_commits WHERE committed=0 AND proposal IS NOT NULL"
             ).fetchone()[0]
+        daily_generating = 0
+        daily_in_flight = 0
+        if "dw_jobs" in tables:
+            daily_generating = connection.execute(
+                "SELECT count(*) FROM dw_jobs WHERE status='generating'"
+            ).fetchone()[0]
+        if "dw_parts" in tables:
+            daily_in_flight = connection.execute(
+                "SELECT count(*) FROM dw_parts WHERE outcome IN ('leased','sending')"
+            ).fetchone()[0]
         schema = connection.execute("PRAGMA user_version").fetchone()[0]
         integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
         return {
@@ -67,7 +77,11 @@ def snapshot(path: Path) -> dict:
             "pending": pending,
             "undelivered": undelivered,
             "uncommitted": uncommitted,
-            "empty": pending == 0 and undelivered == 0 and uncommitted == 0,
+            "daily_generating": daily_generating,
+            "daily_in_flight": daily_in_flight,
+            "empty": not any(
+                (pending, undelivered, uncommitted, daily_generating, daily_in_flight)
+            ),
         }
     finally:
         connection.close()

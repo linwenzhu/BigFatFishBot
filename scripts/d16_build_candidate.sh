@@ -36,7 +36,7 @@ uv sync --locked --no-dev
 npm --prefix web ci
 npm --prefix web run build
 npm --prefix runtimes/pi ci
-find . -type f ! -path './.venv/*' ! -path './web/node_modules/*' ! -path './runtimes/pi/node_modules/*' -print0 \
+find . -type f ! -name MANIFEST.sha256 ! -name ARTIFACT.json ! -path './.venv/*' ! -path './web/node_modules/*' ! -path './runtimes/pi/node_modules/*' -print0 \
   | sort -z | xargs -0 shasum -a 256 > MANIFEST.sha256
 printf '{"git_sha":"%s","manifest":"MANIFEST.sha256","built_at":%s}\n' "$sha" "$(date +%s)" > ARTIFACT.json
 chmod -R a-w "$root"

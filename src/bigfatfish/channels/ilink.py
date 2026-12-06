@@ -27,6 +27,7 @@ from ..dispatcher import Dispatcher
 from ..files import atomic_write, read_private
 from ..messages import Message
 from ..unified.channel import SendRejected
+from .ilink_context import CONTEXT_AGE, PROACTIVE, SEND_INTERVAL, ContextCache
 from .ilink_realname import AuthorizationError, authorize_owner
 
 log = logging.getLogger(__name__)
@@ -93,6 +94,12 @@ class Transport:
                     "has_message_id": bool(result.get("message_id")),
                 },
             )
+            if (
+                PROACTIVE.get()
+                and response.is_success
+                and not (type(ret) is int or type(error) is int or result.get("message_id"))
+            ):
+                raise ValueError("ambiguous iLink response")
             if ret or error:
                 raise APIError(ret=result.get("ret", 0), errcode=result.get("errcode", 0))
         if response.is_redirect:
@@ -255,7 +262,7 @@ def login(
     return account
 
 
-def inbound(account: str, client: Client, raw: WeixinMessage) -> Message | None:
+def inbound(account: str, client: Client, raw: WeixinMessage, context=None) -> Message | None:
     if (
         raw.message_type != MessageType.USER
         or raw.group_id
@@ -273,7 +280,10 @@ def inbound(account: str, client: Client, raw: WeixinMessage) -> Message | None:
 
     async def reply(text: str, _: int) -> None:
         try:
-            await asyncio.to_thread(client.send_text, raw.from_user_id, text, raw.context_token)
+            if context is None:
+                await asyncio.to_thread(client.send_text, raw.from_user_id, text, raw.context_token)
+            else:
+                await context.reply(client, raw.from_user_id, text, raw.context_token)
         except APIError:
             raise SendRejected from None
 
@@ -293,7 +303,13 @@ async def pause(stop: asyncio.Event, seconds: float) -> None:
 
 
 async def poll(
-    account: str, client: Client, checkpoint: Path, dispatcher: Dispatcher, stop: asyncio.Event
+    account: str,
+    client: Client,
+    checkpoint: Path,
+    dispatcher: Dispatcher,
+    stop: asyncio.Event,
+    *,
+    context: ContextCache | None = None,
 ) -> None:
     cursor = ""
     with suppress(FileNotFoundError):
@@ -313,6 +329,24 @@ async def poll(
             atomic_write(checkpoint, next_cursor)
             pending.popleft()
 
+    async def deliver():
+        async def send(peer, text, witness):
+            await context.proactive(client, peer, text, witness)
+
+        while not stop.is_set():
+            if context.online and not pending:
+                try:
+                    peers = context.fresh()
+                    approved = await dispatcher.daily_contexts(account, peers)
+                    if approved is not None:
+                        context.revoked(peers, approved)
+                        if context.clock() - context.last_send >= SEND_INTERVAL:
+                            await dispatcher.daily_delivery(account, approved, send)
+                except (httpx.HTTPError, ValueError, TypeError, KeyError):
+                    pass
+            await pause(stop, 2)
+
+    proactive = asyncio.create_task(deliver()) if context else None
     try:
         while not stop.is_set():
             await flush(wait=len(pending) >= 3)
@@ -339,13 +373,17 @@ async def poll(
                 elif not connected:
                     log.info("ilink_poll_connected", extra={"account_alias": checkpoint.name})
                 connected = True
+                if context:
+                    context.online = True
                 if hasattr(dispatcher, "connection"):
                     dispatcher.connection(True, account)
                 failures = 0
                 receipts = []
                 for raw in response.msgs:
-                    message = inbound(account, client, raw)
+                    message = inbound(account, client, raw, context)
                     if message is not None:
+                        if context:
+                            context.observe(raw, message)
                         receipts.append(await dispatcher.submit(message))
                 next_cursor = response.get_updates_buf or cursor
                 if receipts or next_cursor != cursor:
@@ -355,6 +393,8 @@ async def poll(
                 if not response.msgs:
                     await pause(stop, 0.25)
             if failures:
+                if context:
+                    context.online = False
                 if hasattr(dispatcher, "error"):
                     dispatcher.error = "network"
                 if hasattr(dispatcher, "connection"):
@@ -365,6 +405,11 @@ async def poll(
                 )
                 await pause(stop, min(30, 2 ** min(failures, 5)))
     finally:
+        if proactive:
+            context.online = False
+            proactive.cancel()
+            await asyncio.gather(proactive, return_exceptions=True)
+            context.values.clear()
         if hasattr(dispatcher, "connection"):
             dispatcher.connection(False, account)
         if not expired:
@@ -388,7 +433,17 @@ async def run_account(
             http_doer=Transport(http, alias=path.stem),
         )
         try:
-            await poll(account.bot_id, client, cursors / path.stem, dispatcher, stop)
+            if hasattr(dispatcher, "daily_delivery"):
+                context = ContextCache(
+                    account.bot_id,
+                    account.user_id,
+                    max_age=int(os.getenv("BFF_ILINK_CONTEXT_SECONDS", str(CONTEXT_AGE))),
+                )
+                await poll(
+                    account.bot_id, client, cursors / path.stem, dispatcher, stop, context=context
+                )
+            else:
+                await poll(account.bot_id, client, cursors / path.stem, dispatcher, stop)
         finally:
             client.stop()
 

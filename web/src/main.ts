@@ -9,7 +9,7 @@ import './style.css'
 
 const router = createRouter({
   history: createWebHashHistory(),
-  routes: ['overview', 'channels', 'users', 'personas', 'tasks', 'usage', 'models', 'runtime', 'quality', 'events', 'login']
+  routes: ['overview', 'channels', 'users', 'personas', 'tasks', 'usage', 'models', 'runtime', 'quality', 'daily-writing', 'events', 'login']
     .map((name) => ({ path: '/' + name, name, component: { template: '<span />' } }))
     .concat([{ path: '/', name: 'home', component: { template: '<span />' } }]),
 })

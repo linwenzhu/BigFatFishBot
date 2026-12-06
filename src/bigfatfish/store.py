@@ -113,6 +113,10 @@ class Store:
                 "DELETE FROM model_consent WHERE user_id=? AND (? IS NULL OR scope=?)",
                 (user, scope, scope),
             )
+            await self.db.execute(
+                "DELETE FROM dw_subscriptions WHERE scope=? AND (? IS NULL OR endpoint=?)",
+                (user, scope, scope),
+            )
             if changed.rowcount:
                 await self.bump_generation(user)
 

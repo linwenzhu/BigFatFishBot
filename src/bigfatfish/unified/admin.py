@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
 from ..conversation import EngineProfile
+from ..daily_writing.admin import install as install_daily_writing
 from ..persona.config import DeliveryStyle
 from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from ..persona.style import delivery_overrides, save_delivery_override
@@ -154,6 +155,7 @@ def install_admin(
 
     quality = AdminQuality(directory, alias)
     quality.install(route, session)
+    install_daily_writing(route, directory.daily, session, change, alias)
 
     @route.post("/login")
     async def login(body: Login, request: Request, response: Response):

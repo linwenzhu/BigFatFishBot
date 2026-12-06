@@ -1,5 +1,16 @@
 # 项目进度
 
+## VERA 每日文学创作 W2/W3
+
+- 完成独立授权、归档前正文及正式 accepted 回执留存、固定 D Skill 单次创作、跨日调度、QQ 主动投递和本人文集。iLink 当前支持主动取稿。管理员可管理配置、预检和停用订阅。
+- 通过实际 V11 源码升级回滚演练、26 项专项与旧人格合并回归、20 项 Pi Worker 测试。全量失败集合与同环境基线相同。
+- [架构](docs/design/VERA-W2-W3-integration.md) · [W2 验收](docs/validation/VERA-W2-validation.md) · [W3 验收](docs/validation/VERA-W3-validation.md) · [部署与回滚](docs/deployment/VERA-daily-writing-runbook.md)
+
+## VERA Daily Writer W1
+
+- 完成固定上游源码核对、原创创作 Skill、确定性材料和有效范围校验、单次 D15 生成原型、独立费用账本和盲评打包。真实模型零请求，先等独立费用和文学质量审查。
+- [研究](docs/research/VERA-W1-skill-source-review.md) · [设计](docs/design/VERA-daily-writing-w1.md) · [验收与费用](docs/validation/VERA-W1-validation.md)
+
 ## D16 Pi Agent Runtime 候选（2026-12-06）
 
 - 固定 Pi Agent Core / AI **1.8.0**（MIT，Node ≥22.19）；新增常驻 Node Worker、Python 双向 JSON-RPC Bridge、Model/Tool Gateway、Runtime 选择与 Legacy/Pi 切换。

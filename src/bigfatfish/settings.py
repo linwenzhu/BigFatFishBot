@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
+from pydantic import AwareDatetime, Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REST_PRICE_MICROS = 750  # USD microdollars per successful Search or Fetch request.
@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     model_provider: str = Field("deepseek", pattern=PROFILE_ID_PATTERN)
     model_profiles_file: Path | None = None
     model_web_switch_enabled: bool = False
+    daily_writing_production_approved: bool = False
+    daily_writing_profiles_file: Path | None = None
+    daily_writing_fx_usd_per_cny_ppm: int = Field(0, ge=0, le=1_000_000)
+    daily_writing_fx_valid_until: AwareDatetime | None = None
+    daily_writing_fx_basis: str = Field("", pattern=r"^[a-zA-Z0-9_.:-]{0,64}$")
     model_catalog_probe_enabled: bool = False
     model_selection_file: Path | None = None
     deepseek_api_key: SecretStr | None = None

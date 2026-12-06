@@ -278,3 +278,15 @@ D13 使用 `bigfatfish-v2 core --dual-config <d13-state.json>` 同时管理两�
 ### D14-M 基础模型试用
 
 统一 Core 可配置 `MODEL_PROVIDER=deepseek` 或 `kimi`。Kimi 标准版用 `KIMI_BASE_URL=https://api.moonshot.ai/v1`、`KIMI_MODEL=kimi-k3.1-pro` 及本机 0600 配置中的 `KIMI_API_KEY`。两端各用户可用 `/model consent kimi` 同意向当前 Kimi 发送授权上下文，用 `/model withdraw kimi` 撤回。管理台「模型配置」统一查看模型、费率和用量，目录测试和切换需解锁对应开关并确认。[配置与回退](docs/design/D14-kimi-model-provider.md) · [试用验收](docs/validation/D14-kimi-model-trial.md)
+
+## VERA Daily Writer W1
+
+默认采用完整 VERA 创作 Skill。每份输入只编译一篇作品，主题、体裁、视角与虚构程度由模型一次决定。W1 仅接收合成素材，生成入口写入专用目录下的 `runs.json`。
+
+```bash
+uv run python scripts/vera_daily_writer_w1.py --dry-run --input /path/to/synthetic-material.json
+```
+
+预览同时支持 JSONL，输出编译信息。单次用户材料筛选、同日边界和拒绝原因见数据契约。
+
+[选型记录与数据契约](docs/design/VERA-daily-writing-w1.md) · [源码研究](docs/research/VERA-W1-skill-source-review.md) · [历史离线验收](docs/validation/VERA-W1-validation.md)
