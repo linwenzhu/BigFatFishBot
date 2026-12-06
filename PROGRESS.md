@@ -1,5 +1,10 @@
 # 项目进度
 
+## VERA Daily Writer W1
+
+- 完成固定上游源码核对、原创创作 Skill、确定性材料和有效范围校验、单次 D15 生成原型、独立费用账本和盲评打包。真实模型零请求，先等独立费用和文学质量审查。
+- [研究](docs/research/VERA-W1-skill-source-review.md) · [设计](docs/design/VERA-daily-writing-w1.md) · [验收与费用](docs/validation/VERA-W1-validation.md)
+
 ## D16 Pi Agent Runtime 候选（2026-12-06）
 
 - 固定 Pi Agent Core / AI **1.8.0**（MIT，Node ≥22.19）；新增常驻 Node Worker、Python 双向 JSON-RPC Bridge、Model/Tool Gateway、Runtime 选择与 Legacy/Pi 切换。
