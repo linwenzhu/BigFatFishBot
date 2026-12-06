@@ -109,3 +109,14 @@ iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=nul
 - 生产 release `releases/f4bc0c4d`；源码 `f4bc0c4d297563c9a8cc0449258f965e30558da4`；manifest 520 项，SHA-256 `a5c85dd22f70d041e2718780037be9717de89388393e5d8a780a313f920eb832`。
 - 删除 1 条未调用模型的 `skipped/context_over_budget` 任务；QQ 12-06 preview `count=324 reason=null`、12-07 `count=50 reason=null`。12-07 已存在你手动生成的文章，未删除、未重生成。
 - 本次未调用创作模型、未发送、未开启自动任务。
+
+## 预算与上下文二次调整（2026-12-07 02:45）
+
+用户要求同时提高金额与上下文预算：
+
+- `MAX_INPUT`：64,000 → **128,000**；单篇报价按 96,000 输入估算（预览 CNY 1,422,624，约 1.42 元）。
+- 写作预算：单篇/单用户/每日均 **5,000,000 人民币微单位（5 元）**，每日请求 3；`auto_enabled=false` 不变。
+- 清除 12-06 的 `skipped/context_over_budget` 任务（未调用模型、无 usage）。
+- 生产 release `releases/547e440a`；源码 `547e440aabe4de85bc1ba1e31ca4ff8e2fac5956`；manifest 520 项，SHA-256 `b7499a609f7559042c027ac7614087bcf2939dacf91e248d95b269fa42228891`。
+- 管理端：QQ 12-06 `count=324 reason=null existing=null`；12-07 `count=50 reason=null`（已有你生成的文章，未重生成）；iLink 12-06 `count=2 reason=null`。
+- 本次未调用创作模型、未发送、未开启自动任务。
