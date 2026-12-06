@@ -1,6 +1,7 @@
 """OpenAI-compatible Chat Completions with explicit per-model capabilities and pricing."""
 
 import asyncio
+import logging
 from collections.abc import Mapping
 
 import httpx
@@ -16,6 +17,8 @@ from ..model import (
 )
 from .config import CatalogEntry
 from .openai import actual_id
+
+log = logging.getLogger(__name__)
 
 
 def objects(value):
@@ -115,9 +118,36 @@ class CompatibleProvider:
                 raise ModelRateLimited("rate_limited")
             response.raise_for_status()
             result = response.json()
+        except httpx.HTTPStatusError as error:
+            detail = {}
+            try:
+                payload = error.response.json()
+                detail = payload.get("error") if isinstance(payload, dict) else {}
+            except (ValueError, TypeError):
+                pass
+            log.warning(
+                "provider_http_error",
+                extra={
+                    "provider": getattr(self, "provider", ""),
+                    "status": error.response.status_code,
+                    "error_type": str(detail.get("type", ""))[:80],
+                    "error_code": str(detail.get("code", ""))[:80],
+                    "error_message": str(detail.get("message", ""))[:160],
+                },
+            )
+            raise ModelUnavailable("upstream_request_failed") from None
         except (httpx.TimeoutException, TimeoutError):
             raise ModelTimeout("request_timeout") from None
-        except (httpx.HTTPError, ValueError):
+        except httpx.HTTPError as error:
+            log.warning(
+                "provider_transport_error",
+                extra={
+                    "provider": getattr(self, "provider", ""),
+                    "error_type": type(error).__name__,
+                },
+            )
+            raise ModelUnavailable("upstream_request_failed") from None
+        except ValueError:
             raise ModelUnavailable("upstream_request_failed") from None
         if not isinstance(result, Mapping):
             raise ModelUnavailable("invalid_upstream_response")
@@ -182,6 +212,10 @@ class CompatibleProvider:
         )
         model_id = actual_id(result.get("model"))
         if model_id not in self.allowed_ids:
+            log.warning(
+                "provider_model_identity",
+                extra={"provider": getattr(self, "provider", ""), "actual": str(model_id)[:80]},
+            )
             raise ModelUnavailable("unexpected_model_identity")
         self.last_model_id = model_id
         choices = objects(result.get("choices"))
