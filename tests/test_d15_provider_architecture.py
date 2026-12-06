@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from test_d12_taffy_skill import request_for
 from test_d13_unified_fastapi import KEY, TOKENS, admin_do, admin_login, allow, client, setup_core
 from test_durable_v2 import accept, claim, submit, until
@@ -24,7 +25,7 @@ from bigfatfish.model import (
     ModelUnavailable,
 )
 from bigfatfish.model_provider import build_model, default_registry
-from bigfatfish.providers.config import Capabilities, CatalogEntry
+from bigfatfish.providers.config import Capabilities, CatalogEntry, Connection
 from bigfatfish.providers.deepseek import native_search_model
 from bigfatfish.settings import Settings
 from bigfatfish.sillytavern import SillyTavernEngine
@@ -593,3 +594,25 @@ async def test_mistral_sillytavern_composition_contract_and_legacy_fallback(tmp_
         packet = json.dumps(posted, ensure_ascii=False)
         assert assembled in packet if usable else "主播与观众" in packet
     await engines.close()
+
+
+def test_provider_proxy_is_restricted_to_loopback(tmp_path):
+    key = tmp_path / "provider.key"
+    key.write_text("test-key")
+    key.chmod(0o600)
+    base = {
+        "adapter_type": "openai-compatible",
+        "display_name": "AIHubMix",
+        "base_url": "https://aihubmix.com/v1",
+        "api_key_file": key,
+    }
+    connection = Connection(**base, proxy="http://127.0.0.1:7890")
+    assert connection.proxy == "http://127.0.0.1:7890"
+    for invalid in (
+        "http://example.com:8080",
+        "http://user:pass@127.0.0.1:7890",
+        "http://127.0.0.1:7890/path",
+        "socks5://127.0.0.1:7890",
+    ):
+        with pytest.raises(ValidationError):
+            Connection(**base, proxy=invalid)

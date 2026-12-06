@@ -69,6 +69,13 @@ class CompatibleProvider:
         if profile.capabilities.native_web_search:
             raise ValueError("通用兼容适配器不实现原生联网搜索")
         self.http = http
+        if getattr(connection, "proxy", None):
+            self.http = httpx.AsyncClient(
+                proxy=connection.proxy,
+                trust_env=False,
+                follow_redirects=False,
+                timeout=connection.timeout,
+            )
         self.base = str(connection.base_url).rstrip("/")
         self.headers = {"Authorization": f"Bearer {connection.key()}"}
         self.name = profile.model_id

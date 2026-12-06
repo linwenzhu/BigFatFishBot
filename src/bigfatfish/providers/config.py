@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator
 
@@ -69,6 +70,7 @@ class Connection(Config):
     base_url: HttpUrl
     api_key_file: Path
     timeout: float = Field(90, gt=0, le=120)
+    proxy: str | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -80,6 +82,25 @@ class Connection(Config):
     def absolute_key(cls, value):
         if not value.is_absolute():
             raise ValueError("API 凭证引用须使用本机绝对路径")
+        return value
+
+    @field_validator("proxy")
+    @classmethod
+    def loopback_proxy(cls, value):
+        if value is None:
+            return None
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or parsed.hostname not in {"127.0.0.1", "::1", "localhost"}
+            or not parsed.port
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or parsed.path not in {"", "/"}
+        ):
+            raise ValueError("模型代理须为本机回环 HTTP(S) 地址")
         return value
 
     def key(self):
