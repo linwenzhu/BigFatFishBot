@@ -5,9 +5,9 @@
 ## S237 验收执行器
 
 - 新增 `scripts/d16_core_acceptance.py`：真实 CoreService/CoreDirectory/FastAPI/httpx ASGITransport `/v2/messages`/task/reply/receipt；Fake Provider、两个独立渠道 store、无适配器、无网络、无付费。
-- 6 项 HTTP 测试通过：A/B/C/DUAL/REQUEST/TOKEN/COST/ERROR/DUPLICATE 的核心断言；普通 A 无新 Pi run，B/C 新 run、calculator 106.25、datetime 实际执行、顺序规划读取前一结果、证据进入最终提示、无 fallback、receipt/去重。
+- 6 项 HTTP pytest 通过；独立 runner 实际运行 **9/9 场景 PASS、exit 0**：A/DUAL 1 supplier call、0 Pi run；B 3 calls/calculator；C 4 calls/calculator→datetime、第二次规划读取 106.25；REQUEST 保留最终请求；TOKEN/COST 规划关闭但最终请求保留；ERROR 负控制 `would_pass=False`；DUPLICATE 3 次工具执行负控制。普通 A 无新 Pi run，B/C 新 run、无 fallback、receipt/去重。
 - 持久账本 `scripts/d16_acceptance_ledger.py`：跨 approval 全局累计、原子预留、失败不返还、并发不超卖、overrun 冻结；5 项单元测试。
-- **未完成**：实际 Kimi A/B/C 的历史执行仍走旧直接 Bot 路径；支付执行器尚未强制使用 Core HTTP 路径。S237 发布门槛**部分通过**。
+- **仍部分**：实际 Kimi A/B/C 历史执行走旧直接 Bot 路径；`--core-http` 是离线 Fake Provider 路径，不能与 `--approve-paid` 同用。HTTP 执行器本身已实际 9/9 通过，但真实支付路径尚未改走它。
 
 ## S238 无损迁移/回滚
 
