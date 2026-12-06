@@ -32,7 +32,7 @@ git archive "$sha" | tar -x -C "$app"
 rm -f "$app"/scripts/d16_*.py "$app"/scripts/d16_*.sh
 rm -rf "$app"/scripts/__pycache__
 cd "$app"
-uv sync --locked --no-dev
+uv sync --locked --no-dev --extra sillytavern
 npm --prefix web ci
 npm --prefix web run build
 npm --prefix runtimes/pi ci
