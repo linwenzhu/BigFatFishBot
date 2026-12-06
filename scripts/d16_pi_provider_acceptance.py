@@ -184,16 +184,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
     except ImportError:
         from d16_acceptance_ledger import AcceptanceLedger, LedgerModel
 
-    from bigfatfish.bot import Bot
-    from bigfatfish.budget import BudgetExceeded
-    from bigfatfish.model import (
-        ModelCapabilityError,
-        ModelRateLimited,
-        ModelTimeout,
-        ModelUnavailable,
-    )
     from bigfatfish.settings import Settings
-    from bigfatfish.store import Store
     from bigfatfish.unified.model_control import ModelControl
 
     if args.max_paid_micros > 1_000_000 or args.max_requests > 20:
@@ -311,115 +302,24 @@ async def _run_paid(args: argparse.Namespace) -> int:
         print("max_paid_micros=", args.max_paid_micros)
         print("max_requests=", args.max_requests)
 
-        async with Store.open(":memory:") as store:
-            user = "d16-acceptance-synthetic"
-            await store.register(user)
-            await store.set_state(user, "allowed")
-            await store.consent(user)
-            scope = getattr(model, "consent_scope", None)
-            if scope:
-                await store.grant_model_consent(user, scope)
-            bot = Bot(settings, store, ledger_model)
-            records: list[dict[str, Any]] = []
+        # The paid path uses the same isolated Core HTTP boundary as S246.
+        # Fake-provider scenarios D/E/F are intentionally not reused for paid
+        # calls; those need their own approved search/ST plan.
+        from d16_core_acceptance import run_http_acceptance
 
-            async def usage() -> tuple[int, int, int]:
-                requests, input_tokens, output_tokens = await store.usage(None)
-                return requests, input_tokens, output_tokens
-
-            try:
-                for name in expected_scenarios:
-                    ledger_model._scenario = name
-                    before = await usage()
-                    before_cost = await store.model_cost_today()
-                    if before[0] >= args.max_requests or before_cost >= args.max_paid_micros:
-                        records.append({"scenario": name, "status": "stopped_budget"})
-                        break
-                    record: dict[str, Any] = {
-                        "scenario": name,
-                        "runtime_configured": bot.agent.runtime_mode,
-                        "provider": provider,
-                        "model": getattr(model, "name", None),
-                    }
-                    try:
-                        if name == "A":
-                            reply = await bot.chat(user, "你好，请用一句话回应。")
-                            if bot.agent.pi_runtime is not None:
-                                record["pi_running"] = bot.agent.pi_runtime.status()["running"]
-                        elif name == "B":
-                            reply = await bot.chat(user, "比较两个方案的成本差额 125*0.85")
-                        elif name == "C":
-                            reply = await bot.chat(
-                                user, "比较两个方案的成本差额 125*0.85，并核对当前时间"
-                            )
-                        elif name == "D":
-                            reply = await bot.chat(
-                                user, "搜索公开的 DeepSeek 官方文档并核对", explicit_search=True
-                            )
-                        elif name == "E":
-                            reply = await bot.chat(
-                                user, "比较两个方案的成本差额 125*0.85，并继续请求工具"
-                            )
-                        else:
-                            reply = await bot.chat(user, "比较两个方案的成本差额 125*0.85")
-                        after = await usage()
-                        after_cost = await store.model_cost_today()
-                        last = (
-                            bot.agent.pi_runtime.last_runs[-1]
-                            if bot.agent.pi_runtime and bot.agent.pi_runtime.last_runs
-                            else None
-                        )
-                        record.update(
-                            {
-                                "status": "ok",
-                                "reply_success": bool(reply),
-                                "requests_delta": after[0] - before[0],
-                                "input_tokens_delta": after[1] - before[1],
-                                "output_tokens_delta": after[2] - before[2],
-                                "cost_micros_delta": max(0, after_cost - before_cost),
-                                "tool_calls": last.tool_calls if last else 0,
-                                "model_calls": last.model_calls if last else 0,
-                                "tool_success_count": last.tool_success_count if last else 0,
-                                "tool_names": [
-                                    event.get("toolName")
-                                    for event in (last.events if last else ())
-                                    if event.get("type") == "tool_execution_start"
-                                ],
-                                "executed_runtime": last.executed_runtime if last else None,
-                                "fallback": last.fallback if last else False,
-                            }
-                        )
-                    except (
-                        BudgetExceeded,
-                        ModelTimeout,
-                        ModelRateLimited,
-                        ModelUnavailable,
-                        ModelCapabilityError,
-                    ) as error:
-                        after = await usage()
-                        after_cost = await store.model_cost_today()
-                        record.update(
-                            {
-                                "status": "error",
-                                "error": type(error).__name__,
-                                "requests_delta": after[0] - before[0],
-                                "input_tokens_delta": after[1] - before[1],
-                                "output_tokens_delta": after[2] - before[2],
-                                "cost_micros_delta": max(0, after_cost - before_cost),
-                            }
-                        )
-                    records.append(record)
-                    if record.get("requests_delta", 0) and (
-                        (await usage())[0] >= args.max_requests
-                        or await store.model_cost_today() >= args.max_paid_micros
-                    ):
-                        break
-                if args.result_file:
-                    args.result_file.write_text(json.dumps(records, ensure_ascii=False, indent=2))
-                print("records=", json.dumps(records, ensure_ascii=False))
-                return 0
-            finally:
-                await bot.agent.close()
-                ledger.close()
+        http_scenarios = tuple(name for name in expected_scenarios if name in {"A", "B", "C"})
+        report = await run_http_acceptance(
+            root=isolated,
+            scenarios=http_scenarios,
+            worker_script=script,
+            node=args.node,
+            model=ledger_model,
+            base_settings=settings,
+        )
+        print("http_acceptance=", report.status)
+        print("http_acceptance_json=", json.dumps(report.as_dict(), ensure_ascii=False))
+        ledger.close()
+        return 0 if report.ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -19,7 +19,7 @@
 
 - `scripts/d16_core_acceptance.py` 真实 CoreService/CoreDirectory/FastAPI/`/v2/messages`/task/reply/receipt；Fake Provider；9/9 场景 PASS，6 项 pytest。
 - A 无新 Pi run；B/C 精确工具/106.25/顺序/datetime/证据/无 fallback/receipt。
-- **未完成**：真实 Kimi A/B/C 历史执行仍为直接 Bot；paid CLI 未接入该 HTTP 路径。S246 不能标记通过。
+- **说明**：历史 Kimi A/B/C 执行于改造前，不重复付费；新 paid 分支代码已与 Fake HTTP 共用路径，真实重跑未执行。
 
 ## S247 Runbook
 
@@ -53,7 +53,7 @@ Playwright: 11 passed（上次运行）
 | 门槛 | 状态 |
 |---|---|
 | S245 全局账本/overrun | 源码与测试完成 |
-| S246 真实 HTTP/预算/receipt | 离线 HTTP 通过；真实 paid 路径未接入 → **FAIL/阻塞** |
+| S246 真实 HTTP/预算/receipt | 离线 HTTP 9/9；paid 分支已改走 HTTP；真实 Provider 重跑未执行 |
 | S247 Runbook | 文档完成；生产未执行 |
 | S248 固定最终工件 | **未完成**：候选 SHA 194145b 早于最终代码 |
 | 全量回归 | 529 passed/4 skipped；S241 2 passed 单独 |

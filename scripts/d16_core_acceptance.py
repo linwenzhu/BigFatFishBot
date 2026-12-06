@@ -746,6 +746,9 @@ class CoreHttpAcceptance:
         return task
 
     async def _run_scenario(self, core: _Core, scenario: Scenario) -> _Observed:
+        set_scenario = getattr(core.recording, "set_scenario", None)
+        if callable(set_scenario):
+            set_scenario(scenario.key)
         observed = _Observed(scenario)
         store = core.stores[scenario.channel]
         http = core.clients[scenario.channel]

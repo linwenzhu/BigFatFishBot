@@ -372,6 +372,9 @@ class LedgerModel:
         self._scenario = scenario
         self._profile = profile or getattr(model, "name", "unknown")
 
+    def set_scenario(self, scenario: str) -> None:
+        self._scenario = scenario
+
     def __getattr__(self, name):
         return getattr(self._model, name)
 
