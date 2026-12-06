@@ -33,3 +33,11 @@
 ## 待完成
 
 - 手机验收：QQ、微信各一条合成消息；检查收发、实际 Pi 执行、Native 最终回复、receipt、去重与渠道隔离。完成后回填本文件。
+
+## 故障与修复（2026-12-07 00:47）
+
+- 现象：QQ 消息收到 14 字兜底回复，core 日志 `sillytavern_compose_failed error_type=ModelUnavailable engine_stage=browser`。
+- 根因：候选工件由 `uv sync --no-dev` 构建，未安装 `sillytavern` extra（playwright），真实 Native 浏览器运行时缺失；不是 DeepSeek 模型故障。
+- 修复：候选 venv 执行 `uv sync --locked --no-dev --extra sillytavern`（playwright 1.58.0），校验 `import playwright`，重启候选 Core；`/v2/admin/runtime active=pi`、两渠道在线、backlog=0。
+- 构建脚本已改为默认安装 `sillytavern` extra；后续工件不再复现。
+- Pi Worker 在重启后按需启动（首个 Pi 任务时拉起）；手机复测待完成。
