@@ -103,8 +103,9 @@ class FakePi:
             "recent": [],
         }
 
-    async def validate(self):
+    async def validate(self, *, force=False):
         self.validate_calls += 1
+        self.last_force = force
         if self._error is not None:
             raise self._error
         return self._result
@@ -428,3 +429,17 @@ async def test_invalid_runtime_and_missing_directory_are_rejected(tmp_path):
         await control.switch("other")
     with pytest.raises(ValueError):
         RuntimeControl.load(FakeDirectory({}), tmp_path / "agent-runtime.json")
+
+
+async def test_admin_switch_always_forces_a_fresh_worker_handshake(tmp_path):
+    pi = {"qq": FakePi(), "ilink": FakePi()}
+    control = RuntimeControl.load(make_directory(tmp_path, pi), tmp_path / "agent-runtime.json")
+
+    await control.switch("pi")
+    assert all(runtime.validate_calls == 1 for runtime in pi.values())
+    assert all(runtime.last_force is True for runtime in pi.values())
+
+    await control.switch("pi")
+    assert all(runtime.validate_calls == 2 for runtime in pi.values())
+    assert all(runtime.last_force is True for runtime in pi.values())
+    assert control.describe()["effective_runtime"] == "pi"

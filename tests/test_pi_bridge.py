@@ -545,3 +545,39 @@ async def test_callback_rejection_checks_run_state_and_deadline():
 
     expired = _RunContext(deadline=loop.time() - 1)
     assert "deadline exceeded" in bridge._callback_rejection("model.complete", "run-a", expired)
+
+
+async def test_health_existing_probes_only_the_bound_worker(bridge: PiBridge):
+    await bridge.initialize()
+    status = bridge.status()
+    health = await bridge.health_existing(status.pid, status.restarts)
+    assert health["ok"] is True
+    assert health["pid"] == status.pid
+    assert bridge.status().restarts == 0
+
+
+async def test_health_existing_never_restarts_a_dead_worker(bridge: PiBridge):
+    await bridge.initialize()
+    status = bridge.status()
+    assert bridge._process is not None
+    bridge._process.kill()
+    await wait_until(lambda: not bridge.status().running)
+    with pytest.raises(WorkerExited):
+        await bridge.health_existing(status.pid, status.restarts)
+    assert bridge.status().running is False
+    assert bridge.status().restarts == 0
+    # A legal request may restart lazily; health_existing itself must not.
+    await bridge.health()
+    assert bridge.status().running is True
+    assert bridge.status().restarts == 1
+
+
+async def test_health_existing_rejects_a_changed_generation(bridge: PiBridge):
+    await bridge.initialize()
+    old = bridge.status()
+    await bridge.restart()
+    new = bridge.status()
+    assert new.pid != old.pid
+    with pytest.raises(WorkerExited):
+        await bridge.health_existing(old.pid, old.restarts)
+    assert bridge.status().pid == new.pid

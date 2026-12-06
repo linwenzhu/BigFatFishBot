@@ -491,7 +491,7 @@ class PiRuntime:
         ):
             return
         try:
-            health = await bridge.health()
+            health = await bridge.health_existing(before.pid, before.restarts)
         except (BridgeError, OSError):
             return
         after = bridge.status()

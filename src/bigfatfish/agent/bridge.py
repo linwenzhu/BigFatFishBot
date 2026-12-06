@@ -618,7 +618,67 @@ class PiBridge:
     async def health(self, timeout: float | None = None) -> Any:
         return await self.request("worker.health", {}, timeout=timeout)
 
-    async def _send(self, payload: Mapping[str, Any]) -> None:
+    async def health_existing(
+        self,
+        expected_pid: int,
+        expected_generation: int,
+        timeout: float | None = None,
+    ) -> Any:
+        """Probe only the exact live Worker; never spawn a replacement.
+
+        This is deliberately separate from :meth:`health`: the latter goes
+        through ``_ensure_ready`` and may restart a crashed Worker.  Health
+        refresh after an ordinary run must never have that side effect.
+        """
+        if expected_pid is None or self._closed:
+            raise WorkerExited("worker is not available")
+        effective_timeout = self._timeout if timeout is None else _validate_timeout(timeout)
+        self._check_identity(expected_pid, expected_generation)
+        request_id = next(self._next_id)
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._pending[request_id] = future
+        self._pending_methods[request_id] = "worker.health"
+        try:
+            await self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "worker.health",
+                    "params": {},
+                },
+                expected_pid=expected_pid,
+                expected_generation=expected_generation,
+            )
+            result = await asyncio.wait_for(future, effective_timeout)
+        except BaseException:
+            self._pending.pop(request_id, None)
+            self._pending_methods.pop(request_id, None)
+            if not future.done():
+                future.cancel()
+            raise
+        finally:
+            self._pending.pop(request_id, None)
+            self._pending_methods.pop(request_id, None)
+        self._check_identity(expected_pid, expected_generation)
+        return result
+
+    def _check_identity(self, expected_pid: int, expected_generation: int) -> None:
+        process = self._process
+        if (
+            process is None
+            or process.returncode is not None
+            or process.pid != expected_pid
+            or self._restarts != expected_generation
+        ):
+            raise WorkerExited("worker process/generation changed")
+
+    async def _send(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        expected_pid: int | None = None,
+        expected_generation: int | None = None,
+    ) -> None:
         try:
             line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
         except (TypeError, ValueError, RecursionError) as exc:
@@ -630,6 +690,12 @@ class PiBridge:
             process = self._process
             if process is None or process.stdin is None or process.returncode is not None:
                 raise BridgeError("worker is not running")
+            if expected_pid is not None and (
+                process.pid != expected_pid
+                or expected_generation is None
+                or self._restarts != expected_generation
+            ):
+                raise WorkerExited("worker process/generation changed before send")
             try:
                 process.stdin.write(data)
                 await process.stdin.drain()

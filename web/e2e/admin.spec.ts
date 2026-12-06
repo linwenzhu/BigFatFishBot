@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 
-const credential = 'bffPlaywrightSyntheticAdminCredential20261201'
+const adminUser = 'uiadmin'
+const adminPassword = 'PlaywrightAdminPassword2026'
 
 test('模型页验证目录、确认双端切换并显示用量', async ({ page }) => {
   let active = 'deepseek'
@@ -51,10 +52,11 @@ test('管理台真实登录、审批、脱敏审计与退出', async ({ page, re
     headers: { Authorization: 'Bearer ' + 'q'.repeat(48) },
   })).status()).toBe(401)
   await page.goto('/admin/')
-  await page.getByLabel('管理凭证').fill('wrong')
+  await page.getByLabel('用户名').fill(adminUser)
+  await page.getByLabel('密码').fill('wrong-password')
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page.getByText('登录失败', { exact: true })).toBeVisible()
-  await page.getByLabel('管理凭证').fill(credential)
+  await expect(page.getByText('用户名或密码错误', { exact: true })).toBeVisible()
+  await page.getByLabel('密码').fill(adminPassword)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
   await expect(page.getByText('暂无消息任务')).toBeVisible()
@@ -86,7 +88,8 @@ test('管理台真实登录、审批、脱敏审计与退出', async ({ page, re
 
 test('人格引擎试用配置、审计与一键回退', async ({ page, request }) => {
   await page.goto('/admin/')
-  await page.getByLabel('管理凭证').fill(credential)
+  await page.getByLabel('用户名').fill(adminUser)
+  await page.getByLabel('密码').fill(adminPassword)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByRole('link', { name: '人格管理' }).click()
   const row = page.getByRole('row').filter({ hasText: 'ace_taffy' })
@@ -116,7 +119,8 @@ test('人格引擎试用配置、审计与一键回退', async ({ page, request 
 
 test('消息样式可设置且刷新后保留', async ({ page }) => {
   await page.goto('/admin/')
-  await page.getByLabel('管理凭证').fill(credential)
+  await page.getByLabel('用户名').fill(adminUser)
+  await page.getByLabel('密码').fill(adminPassword)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByRole('link', { name: '人格管理' }).click()
   const row = page.getByRole('row').filter({ hasText: 'ace_taffy' })
@@ -140,7 +144,8 @@ test('双渠道独立心跳、用户筛选和受控恢复', async ({ page, reque
   expect((await heartbeat('q', 'a', 1)).status()).toBe(204)
   expect((await heartbeat('w', 'b', 3)).status()).toBe(204)
   await page.goto('/admin/')
-  await page.getByLabel('管理凭证').fill(credential)
+  await page.getByLabel('用户名').fill(adminUser)
+  await page.getByLabel('密码').fill(adminPassword)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByRole('link', { name: '渠道管理' }).click()
   const wx = page.getByRole('row').filter({ hasText: '微信 iLink' })
@@ -161,7 +166,8 @@ test('双渠道独立心跳、用户筛选和受控恢复', async ({ page, reque
 test('质量列表脱敏、详情受控以及审计导出', async ({ page, request }) => {
   expect((await request.get('/v2/admin/quality/turns')).status()).toBe(401)
   await page.goto('/admin/')
-  await page.getByLabel('管理凭证').fill(credential)
+  await page.getByLabel('用户名').fill(adminUser)
+  await page.getByLabel('密码').fill(adminPassword)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByRole('link', { name: '质量管理' }).click()
   await expect(page.getByRole('heading', { name: '授权语料' })).toBeVisible()

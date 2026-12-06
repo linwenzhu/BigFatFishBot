@@ -921,18 +921,42 @@ class Bot:
                     final_snapshot.rates.cost(reserved_input, output_bound),
                 ):
                     turn_budget.skip_planning()
+        cancellation = asyncio.Event()
         if target:
-            evidence = await self.agent.run(
-                user,
-                persona,
-                target,
-                protected=protected,
-                visible=lambda content: not (vault and vault.protects(content, revealed=revealed)),
-                perspective=perspective,
-                authorized=authorized,
-                revision=revision,
-                turn=turn_budget,
+            agent_task = asyncio.create_task(
+                self.agent.run(
+                    user,
+                    persona,
+                    target,
+                    protected=protected,
+                    visible=lambda content: (
+                        not (vault and vault.protects(content, revealed=revealed))
+                    ),
+                    perspective=perspective,
+                    authorized=authorized,
+                    revision=revision,
+                    turn=turn_budget,
+                )
             )
+
+            async def watch_agent() -> None:
+                while not agent_task.done():
+                    if not await authorized():
+                        cancellation.set()
+                        agent_task.cancel()
+                        return
+                    await asyncio.sleep(0.15)
+
+            agent_watcher = asyncio.create_task(watch_agent())
+            try:
+                evidence = await agent_task
+            except asyncio.CancelledError:
+                if cancellation.is_set():
+                    return ""
+                raise
+            finally:
+                agent_watcher.cancel()
+                await asyncio.gather(agent_watcher, return_exceptions=True)
             if external and not evidence.sources:
                 error = evidence.results[0][1].error if evidence.results else None
                 explanation = {
@@ -1024,8 +1048,7 @@ class Bot:
             )
             return inject_time_context(assembled.messages, temporal.block(assembled.history_inputs))
 
-        cancellation = asyncio.Event()
-        watcher = None
+        watcher: asyncio.Task[None] | None = None
 
         async def watch_permissions():
             while not cancellation.is_set():
@@ -1034,6 +1057,7 @@ class Bot:
                     return
                 await asyncio.sleep(0.15)
 
+        watcher = asyncio.create_task(watch_permissions())
         context = None
         try:
             async with self.model_slots:
@@ -1076,7 +1100,6 @@ class Bot:
                         context_tokens=20_000 if persona.skill else 16_000,
                         temporal=temporal,
                     )
-                watcher = asyncio.create_task(watch_permissions())
                 generated = await self.engines.generate(
                     GenerationRequest(
                         user=user,

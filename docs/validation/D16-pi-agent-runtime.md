@@ -33,8 +33,8 @@
 
 | 项 | 结果 |
 |---|---|
-| Python 全量 | **502 passed, 2 skipped** |
-| Pi Bridge 专项 | **28 passed** |
+| Python 全量 | **510 passed, 2 skipped** |
+| Pi Bridge 专项 | **31 passed** |
 | Pi Worker 专项 | **20 passed** |
 | Worker TypeScript | `tsc --noEmit` 通过 |
 | Web | Vite build 通过（RuntimePanel 2.98 kB） |
@@ -51,7 +51,7 @@ Bridge 覆盖：并发 model/tool 请求、事件、超时/迟到响应、Worker
 
 - Bridge `_RunContext` 增加 active/cancelling/closed、callback_tasks、monotonic deadline；Worker 请求先验 run/状态/deadline，回调登记并在 finally 移除。
 - 统一 `_terminate_run`：取消回调、通知 Worker、等待退出、关闭并从 run 表删除；用户取消、Python/Worker 超时、Worker 崩溃、Bridge/Core close 均走同一路径。
-- 新增 6 项 lifecycle 测试（blocked handler 取消、迟到回调拒绝、并发 run 隔离、超时、Worker 崩溃、close），Bridge 共 28 passed。
+- 新增 6 项 lifecycle 测试（blocked handler 取消、迟到回调拒绝、并发 run 隔离、超时、Worker 崩溃、close），Bridge 共 31 passed。
 - 不返还 ModelBudget 预留、不重发模型请求。
 
 ### R2 状态与防重复

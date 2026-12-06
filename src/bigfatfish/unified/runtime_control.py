@@ -390,7 +390,7 @@ class RuntimeControl:
         validator = getattr(runtime, "validate", None)
         if callable(validator):
             try:
-                result = await _call(validator)
+                result = await _call(lambda: validator(force=True))
             except Exception as error:
                 raise RuntimeUnavailable(f"{name} Pi Runtime 校验失败") from error
             if result is True:

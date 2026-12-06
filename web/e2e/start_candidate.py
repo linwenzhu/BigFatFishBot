@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 from bigfatfish.files import atomic_write
 from bigfatfish.store import Store, fingerprint
+from bigfatfish.unified.admin_auth import AdminCredentials, write_credentials
 from bigfatfish.unified.cli import state_directory
 
 
@@ -73,6 +74,10 @@ with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
     os.environ["BFF_V2_QQ_TOKEN"] = "q" * 48
     os.environ["BFF_V2_ILINK_TOKEN"] = "w" * 48
     os.environ["BFF_V2_ADMIN_KEY"] = "bffPlaywrightSyntheticAdminCredential20261201"
+    write_credentials(
+        root / "admin-auth.json",
+        AdminCredentials.create("uiadmin", "PlaywrightAdminPassword2026"),
+    )
     sys.argv = [
         "bigfatfish-v2",
         "core",
