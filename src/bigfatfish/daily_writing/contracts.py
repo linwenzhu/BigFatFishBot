@@ -69,8 +69,7 @@ class PastArticle(Scoped):
     opening: Annotated[str, Field(min_length=1, max_length=300)]
 
 
-class Fixture(Scoped):
-    data_class: Literal["synthetic"]
+class WritingInput(Scoped):
     case_id: SyntheticId
     persona_id: Literal["shen_jianwei"]
     target_date: Annotated[date, Field(ge=date(1970, 1, 1), le=date(2099, 12, 31))]
@@ -82,6 +81,10 @@ class Fixture(Scoped):
     visible_memories: Annotated[tuple[Material, ...], Field(max_length=100)] = ()
     known_plot_state: Annotated[tuple[Material, ...], Field(max_length=100)] = ()
     recent_articles: Annotated[tuple[PastArticle, ...], Field(max_length=100)] = ()
+
+
+class Fixture(WritingInput):
+    data_class: Literal["synthetic"]
 
 
 class Article(Contract):

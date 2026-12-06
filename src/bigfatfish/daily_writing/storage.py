@@ -124,35 +124,24 @@ class DailyStore:
             saved = await row(db, "SELECT revision,value FROM dw_config WHERE id=1")
             if (saved[0] if saved else 0) != revision:
                 return False
-            previous = DailySettings.model_validate_json(saved[1]) if saved else DailySettings()
-            if previous.timezone != config.timezone:
-                # Effective at the first complete day in both the previous and new zone.
-                now = datetime.now(timezone.utc)
-                boundary = max(
-                    window(zone, now.astimezone(ZoneInfo(zone)).date())[1]
-                    for zone in (previous.timezone, config.timezone)
-                )
-                await db.execute(
-                    "UPDATE dw_subscriptions SET pending_timezone=?,timezone_after=?",
-                    (config.timezone, boundary),
-                )
             await db.execute(
                 "INSERT INTO dw_config VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,value=excluded.value",
                 (revision + 1, config.model_dump_json()),
             )
         return True
 
-    async def subscribe(self, message, endpoint, zone, now):
+    async def subscribe(self, message, endpoint, profile_key, zone, now):
         return bool(
             await self.store._write(
-                """INSERT OR IGNORE INTO dw_subscriptions(scope,channel,account,peer,persona,endpoint,since,revision,timezone)
-               SELECT id,?,?,?,?,?,?,?,? FROM users WHERE id=? AND consent=1 AND state='allowed'""",
+                """INSERT OR IGNORE INTO dw_subscriptions(scope,channel,account,peer,persona,endpoint,profile_key,since,revision,timezone)
+               SELECT id,?,?,?,?,?,?,?,?,? FROM users WHERE id=? AND consent=1 AND state='allowed'""",
                 (
                     message.channel,
                     message.account,
                     message.sender,
                     ROLE,
                     endpoint,
+                    profile_key,
                     now,
                     uuid4().hex,
                     zone,

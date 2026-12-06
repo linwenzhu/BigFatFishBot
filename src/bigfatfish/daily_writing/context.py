@@ -9,9 +9,9 @@ from openai.types.chat import ChatCompletionMessageParam
 from ..budget import model_input_bound
 from .contracts import (
     CREDENTIAL,
-    Fixture,
     Group,
     Rejected,
+    WritingInput,
     clean,
     eligible_material,
     scoped,
@@ -40,7 +40,7 @@ class Prepared:
     skip: str | None = None
 
 
-def prepare(fixture: Fixture, group: Group, *, input_limit: int = MAX_INPUT) -> Prepared:
+def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT) -> Prepared:
     try:
         zone = ZoneInfo(fixture.timezone)
     except (ValueError, ZoneInfoNotFoundError) as exc:

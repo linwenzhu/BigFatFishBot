@@ -7,7 +7,7 @@ DAILY_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS dw_subscriptions(
         scope TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         channel TEXT NOT NULL, account TEXT NOT NULL, peer TEXT NOT NULL,
-        persona TEXT NOT NULL, endpoint TEXT NOT NULL, since REAL NOT NULL,
+        persona TEXT NOT NULL, endpoint TEXT NOT NULL, profile_key TEXT NOT NULL, since REAL NOT NULL,
         revision TEXT NOT NULL, delivery INTEGER NOT NULL DEFAULT 0,
         delivery_since REAL, model_since REAL, timezone TEXT NOT NULL,
         pending_timezone TEXT, timezone_after REAL
@@ -33,7 +33,8 @@ DAILY_SCHEMA = (
         generation TEXT NOT NULL, consent TEXT NOT NULL, version INTEGER NOT NULL,
         status TEXT NOT NULL, reason TEXT, profile TEXT, prompt_hash TEXT, bundle_hash TEXT,
         message_count INTEGER NOT NULL DEFAULT 0, partial INTEGER NOT NULL DEFAULT 0,
-        attempt TEXT, reserved INTEGER, actual INTEGER, input_tokens INTEGER, output_tokens INTEGER,
+        attempt TEXT, reserved INTEGER, actual INTEGER, input_tokens INTEGER, output_tokens INTEGER, actual_model TEXT,
+        flags TEXT,
         created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(scope,day)
     )""",
     """CREATE INDEX IF NOT EXISTS dw_jobs_state ON dw_jobs(status,scope)""",

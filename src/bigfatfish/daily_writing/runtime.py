@@ -1,0 +1,596 @@
+"""Core-owned daily writing workflow and its user authorization boundary."""
+
+import asyncio
+import logging
+from datetime import datetime, time, timedelta
+from secrets import compare_digest, token_hex
+from time import time as timestamp
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from pydantic import ValidationError
+
+from ..budget import BUSINESS_TZ
+from ..messages import split_text
+from ..model import ModelUnavailable
+from .contracts import Rejected
+from .material import bundle_hash, prepare_day
+from .provider import WritingProvider
+from .skill import digest
+from .storage import ROLE, DailyStore, guard, row, window
+from .writer import VISIBLE_TOKENS, diagnose, parse_article
+
+log = logging.getLogger(__name__)
+HELP = (
+    "/daily-writing status 查看状态\n/daily-writing on 查看创作授权\n"
+    "/daily-writing model 查看模型授权\n/daily-writing delivery on|off 管理自动发送\n"
+    "/daily-writing off 撤回并删除创作数据\n"
+    "/daily-writing list [页码]\n/daily-writing read <编号> [页码]\n/daily-writing delete <编号>"
+)
+
+
+def positive_page(text):
+    return int(text) if text.isascii() and text.isdecimal() and len(text) <= 3 and int(text) else 1
+
+
+class DailyChannel:
+    def __init__(self, runtime, service):
+        self.runtime, self.bot = runtime, service.bot
+        self.storage = DailyStore(self.bot.store)
+
+    async def capture_args(self, message, role):
+        if role.id != ROLE:
+            return None
+        _, config = await self.runtime.control.config()
+        if not config.enabled or not self.runtime.provider.approved:
+            return None
+        return dict(
+            account=message.account,
+            peer=message.sender,
+            version=role.version,
+            retention=config.retention_hours * 3600,
+            now=self.runtime.clock(),
+        )
+
+    async def receipt_args(self):
+        _, config = await self.runtime.control.config()
+        if config.enabled and self.runtime.provider.approved:
+            return self.runtime.clock(), config.retention_hours * 3600
+        return None
+
+    async def permitted(self, scope, version=None):
+        role = self.bot.personas.registry.get(ROLE)
+        if role and (version is None or role.version == version):
+            if await self.bot.personas.permitted(scope, role):
+                return role
+        return None
+
+    async def subscription(self, scope):
+        rows = await self.bot.store._rows(
+            """SELECT channel,account,peer,profile_key,since,model_since,revision,timezone,
+                      pending_timezone,timezone_after,delivery
+               FROM dw_subscriptions WHERE scope=?""",
+            (scope,),
+        )
+        return rows[0] if rows else None
+
+    async def command(self, message, argument):
+        fields = argument.split()
+        operation = fields[0] if fields else "status"
+        scope = message.user
+        now = self.runtime.clock()
+        subscription = await self.subscription(scope)
+        if fields in (["off"], ["model", "off"]):
+            await self.storage.disable(scope)
+            return "已撤回创作授权并清理本地作品和待发任务。已发出的外部请求或消息无法保证撤回。"
+        if fields == ["delivery", "off"]:
+            await self.storage.delivery(scope, False, now)
+            return "已关闭自动发送。"
+        state, consent = await self.bot.store.user(scope)
+        if state != "allowed" or not consent or not await self.permitted(scope):
+            return "需要有效的聊天授权和 VERA 角色权限。"
+        _, config = await self.runtime.control.config()
+        if operation == "status":
+            status = (
+                "未订阅"
+                if not subscription
+                else ("本地创作已同意，待模型授权" if subscription[5] is None else "已授权创作")
+            )
+            if subscription and subscription[-1]:
+                status += "，自动发送已同意"
+            return f"每日文学创作 · {status}。\n{HELP}"
+        if operation in {"list", "read", "delete"}:
+            return await self.collection(scope, fields, now, message.chunk_bytes)
+        if not config.enabled or not self.runtime.provider.approved:
+            return "每日文学创作暂未开放。"
+        if fields == ["delivery", "on"]:
+            if not subscription or subscription[5] is None or message.channel != "qq":
+                return "当前渠道无法开启自动发送。可在文集中取稿。"
+            await self.storage.delivery(scope, True, now)
+            return "已同意每日作品通过本账号私聊自动发送。"
+        try:
+            async with self.runtime.provider.open(config) as (profile, _):
+                if fields == ["on"]:
+                    challenge = self.runtime.challenge(scope, "local", profile.key)
+                    return (
+                        f"每天使用授权期间与 VERA 的私聊创作文学作品。原始素材最多保留 "
+                        f"{config.retention_hours} 小时，作品最多保留 {config.article_days} 天。"
+                        f"通过 /daily-writing off 撤回。确认请发 /daily-writing confirm {challenge}。"
+                    )
+                if operation == "confirm" and len(fields) == 2:
+                    if not self.runtime.confirm(scope, "local", profile.key, fields[1]):
+                        return "确认码已失效，请重新使用 /daily-writing on。"
+                    if subscription and subscription[3] != profile.key:
+                        return "模型配置已更换，请先用 /daily-writing off 撤回旧配置。"
+                    await self.storage.subscribe(
+                        message, profile.scope, profile.key, config.timezone, now
+                    )
+                    return "已同意每日文学创作。请使用 /daily-writing model 单独确认模型处理授权。"
+                if fields == ["model"] and subscription and subscription[3] == profile.key:
+                    challenge = self.runtime.challenge(scope, "model", profile.key)
+                    return (
+                        f"每日文学创作将向 {profile.endpoint} 的 {profile.model_id} "
+                        "传输授权后的对话及写作所需的人物、关系资料。"
+                        "可通过 /daily-writing model off 撤回并删除创作数据。"
+                        f"确认请发 /daily-writing confirm-model {challenge}。"
+                    )
+                if operation == "confirm-model" and len(fields) == 2 and subscription:
+                    if self.runtime.confirm(scope, "model", profile.key, fields[1]):
+                        await self.bot.store._write(
+                            """UPDATE dw_subscriptions SET model_since=coalesce(model_since,?)
+                               WHERE scope=? AND revision=? AND profile_key=?""",
+                            (now, scope, subscription[6], profile.key),
+                        )
+                        return "已同意该模型处理每日文学创作素材，将从授权后开始留存。"
+                    return "确认码已失效，请重新使用 /daily-writing model。"
+        except (Rejected, ValueError, ModelUnavailable):
+            return "创作模型当前不可用。"
+        return HELP
+
+    async def collection(self, scope, fields, now, limit):
+        store = self.bot.store
+        action = fields[0]
+        if action == "list" and len(fields) <= 2:
+            page = positive_page(fields[1]) if len(fields) == 2 else 1
+            rows = await store._rows(
+                """SELECT a.id,j.day,a.title FROM dw_articles a JOIN dw_jobs j ON a.id=j.id
+                   WHERE j.scope=? AND a.expires>? ORDER BY j.end DESC LIMIT 5 OFFSET ?""",
+                (scope, now, (page - 1) * 5),
+            )
+            return (
+                "\n".join(f"{key} {day} 《{title}》" for key, day, title in rows)
+                or "此页暂无作品。"
+            )
+        if len(fields) not in (2, 3) or len(fields[1]) != 24:
+            return HELP
+        key = fields[1]
+        if action == "delete":
+            if len(fields) != 3 or fields[2] != "确认":
+                return f"确定删除请发 /daily-writing delete {key} 确认"
+            async with store.transaction():
+                db = store.db
+                await db.execute(
+                    """DELETE FROM dw_articles WHERE id=?
+                       AND id IN (SELECT id FROM dw_jobs WHERE scope=?)""",
+                    (key, scope),
+                )
+                await db.execute(
+                    """UPDATE dw_jobs SET status='cancelled',reason='user_deleted'
+                       WHERE id=? AND scope=? AND status IN ('generated','delivery_pending',
+                            'delivering','delivered','partial')""",
+                    (key, scope),
+                )
+            return "已处理删除请求。"
+        rows = await store._rows(
+            """SELECT a.title,a.body FROM dw_articles a JOIN dw_jobs j ON a.id=j.id
+               WHERE j.scope=? AND a.id=? AND a.expires>?""",
+            (scope, key, now),
+        )
+        if not rows:
+            return "没有找到该作品。"
+        title, body = rows[0]
+        pages = split_text(body, max(16, limit - 120), 600, preserve_capacity=True)
+        page = positive_page(fields[2]) if len(fields) == 3 else 1
+        if page > len(pages):
+            return "页码超出范围。"
+        return f"【文学创作】《{title}》 {page}/{len(pages)}\n{pages[page - 1]}"
+
+
+class DailyRuntime:
+    def __init__(self, directory, *, provider=None, clock=timestamp):
+        self.directory, self.clock = directory, clock
+        self.provider = provider or WritingProvider(directory.primary.bot.settings)
+        self.control = DailyStore(directory.primary.bot.store)
+        self.lock = asyncio.Lock()
+        self.challenges = {}
+        self.channels = {}
+        for key, service in directory.services.items():
+            channel = self.channels[key] = DailyChannel(self, service)
+            service.daily = service.bot.daily = channel
+
+    def challenge(self, scope, kind, profile):
+        now = self.clock()
+        self.challenges = {key: value for key, value in self.challenges.items() if value[2] > now}
+        code = token_hex(4)
+        self.challenges[scope, kind] = (code, profile, now + 300)
+        return code
+
+    def confirm(self, scope, kind, profile, code):
+        expected = self.challenges.pop((scope, kind), None)
+        return bool(
+            expected
+            and expected[1] == profile
+            and expected[2] >= self.clock()
+            and code.isascii()
+            and compare_digest(expected[0], code)
+        )
+
+    async def maintain(self):
+        for channel in self.channels.values():
+            await channel.storage.maintain(self.clock())
+
+    async def schedule(self, channel, scope, *, manual=False, execute=True):
+        async with self.lock:
+            revision, config = await self.control.config()
+            if not (config.enabled and self.provider.approved and self.directory.accepting):
+                return None
+            sub = await channel.subscription(scope)
+            role = await channel.permitted(scope)
+            if not sub or sub[5] is None or not role:
+                return None
+            now = self.clock()
+            day, zone, start, end, reason = await self.target(
+                channel, scope, sub, config, now, manual
+            )
+            if reason == "not_due" or max(sub[4], sub[5]) >= end:
+                return None
+            generation = await channel.bot.store.generation(scope)
+            key = digest(f"{scope}:{day}".encode())[:24]
+            store = channel.bot.store
+            async with store.transaction():
+                db = store.db
+                if not await guard(db, scope, generation, sub[6]):
+                    return None
+                overlapping = await row(
+                    db,
+                    "SELECT id,status FROM dw_jobs WHERE scope=? AND (day=? OR (start<? AND end>?))",
+                    (scope, str(day), end, start),
+                )
+                if overlapping:
+                    key, status = overlapping
+                    if status != "pending":
+                        return key
+                else:
+                    await db.execute(
+                        """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,
+                           status,reason,partial,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            key,
+                            scope,
+                            str(day),
+                            zone,
+                            start,
+                            end,
+                            generation,
+                            sub[6],
+                            role.version,
+                            "skipped" if reason else "pending",
+                            reason,
+                            int(max(sub[4], sub[5]) > start),
+                            now,
+                            now,
+                        ),
+                    )
+                if reason:
+                    await self.finish(channel, key, "skipped", reason, in_transaction=True)
+                    return key
+            if execute:
+                await self.generate(channel, key, revision, config, sub)
+            return key
+
+    async def target(self, channel, scope, sub, config, now, manual):
+        zone, pending, boundary = sub[7:10]
+        store = channel.bot.store
+        if config.timezone != (pending or zone):
+            pending = config.timezone
+            boundary = max(
+                window(value, datetime.fromtimestamp(now, ZoneInfo(value)).date())[1]
+                for value in (zone, pending)
+            )
+            await store._write(
+                "UPDATE dw_subscriptions SET pending_timezone=?,timezone_after=? WHERE scope=?",
+                (pending, boundary, scope),
+            )
+        if (
+            pending
+            and window(
+                pending, datetime.fromtimestamp(now, ZoneInfo(pending)).date() - timedelta(days=1)
+            )[0]
+            >= boundary
+        ):
+            zone = pending
+            await store._write(
+                """UPDATE dw_subscriptions SET timezone=?,pending_timezone=NULL,timezone_after=NULL
+                   WHERE scope=?""",
+                (zone, scope),
+            )
+        today = datetime.fromtimestamp(now, ZoneInfo(zone)).date()
+        day = today - timedelta(days=1)
+        start, end = window(zone, day)
+        due = datetime.combine(today, time.fromisoformat(config.at), ZoneInfo(zone)).timestamp()
+        if not manual and now < due:
+            reason = "not_due"
+        else:
+            reason = "catchup_expired" if now >= due + config.catchup_hours * 3600 else None
+        return day, zone, start, end, reason
+
+    async def finish(self, channel, key, status, reason, *, in_transaction=False):
+        sql = """UPDATE dw_jobs SET status=?,reason=?,updated=?
+                 WHERE id=? AND status IN ('pending','generating')"""
+        values = status, reason, self.clock(), key
+        if in_transaction:
+            await channel.bot.store.db.execute(sql, values)
+        else:
+            await channel.bot.store._write(sql, values)
+
+    async def authorized(self, channel, key, revision):
+        actual, config = await self.control.config()
+        rows = await channel.bot.store._rows(
+            """SELECT j.scope,j.version FROM dw_jobs j JOIN dw_subscriptions s ON j.scope=s.scope
+               JOIN users u ON u.id=s.scope WHERE j.id=? AND s.revision=j.consent
+               AND s.model_since IS NOT NULL AND u.state='allowed' AND u.consent=1
+               AND j.generation=coalesce((SELECT revision FROM data_generation WHERE user_id=s.scope),'')
+               AND j.status IN ('pending','generating')""",
+            (key,),
+        )
+        if rows and actual == revision and config.enabled:
+            return await channel.permitted(*rows[0])
+        return None
+
+    async def generate(self, channel, key, revision, config, sub):
+        bot = channel.bot
+        rows = await bot.store._rows(
+            "SELECT scope,day,zone,start,end,generation,consent,version FROM dw_jobs WHERE id=?",
+            (key,),
+        )
+        if not rows:
+            return
+        job = rows[0]
+        scope, _, _, start, end, generation, consent, _ = job
+        role = await self.authorized(channel, key, revision)
+        if not role:
+            return await self.finish(channel, key, "cancelled", "authorization_changed")
+        try:
+            gaps = await bot.store._rows(
+                "SELECT 1 FROM dw_gaps WHERE scope=? AND stamp>=? AND stamp<? LIMIT 1",
+                (scope, start, end),
+            )
+            if gaps or start < self.clock() - config.retention_hours * 3600 and sub[5] < start:
+                return await self.finish(channel, key, "skipped", "material_incomplete")
+            prepared, vault = await prepare_day(
+                bot,
+                role,
+                (*job, sub[4], sub[5]),
+                (sub[0], config, self.clock()),
+            )
+            if prepared.skip:
+                return await self.finish(channel, key, "skipped", prepared.skip)
+            async with self.provider.open(config) as (profile, model):
+                if profile.key != sub[3]:
+                    return await self.finish(channel, key, "cancelled", "provider_consent_changed")
+                async with bot.model_slots:
+                    if not self.directory.accepting or not await self.authorized(
+                        channel, key, revision
+                    ):
+                        return await self.finish(channel, key, "cancelled", "authorization_changed")
+                    attempt = await self.reserve(channel, key, job, config, profile, prepared)
+                    if not attempt:
+                        return await self.finish(channel, key, "skipped", "budget_denied")
+                    if not self.directory.accepting or not await self.authorized(
+                        channel, key, revision
+                    ):
+                        return await self.finish(channel, key, "cancelled", "authorization_changed")
+                    async with asyncio.timeout(min(profile.timeout, 120)):
+                        result = await model.complete(
+                            list(prepared.messages), max_tokens=VISIBLE_TOKENS, json_mode=True
+                        )
+                await self.complete(
+                    channel, key, job, revision, config, profile, prepared, vault, attempt, result
+                )
+        except asyncio.CancelledError:
+            await self.finish(channel, key, "unknown", "interrupted")
+            raise
+        except TimeoutError:
+            await self.finish(channel, key, "unknown", "timeout")
+        except Rejected as error:
+            await self.finish(channel, key, "failed", str(error))
+        except (ValidationError, ModelUnavailable, ValueError) as error:
+            await self.finish(channel, key, "failed", type(error).__name__)
+        except Exception as error:
+            log.warning("daily_writing_failed", extra={"error_type": type(error).__name__})
+            await self.finish(channel, key, "unknown", "internal_error")
+        finally:
+            async with bot.store.transaction():
+                await bot.store.db.execute(
+                    """DELETE FROM dw_material WHERE scope=? AND generation=? AND consent=?
+                       AND stamp>=? AND stamp<? AND EXISTS(SELECT 1 FROM dw_jobs WHERE id=?
+                       AND status NOT IN ('pending','generating'))""",
+                    (scope, generation, consent, start, end, key),
+                )
+
+    async def reserve(self, channel, key, job, config, profile, prepared):
+        scope, _, _, _, _, generation, consent, _ = job
+        now = self.clock()
+        day = datetime.fromtimestamp(now, BUSINESS_TZ).date()
+        tokens = prepared.input_bound + profile.output
+        cost = profile.rates.cost(prepared.input_bound, profile.output)
+        if (
+            not cost
+            or cost > config.per_article
+            or not config.per_user
+            or not config.daily_budget
+            or not config.daily_requests
+        ):
+            return None
+        scope_key = digest(("daily-writer:" + scope).encode())
+        attempt = uuid4().hex
+        central = self.control.store
+        async with central.transaction():
+            db = central.db
+            total, per_user, requests, invalid = await row(
+                db,
+                """SELECT coalesce(sum(coalesce(actual,reserved)),0),
+                       coalesce(sum(CASE WHEN scope_key=? THEN coalesce(actual,reserved) END),0),
+                       count(*),coalesce(max(actual>reserved),0) FROM dw_usage WHERE day=?""",
+                (scope_key, str(day)),
+            )
+            if (
+                invalid
+                or total + cost > config.daily_budget
+                or per_user + cost > config.per_user
+                or requests >= config.daily_requests
+            ):
+                return None
+            await db.execute(
+                "INSERT INTO dw_usage VALUES(?,?,?,?,NULL)", (attempt, str(day), scope_key, cost)
+            )
+        store = channel.bot.store
+        async with store.transaction():
+            db = store.db
+            valid = await guard(db, scope, generation, consent)
+            cursor = await db.execute(
+                """UPDATE dw_jobs SET status='generating',profile=?,prompt_hash=?,bundle_hash=?,
+                   message_count=?,attempt=?,reserved=?,updated=? WHERE id=? AND status='pending' AND ?""",
+                (
+                    profile.name,
+                    prepared.prompt_hash,
+                    bundle_hash(prepared),
+                    prepared.counts["included_messages"],
+                    attempt,
+                    cost,
+                    now,
+                    key,
+                    valid,
+                ),
+            )
+            claimed = bool(cursor.rowcount)
+        settings = channel.bot.settings
+        limits = (
+            settings.global_daily_requests,
+            settings.global_daily_tokens,
+            settings.global_daily_cost_micros,
+        )
+        system = channel.bot.budget.global_budget
+        if claimed and limits[2] and (system is None or system.limits[2]):
+            args = (
+                str(day),
+                scope,
+                tokens,
+                cost,
+                limits,
+                (settings.user_daily_requests, settings.user_daily_tokens),
+                str(day - timedelta(days=14)),
+            )
+            meter = (attempt, ROLE, "daily-writing", profile.model_id, profile.name)
+            accepted = (
+                await system.reserve(store, *args, meter=meter)
+                if system
+                else await store.reserve_model(*args, meter=meter)
+            )
+            if accepted:
+                return attempt, day, tokens, cost
+        await central._write("DELETE FROM dw_usage WHERE attempt=? AND actual IS NULL", (attempt,))
+        return None
+
+    async def complete(
+        self, channel, key, job, revision, config, profile, prepared, vault, reserved, result
+    ):
+        scope, _, _, _, _, generation, consent, _ = job
+        attempt, day, tokens, cost = reserved
+        input_tokens, output_tokens = result.prompt_tokens, result.completion_tokens
+        if (
+            type(input_tokens) is not int
+            or type(output_tokens) is not int
+            or min(input_tokens, output_tokens) <= 0
+        ):
+            raise Rejected("missing_usage")
+        cache, write, reasoning = (
+            result.cached_input_tokens,
+            result.cache_write_tokens,
+            result.reasoning_tokens,
+        )
+        if any(
+            value is not None and (type(value) is not int or value < 0)
+            for value in (cache, write, reasoning)
+        ):
+            raise Rejected("invalid_usage")
+        if (cache or 0) + (write or 0) > input_tokens or (reasoning or 0) > output_tokens:
+            raise Rejected("invalid_usage")
+        measured = profile.rates.cost(input_tokens, output_tokens, cached=cache, write=write)
+        store = channel.bot.store
+        await self.control.store._write(
+            "UPDATE dw_usage SET actual=? WHERE attempt=?", (measured, attempt)
+        )
+        await store.settle_model(
+            str(day),
+            scope,
+            input_tokens + output_tokens - tokens,
+            measured - cost,
+            meter=(
+                attempt,
+                input_tokens,
+                output_tokens,
+                measured,
+                profile.model_id,
+                cache,
+                write,
+                reasoning,
+            ),
+        )
+        await store._write(
+            """UPDATE dw_jobs SET actual=?,input_tokens=?,output_tokens=?,actual_model=?
+               WHERE id=? AND attempt=? AND status='generating'""",
+            (
+                measured,
+                input_tokens,
+                output_tokens,
+                profile.model_id if result.model_version == profile.model_id else None,
+                key,
+                attempt,
+            ),
+        )
+        if measured > cost or input_tokens > prepared.input_bound or output_tokens > profile.output:
+            raise Rejected("usage_exceeds_reservation")
+        if result.model_version != profile.model_id:
+            raise Rejected("unexpected_model_identity")
+        if (
+            result.tool_calls
+            or result.provider_web_steps
+            or result.finish_reason not in (None, "stop")
+        ):
+            raise Rejected("unexpected_completion")
+        if not await self.authorized(channel, key, revision):
+            return await self.finish(channel, key, "cancelled", "authorization_changed")
+        article = parse_article(result.text, prepared)
+        if vault and vault.protects(f"{article.title}\n{article.genre}\n{article.body}"):
+            raise Rejected("protected_output")
+        async with store.transaction():
+            db = store.db
+            if not await guard(db, scope, generation, consent):
+                return
+            cursor = await db.execute(
+                "UPDATE dw_jobs SET status='generated',flags=?,updated=? WHERE id=? AND attempt=? AND status='generating'",
+                (",".join(diagnose(article.body)), self.clock(), key, attempt),
+            )
+            if cursor.rowcount:
+                await db.execute(
+                    "INSERT INTO dw_articles VALUES(?,?,?,?,?,?)",
+                    (
+                        key,
+                        article.title,
+                        article.genre,
+                        article.fiction_mode,
+                        article.body,
+                        self.clock() + config.article_days * 86400,
+                    ),
+                )
