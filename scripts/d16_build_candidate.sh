@@ -1,0 +1,39 @@
+#!/bin/sh
+# Build a read-only D16 candidate artifact from an exact Git commit.
+# Tooling lives outside the frozen app; the app is a clean `git archive` plus
+# locked Python and web dependency installs.
+set -eu
+umask 077
+if [ "$#" -ne 2 ]; then
+  printf 'Usage: %s <git-sha> <target-root>\n' "$0" >&2
+  exit 2
+fi
+sha=$1
+root=$2
+case "$root" in
+  /*) : ;;
+  *) printf 'target-root must be absolute\n' >&2; exit 2 ;;
+esac
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo"
+if [ "$(git rev-parse HEAD)" != "$sha" ]; then
+  printf 'HEAD does not match requested sha\n' >&2
+  exit 2
+fi
+app="$root/app"
+if [ -e "$root" ]; then
+  printf 'target already exists: %s\n' "$root" >&2
+  exit 2
+fi
+mkdir -p "$app"
+git archive "$sha" | tar -x -C "$app"
+cd "$app"
+uv sync --locked --no-dev
+npm --prefix web ci
+npm --prefix web run build
+npm --prefix runtimes/pi ci
+find . -type f ! -path './.venv/*' ! -path './web/node_modules/*' ! -path './runtimes/pi/node_modules/*' -print0 \
+  | sort -z | xargs -0 shasum -a 256 > MANIFEST.sha256
+printf '{"git_sha":"%s","manifest":"MANIFEST.sha256","built_at":%s}\n' "$sha" "$(date +%s)" > ARTIFACT.json
+chmod -R a-w "$root"
+printf 'CANDIDATE_READY %s\n' "$root"
