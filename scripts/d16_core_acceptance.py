@@ -106,6 +106,20 @@ SCENARIOS: dict[str, Scenario] = {
         "qq",
         mode="sequential",
     ),
+    "D": Scenario(
+        "D",
+        "real public web search evidence",
+        "搜索公开的 DeepSeek 官方 API 文档并核对",
+        "qq",
+        mode="search",
+    ),
+    "F": Scenario(
+        "F",
+        "Pi evidence enters real SillyTavern Native final reply",
+        "比较两个方案的成本差额 125*0.85，并核对当前时间",
+        "qq",
+        mode="sequential",
+    ),
     "DUAL": Scenario(
         "DUAL", "second channel ordinary chat", "你好，请用一句话回应。", "ilink", mode="ordinary"
     ),
@@ -158,8 +172,11 @@ GROUPS: tuple[tuple[str, dict[str, Any], tuple[str, ...]], ...] = (
     ("request", {"agent_turn_total_requests": 2}, ("REQUEST",)),
     ("token", {"conversation_turn_tokens": 5_000}, ("TOKEN",)),
     ("cost", {"conversation_turn_cost_micros": 5_000}, ("COST",)),
+    ("live", {}, ("D", "F")),
 )
-SCENARIO_ORDER = tuple(key for _, _, keys in GROUPS for key in keys)
+SCENARIO_ORDER = tuple(key for name, _, keys in GROUPS if name != "live" for key in keys)
+LIVE_SCENARIO_ORDER = ("D", "F")
+ALL_SCENARIO_ORDER = SCENARIO_ORDER + LIVE_SCENARIO_ORDER
 
 
 @dataclass(frozen=True)
@@ -752,7 +769,7 @@ class CoreHttpAcceptance:
         observed = _Observed(scenario)
         store = core.stores[scenario.channel]
         http = core.clients[scenario.channel]
-        sender = 61000 + SCENARIO_ORDER.index(scenario.key)
+        sender = 61000 + ALL_SCENARIO_ORDER.index(scenario.key)
         user = _actor(scenario.channel, sender)
         scope = getattr(core.recording, "consent_scope", None)
         message_key = f"s237-{scenario.key.lower()}-{user[:10]}"
@@ -916,6 +933,9 @@ class CoreHttpAcceptance:
                 and observed.duplicate_parts == len(observed.parts)
             ),
             "cross_store_isolated": observed.cross_store_isolated,
+            "source_urls": [
+                source.url for source in (result.sources if result is not None else ())
+            ],
         }
 
     def _delivery_checks(self, observed: _Observed) -> Checks:
@@ -1011,6 +1031,32 @@ class CoreHttpAcceptance:
             checks.add(
                 "metered_requests", evidence["metered_requests"] == evidence["provider_calls"]
             )
+        elif key == "D":
+            checks.add("one_pi_run", len(observed.new_runs) == 1)
+            checks.add("new_run_ids_only", evidence["run_ids_new"])
+            checks.add("no_fallback", evidence["fallback"] is False)
+            checks.add(
+                "web_search_tool",
+                "web_search" in evidence["tool_names"],
+                str(evidence["tool_names"]),
+            )
+            checks.add(
+                "sources_present", bool(evidence["source_urls"]), str(evidence["source_urls"])
+            )
+            checks.add("final_prompt_evidence", evidence["final_prompt_has_evidence"])
+            checks.add("receipt", evidence["receipt_accepted"] is True)
+        elif key == "F":
+            checks.add("one_pi_run", len(observed.new_runs) == 1)
+            checks.add("new_run_ids_only", evidence["run_ids_new"])
+            checks.add("no_fallback", evidence["fallback"] is False)
+            checks.add(
+                "native_final", evidence["final_engine"] == "sillytavern", evidence["final_engine"]
+            )
+            checks.add("calculator_executed", evidence["tool_rows"].get("calculator") == 1)
+            checks.add("datetime_executed", evidence["tool_rows"].get("datetime") == 1)
+            checks.add("final_prompt_evidence", evidence["final_prompt_has_evidence"])
+            checks.add("final_prompt_calculator", evidence["final_prompt_has_calculator"])
+            checks.add("receipt", evidence["receipt_accepted"] is True)
         elif key in {"TOKEN", "COST"}:
             checks.add("one_pi_run", len(observed.new_runs) == 1)
             checks.add("new_run_ids_only", evidence["run_ids_new"])
@@ -1214,7 +1260,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario",
-        choices=SCENARIO_ORDER,
+        choices=ALL_SCENARIO_ORDER,
         action="append",
         help="repeat to select scenarios; default is the full S237 suite",
     )

@@ -211,10 +211,10 @@ async def _run_paid(args: argparse.Namespace) -> int:
         max_requests=args.max_requests,
     )
     summary = ledger.summary(FIXED_APPROVAL)
-    print("ledger_spent_micros=", summary.spent_micros)
-    print("ledger_requests=", summary.requests)
-    print("ledger_remaining_micros=", summary.remaining_micros)
-    print("ledger_remaining_requests=", summary.remaining_requests)
+    print("ledger_spent_micros=", summary.global_spent_micros)
+    print("ledger_requests=", summary.global_requests)
+    print("ledger_remaining_micros=", summary.global_remaining_micros)
+    print("ledger_remaining_requests=", summary.global_remaining_requests)
     expected_scenarios = args.scenario or list(SCENARIOS)
     if any(name not in PAID_SCENARIOS for name in expected_scenarios):
         ledger.close()
@@ -241,10 +241,10 @@ async def _run_paid(args: argparse.Namespace) -> int:
             "agent_tools_enabled": True,
             "pi_worker_command": args.node,
             "pi_worker_script": script,
-            "agent_turn_total_requests": 4,
+            "agent_turn_total_requests": 8,
             "agent_turn_final_reserved_requests": 1,
             "conversation_turn_cost_micros": args.max_paid_micros,
-            "conversation_turn_tokens": 80_000,
+            "conversation_turn_tokens": 1_000_000,
             "agent_model_loops": 3,
             "agent_tool_calls": 4,
             "global_daily_requests": args.max_requests,
@@ -254,8 +254,9 @@ async def _run_paid(args: argparse.Namespace) -> int:
             "persona_dir": None,
             "plot_dir": None,
             "reply_delivery_file": isolated / "reply-delivery.json",
-            "sillytavern_url": "",
-            "sillytavern_chromium": None,
+            "sillytavern_url": settings.sillytavern_url,
+            "sillytavern_chromium": settings.sillytavern_chromium,
+            "conversation_engine_by_persona": {"default": "sillytavern"},
             "agent_web_enabled": True,
         }
     )
@@ -307,7 +308,9 @@ async def _run_paid(args: argparse.Namespace) -> int:
         # calls; those need their own approved search/ST plan.
         from d16_core_acceptance import run_http_acceptance
 
-        http_scenarios = tuple(name for name in expected_scenarios if name in {"A", "B", "C"})
+        http_scenarios = tuple(
+            name for name in expected_scenarios if name in {"A", "B", "C", "D", "F"}
+        )
         report = await run_http_acceptance(
             root=isolated,
             scenarios=http_scenarios,
@@ -316,7 +319,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
             model=ledger_model,
             base_settings=settings,
         )
-        print("http_acceptance=", report.status)
+        print("http_acceptance=", "PASS" if report.ok else "FAIL")
         print("http_acceptance_json=", json.dumps(report.as_dict(), ensure_ascii=False))
         ledger.close()
         return 0 if report.ok else 1
