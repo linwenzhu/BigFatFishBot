@@ -2,7 +2,7 @@
 
 日期：2026-12-06
 分支：`temporal-awareness-v1`（基于生产同源提交 `3614b03`）
-状态：**已于 2026-12-06 15:13–15:14 发布生产**；VERA v13 已热加载；未做真实模型付费 A/B
+状态：**已于 2026-12-06 15:13–15:21 发布生产并完成热修**；VERA v13 已热加载；未做真实模型付费 A/B
 
 ## 一、环境与命令
 
@@ -17,7 +17,7 @@ env -i HOME="$HOME" PATH="$PATH" .venv/bin/python -m pytest -q
 
 - Ruff lint：通过。
 - Ruff format：通过。
-- 全量 pytest：**329 passed**（新增 20 项，原有回归全部通过）。
+- 全量 pytest：**330 passed**（新增 21 项，原有回归全部通过）。
 - 本机 shell 设置了 `ALL_PROXY/http_proxy/NO_PROXY`，会让 httpx 在三个与本次无关的测试里解析代理 URL 失败；`env -i` 清除代理后全部通过，基线代码同样受该环境变量影响。
 
 ## 二、T01–T15 对照
@@ -111,13 +111,14 @@ QQ 全部可匹配；微信较早的 19 轮因任务清理/批次差异回退到
 
 ## 七、部署与回滚
 
-已于 2026-12-06 15:13–15:14 执行（作者授权）：
+已于 2026-12-06 15:13–15:21 执行（作者授权）：
 
-- 代码 `e959378f…` 原地更新到 `3614b03/app/src`，重装到 site-packages；`services.json`/`dual.json` release 改为该提交。
+- 代码 `2872f14a…`（含热修）原地更新到 `3614b03/app/src`，重装到 site-packages；`services.json`/`dual.json` release 改为该提交。
 - 备份：`state/backups/pre-temporal-20261206-151324/`（app/src、site-packages、services/dual）与 `roles/versions/v12/`。
 - 重启 Core/QQ/iLink；双渠道在线、积压 0，管理台 release/版本均为 `e959378f…`。
 - VERA v13 热加载于 15:14:49；v12 归档。
-- 生产安装包离线 Bot 测试与生产 v13 卡 + 本地 SillyTavern 编译均通过（39 条最终 messages，时间块正确）。
+- 生产安装包离线 Bot 测试与生产 v13 卡 + 本地 SillyTavern 编译均通过（41 条最终 messages，时间块正确）。
+- 15:21:56 真实 QQ 队列消息在修复后成功生成并发送（`reply_delivery` 34 字，无新 compose 失败）。
 
 回滚：
 - 代码：恢复备份的 `app/src`、site-packages 与 services/dual，重启 Core；详见 `maintenance/reports/2026-12-06-temporal-release.md`。
@@ -137,11 +138,16 @@ QQ 全部可匹配；微信较早的 19 轮因任务清理/批次差异回退到
 
 ## 八、独立审查后的修复
 
-审查发现 SillyTavern 两条路径只把时间块预算从私有 packet 的 `free` 扣除，没有缩小 `native_limit` / `limit`，长历史时可能在最终注入后抛 `ModelUnavailable`。已修复并补测：
+审查发现 SillyTavern 两条路径只把时间块预算从私有 packet 的 `free` 扣除，没有缩小 `native_limit` / `limit`，长历史时可能在最终注入后抛 `ModelUnavailable`。
 
-- `prepared_data()` 返回的有效 `limit` 直接减去时间块字节数（按 `context.history` 的实际轮次计算）；Native `maxContext`、fallback 历史试算和最终 `within_limit` 共用该上限。
-- `skill_legacy()` 在极端情况下会从最旧一轮开始丢弃历史并重试，而不是直接失败。
-- 新增 `finalize_native()`，把“编译后注入 + 最终预算复查”变成可测函数；新增 `test_st_effective_limit_reserves_the_final_block` 与 `test_skill_fallback_fits_near_budget_with_temporal_block`，断言有效上限、最终 messages、注入位置、`used.history` 对齐与近预算成功。
+第一次修复把有效 `limit` 直接减去时间块字节数。该版本在 15:13 发布后，真实 QQ 上下文（120 条记忆、长场景）在 15:17 触发 `MissingPromptFields`：缩小 `maxContext` 让 SillyTavern 裁掉了必填角色字段，随后以 `model_unavailable` 返回。
+
+最终修复（提交 `2872f14`，15:20 发布）：
+
+- `prepared_data()` **保留完整 `maxContext`**，时间块只从可选私有 packet 的 `free` 中预留，避免 ST 裁剪必填角色字段。
+- `finalize_native()` 在编译后注入时间块；若超预算，从最旧一轮开始删除历史并重建时间块，返回更新后的 `used.history`。
+- `skill_legacy()` 同样从最旧历史开始丢弃重试。
+- 新增 `test_native_finalize_drops_oldest_history_when_the_block_does_not_fit`、大上下文/近预算测试，以及保留完整 maxContext 的断言。
 - 同时修正：`inbound_tasks` 窗口改为前后各两天、`history_with_times` 改 `LEFT JOIN`（事件缺失不丢轮次）、`created<=0` 保留“时间未知”、批次时间锚点按实际 origin 写入设计文档、无历史文案改为“无可用历史”。
 
 ## 九、未完成 / 风险
