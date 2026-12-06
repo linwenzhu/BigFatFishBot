@@ -301,6 +301,17 @@ def legacy_probe(candidate: Path, app: Path, services: dict, dual: dict) -> dict
             with urllib.request.urlopen(runtime_request, timeout=5) as response:
                 runtime = json.loads(response.read())
             check("probe_health", health == 200)
+            models_request = urllib.request.Request(
+                f"http://127.0.0.1:{PROBE_PORT}/v2/admin/models",
+                headers={"Cookie": cookie, "Origin": f"http://127.0.0.1:{PROBE_PORT}"},
+            )
+            with urllib.request.urlopen(models_request, timeout=5) as response:
+                models = json.loads(response.read())
+            check(
+                "probe_active_model",
+                models.get("active") == "deepseek",
+                str(models.get("active")),
+            )
             check(
                 "probe_effective_legacy",
                 runtime.get("active") == "legacy",
@@ -350,6 +361,16 @@ def main(argv: list[str] | None = None) -> int:
     services = json.loads(services_path.read_text())
     dual = json.loads(dual_path.read_text())
     result: dict = {"candidate": str(candidate), "production": str(D14), "checks": []}
+    selection_file = D14 / "state/model-selection.json"
+    selection_data = json.loads(selection_file.read_text()) if selection_file.is_file() else {}
+    result["production_model_profile"] = selection_data.get("profile_id")
+    result["checks"].append(
+        check(
+            "production_model_profile",
+            selection_data.get("profile_id") == "deepseek",
+            str(selection_data.get("profile_id")),
+        )
+    )
     result["checks"].append(check("candidate_app", app.is_dir(), str(app)))
     result["checks"].append(check("candidate_artifact", (app / "ARTIFACT.json").is_file()))
     artifact = (

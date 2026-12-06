@@ -4,6 +4,7 @@
 
 ## S256 模型与预算
 
+- 生产实际状态（用户 2026-12-06 切换，DSH 仅只读核实）：`model-selection.json` `active=deepseek`、`previous=kimi`；运行中服务 `/v2/admin/models` 返回 `active=deepseek`；解析为 `provider=deepseek`、`model=deepseek-flash`、`api.deepseek.com`。DSH 未修改生产配置、未发真实请求。
 - 隔离核实复用现有 D15 DeepSeek legacy profile：`provider=deepseek`、`profile=deepseek`、`model_id=deepseek-flash`、endpoint `https://api.deepseek.com`、`function_calling=true`、thinking 关闭、usage 解析正常；费率 300,000/1,200,000 microUSD per M。未把 `deepseek_rest` 搜索服务当模型身份，未改全局 active profile。
 - 用户批准后登记独立 `deepseek-r1` 子授权：6 次 attempt / 50,000 microUSD（0.05 USD），从原 1 USD 总额扣除；CLI 只能收紧，不能扩大。
 - 全局账本：此前 44 次/179,259；本轮 DeepSeek F 后 **47 次/180,063 microUSD**，剩余 **819,937 / 7 次**；`deepseek-r1` 剩余 3 次/49,196；Kimi `kimi-r2` 剩余 1 次（未再用）；搜索 `search-r1` 剩余 2 次。
@@ -55,4 +56,4 @@ Preflight: PASS（真实 Legacy 探测）；Drain drill: PASS
 - 历史通过保留：真实 DF PASS（3786a70 工具链）、Kimi A/B/C 通过、Kimi 独立 F FAIL（重复 calculator 3 次，未改写）。
 - 工件 SHA `d4c82c468ba6fc112ea676eb4995d845bd3496f1`；验收/工具 SHA `f14296660d6cdf38ba32cad96c152a68e775ce54`（本轮部署工具提交）；生产未执行任何写操作。
 - **受限 Legacy 发布申请**：初始 Legacy、Pi 不启用、生产 Kimi 不变；候选/备份/排空/preflight/回滚证据就绪，需用户批准切换与双渠道手机验收。
-- **完整 Pi 启用不批准**：需单独决定 Kimi 模型风险与生产 Pi 验收；DeepSeek F PASS 不自动覆盖。
+- **完整 Pi 启用：仍不批准直接执行**。当前生产模型已是 DeepSeek Flash，S258 F PASS 与历史 DF PASS 覆盖该模型组合；但 Pi 启用属独立上线批准事项，且若回退到 Kimi，历史 F FAIL 风险重新适用。需用户明确批准“生产 Pi + DeepSeek Flash”及双渠道手机验收后方可执行。

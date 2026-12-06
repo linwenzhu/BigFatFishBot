@@ -19,7 +19,7 @@ TOOLS=/path/to/repo/scripts        # d16_deployment_preflight.py / d16_drain.py
 
 ```bash
 python3 "$TOOLS/d16_deployment_preflight.py" --candidate "$CAND"
-# PASS 断言：真实 dual.json 的 QQ/iLink bot.sqlite3（严格只读、v11、integrity/fk ok）
+# PASS 断言：生产模型 profile=deepseek（当前实际选择）；真实 dual.json 的 QQ/iLink bot.sqlite3（严格只读、v11、integrity/fk ok）
 # 唯一备份目录使用 SQLite backup API，integrity/fk/行数一致且无 WAL sidecar
 # 生成 $STAGE/state/{services,dual}.json 与 $STAGE/launchd/*.plist，权限 0600/0700
 # 隔离复制两个权威库，候选 Core 在 127.0.0.1:18899 启动，/v2/admin/runtime active=legacy
