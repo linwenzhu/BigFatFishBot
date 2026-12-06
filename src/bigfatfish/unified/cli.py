@@ -19,6 +19,7 @@ from ..files import atomic_write, private_dir, read_private
 from ..providers.deepseek import native_search_model
 from ..settings import Settings
 from ..store import Store
+from .admin_auth import set_password
 from .api import create_app
 from .channel import RemoteChannel, require_loopback
 from .directory import CoreDirectory, Deployment
@@ -106,7 +107,11 @@ async def core(args) -> None:
                 item.bot.model_services = control.services
                 item.bot.agent.native_model = search_model
         app = create_app(
-            directory, tokens, admin_key=secret("BFF_V2_ADMIN_KEY"), admin_dist=args.admin_dist
+            directory,
+            tokens,
+            admin_key=secret("BFF_V2_ADMIN_KEY"),
+            admin_dist=args.admin_dist,
+            admin_auth=settings.data_dir / "admin-auth.json",
         )
         server = uvicorn.Server(
             uvicorn.Config(
@@ -215,6 +220,9 @@ def main() -> int:
     login.add_argument("--data-dir", type=Path, required=True)
     login.add_argument("--other-owner", action="store_true")
     login.add_argument("--require-pin", action="store_true")
+    password = commands.add_parser("admin-password", help="初始化或修改本机管理台密码")
+    password.add_argument("--auth-file", type=Path, required=True)
+    password.add_argument("--username")
     args = parser.parse_args()
     handler = logging.StreamHandler()
     handler.setFormatter(JSONLog())
@@ -228,6 +236,8 @@ def main() -> int:
             asyncio.run(core(args))
         elif args.command == "channel":
             asyncio.run(adapter(args))
+        elif args.command == "admin-password":
+            print(f"已设置 {set_password(args.auth_file, args.username)}；重启 Core 后生效")
         else:
             root = state_directory(args.data_dir, "ilink")
             with instance_lock(root):

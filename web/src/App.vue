@@ -27,7 +27,9 @@ const page = computed(() => String(route.name || 'overview'))
 const ready = ref(false)
 const loading = ref(false)
 const error = ref('')
+const username = ref('admin')
 const password = ref('')
+const remember = ref(false)
 const overview = ref<Overview>()
 const userRows = ref<User[]>([])
 const personaRows = ref<Persona[]>([])
@@ -105,7 +107,11 @@ async function login() {
   loading.value = true
   error.value = ''
   try {
-    await request('login', { credential: password.value })
+    await request('login', {
+      username: username.value.trim(),
+      password: password.value,
+      remember: remember.value,
+    })
     password.value = ''
     ready.value = true
     await router.replace('/overview')
@@ -265,8 +271,11 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
     <form class="sheet login-card" @submit.prevent="login">
       <span class="logo">◒</span>
       <h1>大肥鱼管理台</h1>
-      <label for="admin-credential">管理凭证</label>
-      <el-input id="admin-credential" v-model="password" type="password" autocomplete="current-password" />
+      <label for="admin-username">用户名</label>
+      <el-input id="admin-username" v-model="username" name="username" autocomplete="username" />
+      <label for="admin-password">密码</label>
+      <el-input id="admin-password" v-model="password" name="password" type="password" autocomplete="current-password" show-password />
+      <el-checkbox v-model="remember">记住登录（30 天）</el-checkbox>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-button type="primary" native-type="submit" :loading="loading">登录</el-button>
     </form>

@@ -21,11 +21,18 @@ from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from ..persona.style import delivery_overrides, save_delivery_override
 from ..providers.config import Identifier
 from ..quality_platform import FORMATS, CandidateKind, QualityFilter, Review
+from .admin_auth import (
+    REMEMBER_SECONDS,
+    SESSION_SECONDS,
+    AdminCredentials,
+    AdminSessions,
+    load_credentials,
+    sessions_path,
+)
 from .admin_quality import AdminQuality
 from .directory import CoreDirectory
 
 COOKIE = "bff_admin"
-SESSION_SECONDS = 3600
 Action = Literal[
     "allow",
     "block",
@@ -53,7 +60,10 @@ Action = Literal[
 
 class Login(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True, extra="forbid")
-    credential: str = Field(min_length=1, max_length=256)
+    credential: str | None = Field(None, max_length=256)
+    username: str | None = Field(None, max_length=64)
+    password: str | None = Field(None, max_length=128)
+    remember: bool = False
 
 
 class Operation(BaseModel):
@@ -78,15 +88,26 @@ class Operation(BaseModel):
     model_provider: Identifier | None = None
 
 
-def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) -> None:
+def install_admin(
+    app,
+    directory: CoreDirectory,
+    key: str,
+    dist: Path | None,
+    auth_file: Path | None = None,
+) -> None:
     service = directory.primary
     bot, store = service.bot, service.bot.store
     scopes = tuple(
         (name if directory.isolated else None, item) for name, item in directory.services.items()
     )
     route = APIRouter(prefix="/v2/admin")
-    key_bytes = key.encode()
-    sessions: dict[bytes, tuple[float, str]] = {}
+    auth_file = auth_file or (bot.settings.data_dir / "admin-auth.json")
+    try:
+        credentials: AdminCredentials | None = load_credentials(auth_file)
+    except (OSError, ValueError):
+        credentials = None
+    key_bytes = key.encode() or (credentials.secret if credentials else b"bff-admin")
+    sessions = AdminSessions(sessions_path(auth_file))
     challenges: dict[str, tuple[float, str, str]] = {}
     attempts: deque[float] = deque()
     sources: dict[str, deque[float]] = {}
@@ -106,12 +127,13 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
             raise HTTPException(403, "仅允许本机同源请求")
 
     async def session(request: Request) -> str:
-        now = time.monotonic()
         presented = request.cookies.get(COOKIE, "")
-        known = sessions.get(digest(presented))
-        if known is None or known[0] <= now:
+        csrf = sessions.get(
+            presented, epoch=credentials.epoch if credentials else 0, now=time.time()
+        )
+        if csrf is None:
             raise HTTPException(401, "请登录管理平台")
-        return known[1]
+        return csrf
 
     async def change(request: Request, csrf: Annotated[str, Depends(session)]) -> str:
         origin(request)
@@ -137,26 +159,40 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
                 raise HTTPException(429, "请稍后重试")
         attempts.append(now)
         source.append(now)
-        if not hmac.compare_digest(digest(body.credential), digest(key)):
-            raise HTTPException(401, "登录失败")
-        for item, expiry in tuple(sessions.items()):
-            if expiry[0] <= now:
-                sessions.pop(item)
-        if len(sessions) >= 16:
-            sessions.pop(next(iter(sessions)))
+        if body.credential is not None:
+            if not key or not hmac.compare_digest(digest(body.credential), digest(key)):
+                raise HTTPException(401, "登录失败")
+            username = "admin"
+        else:
+            if credentials is None or not body.username or body.password is None:
+                raise HTTPException(401, "本机尚未设置管理密码")
+            if not hmac.compare_digest(
+                body.username, credentials.username
+            ) or not credentials.verify(body.password):
+                raise HTTPException(401, "用户名或密码错误")
+            username = credentials.username
+        seconds = REMEMBER_SECONDS if body.remember else SESSION_SECONDS
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
-        sessions[digest(token)] = (now + SESSION_SECONDS, csrf)
+        sessions.add(
+            token,
+            csrf,
+            seconds=seconds,
+            epoch=credentials.epoch if credentials else 0,
+            username=username,
+            remember=body.remember,
+            now=time.time(),
+        )
         response.set_cookie(
             COOKIE,
             token,
-            max_age=SESSION_SECONDS,
+            max_age=seconds if body.remember else None,
             httponly=True,
             samesite="strict",
             secure=request.url.scheme == "https",
             path="/v2/admin",
         )
         response.headers["Cache-Control"] = "no-store"
-        return {"csrf": csrf}
+        return {"csrf": csrf, "username": username, "remember": body.remember}
 
     @route.get("/session")
     async def current(csrf: Annotated[str, Depends(session)], response: Response):
@@ -181,7 +217,7 @@ def install_admin(app, directory: CoreDirectory, key: str, dist: Path | None) ->
 
     @route.post("/logout")
     async def logout(request: Request, response: Response, _csrf: Annotated[str, Depends(change)]):
-        sessions.pop(digest(request.cookies.get(COOKIE, "")), None)
+        sessions.remove(request.cookies.get(COOKIE, ""))
         response.delete_cookie(COOKIE, path="/v2/admin")
         return {"ok": True}
 

@@ -27,6 +27,7 @@ from .model_provider import build_model
 from .providers.deepseek import native_search_model
 from .settings import Settings
 from .store import Store
+from .unified.admin_auth import set_password
 
 log = logging.getLogger(__name__)
 
@@ -396,6 +397,9 @@ def main() -> int:
     )
     login.add_argument("--require-pin", action="store_true", help="请求微信在绑定时要求手机验证码")
     commands.add_parser("init-db")
+    admin_password = commands.add_parser("admin-password", help="初始化或修改本机管理台密码")
+    admin_password.add_argument("--auth-file", type=Path, required=True)
+    admin_password.add_argument("--username")
     model_check = commands.add_parser("model-probe")
     model_check.add_argument("--env-file", type=Path)
     model_check.add_argument("--max-cost-micros", type=int)
@@ -457,6 +461,9 @@ def main() -> int:
             print("数据库初始化成功。")
 
     try:
+        if args.command == "admin-password":
+            print(f"已设置 {set_password(args.auth_file, args.username)}；重启 Core 后生效")
+            return 0
         if args.command == "quality-export":
             from .quality import export
 

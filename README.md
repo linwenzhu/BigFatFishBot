@@ -36,6 +36,15 @@ uv run --locked pytest -q tests/test_unified_core_v2.py
 
 `npm --prefix web ci && npm --prefix web run build` 构建管理台。为 V2 Core 配置独立的 `BFF_V2_ADMIN_KEY`，追加 `--admin-dist /absolute/path/web/dist` 后访问 `http://127.0.0.1:8810/admin/`。管理台包含服务状态、脱敏用户、人格、任务、费用与审计。参见 [Web 验收](docs/validation/D10-admin-web.md) 和 [可靠性边界](docs/validation/D08-message-reliability.md)。
 
+管理台支持用户名密码登录（默认用户名 `admin`）。在 Core 数据目录初始化或修改密码：
+
+```sh
+/path/to/app/.venv/bin/bigfatfish-v2 admin-password \
+  --auth-file /path/to/state/admin-auth.json
+```
+
+密码至少 12 位，交互式输入，不进入 shell 历史或日志。认证文件与会话文件均为 0600；勾选“记住登录”有效 30 天，未勾选为 12 小时浏览器会话。旧 `BFF_V2_ADMIN_KEY` 的 `credential` 登录继续保留给运维脚本。详见 [D16 管理台登录验收](docs/validation/D16-admin-auth.md)。
+
 ## 选择现有微信入口
 
 | 入口 | 好友如何使用 | 服务端所需 |

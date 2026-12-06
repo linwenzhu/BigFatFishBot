@@ -32,6 +32,7 @@ def create_app(
     *,
     admin_key: str = "",
     admin_dist: Path | None = None,
+    admin_auth: Path | None = None,
 ) -> FastAPI:
     directory = service if isinstance(service, CoreDirectory) else CoreDirectory(service)
     if (
@@ -137,13 +138,16 @@ def create_app(
         except Conflict:
             raise HTTPException(409, "receipt conflict") from None
 
-    if admin_key:
-        if (
+    auth_file = admin_auth
+    if auth_file is None and admin_key:
+        auth_file = directory.primary.bot.settings.data_dir / "admin-auth.json"
+    if admin_key or auth_file is not None:
+        if admin_key and (
             len(admin_key) < 40
             or not admin_key.isascii()
             or not admin_key.isalnum()
             or admin_key in tokens.values()
         ):
             raise ValueError("管理凭证必须使用独立的至少 40 字符 ASCII 字母数字")
-        install_admin(app, directory, admin_key, admin_dist)
+        install_admin(app, directory, admin_key, admin_dist, auth_file)
     return app

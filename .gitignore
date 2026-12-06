@@ -15,3 +15,5 @@ dist/
 
 # Local experiment artifacts
 /outputs/
+admin-auth.json
+admin-sessions.json
