@@ -20,9 +20,18 @@ from pathlib import Path
 GLOBAL_LIMIT_MICROS = 1_000_000
 GLOBAL_LIMIT_REQUESTS = 40
 HISTORICAL = (
-    ("historical-mistral", 12_265, 18, "Mistral A/B/C and exploratory attempts"),
-    ("historical-kimi", 26_386, 10, "Kimi A/B/C plus one failed turn_cost_limit attempt"),
+    ("historical-mistral", "historical", 12_265, 18, "Mistral A/B/C and exploratory attempts"),
+    (
+        "historical-kimi",
+        "kimi-r1",
+        26_386,
+        10,
+        "Kimi A/B/C plus one failed turn_cost_limit attempt",
+    ),
 )
+KIMI_APPROVAL = "kimi-r1"
+KIMI_MAX_MICROS = 987_735
+KIMI_MAX_REQUESTS = 20
 
 
 class LedgerError(RuntimeError):
@@ -91,14 +100,19 @@ class AcceptanceLedger:
                     " VALUES('historical','mixed','mixed','mixed',0,0,?)",
                     (int(time.time()),),
                 )
-                for name, micros, requests, note in HISTORICAL:
+                db.execute(
+                    "INSERT OR IGNORE INTO approval(id,provider,profile,model,max_micros,max_requests,created_at)"
+                    " VALUES(?,'kimi','kimi','kimi-k3.1-pro',?,?,?)",
+                    (KIMI_APPROVAL, KIMI_MAX_MICROS, KIMI_MAX_REQUESTS, int(time.time())),
+                )
+                for name, approval, micros, requests, note in HISTORICAL:
                     db.execute(
                         "INSERT OR IGNORE INTO attempt(id,approval_id,scenario,provider,profile,model,"
                         "reserved_micros,actual_micros,input_tokens,output_tokens,status,created_at,requests,note)"
                         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             name,
-                            "historical",
+                            approval,
                             "historical",
                             "mixed",
                             "mixed",
@@ -114,6 +128,28 @@ class AcceptanceLedger:
                         ),
                     )
                 db.execute("INSERT INTO meta(key,value) VALUES('history_seeded','1')")
+            # Idempotent migration from the old per-global seed to the correct
+            # Kimi sub-authorization. Global totals are unchanged; only the
+            # approval attribution moves.
+            db.execute(
+                "INSERT OR IGNORE INTO approval(id,provider,profile,model,max_micros,max_requests,created_at)"
+                " VALUES(?,'kimi','kimi','kimi-k3.1-pro',?,?,?)",
+                (KIMI_APPROVAL, KIMI_MAX_MICROS, KIMI_MAX_REQUESTS, int(time.time())),
+            )
+            db.execute(
+                "UPDATE attempt SET approval_id=? WHERE id='historical-kimi' AND approval_id='historical'",
+                (KIMI_APPROVAL,),
+            )
+            db.execute(
+                "UPDATE approval SET max_micros=?,max_requests=? WHERE id=? AND (max_micros<? OR max_requests<?)",
+                (
+                    KIMI_MAX_MICROS,
+                    KIMI_MAX_REQUESTS,
+                    KIMI_APPROVAL,
+                    KIMI_MAX_MICROS,
+                    KIMI_MAX_REQUESTS,
+                ),
+            )
 
     def _init(self) -> None:
         self._db.executescript(
@@ -405,16 +441,35 @@ class LedgerModel:
         except BaseException:
             self._ledger.fail(attempt)
             raise
+        prompt_tokens = getattr(result, "prompt_tokens", None)
+        completion_tokens = getattr(result, "completion_tokens", None)
+        # A non-empty provider request cannot have zero prompt tokens. Treat
+        # <=0/missing/non-integer values as unknown, not as a trusted zero.
+        measured = (
+            type(prompt_tokens) is int
+            and type(completion_tokens) is int
+            and prompt_tokens > 0
+            and completion_tokens >= 0
+            and getattr(result, "usage_measured", True) is not False
+        )
+        if not measured:
+            self._ledger.settle(
+                attempt,
+                actual_micros=None,
+                input_tokens=None,
+                output_tokens=None,
+            )
+            return result
         actual = rates.cost(
-            int(getattr(result, "prompt_tokens", 0) or 0),
-            int(getattr(result, "completion_tokens", 0) or 0),
+            prompt_tokens,
+            completion_tokens,
             cached=getattr(result, "cached_input_tokens", None),
             write=getattr(result, "cache_write_tokens", None),
         )
         self._ledger.settle(
             attempt,
             actual_micros=actual,
-            input_tokens=int(getattr(result, "prompt_tokens", 0) or 0),
-            output_tokens=int(getattr(result, "completion_tokens", 0) or 0),
+            input_tokens=prompt_tokens,
+            output_tokens=completion_tokens,
         )
         return result

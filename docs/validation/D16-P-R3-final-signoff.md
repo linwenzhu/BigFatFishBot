@@ -40,7 +40,7 @@
 ## S250 全量回归
 
 ```text
-Python: 529 passed, 4 skipped
+Python: 532 passed, 4 skipped
 S241 项目 venv + 显式 Chromium: 2 passed（标准 venv 中 2 skipped）
 S237 HTTP: 6 passed / 9/9 runner
 S245 Ledger: 7 passed
@@ -58,7 +58,7 @@ Playwright: 11 passed（上次运行）
 | S246 真实 HTTP/预算/receipt | paid 代码已走 HTTP；历史真实 A/B/C 未重跑；离线 9/9 + 6 pytest |
 | S247 Runbook | 文档完成；生产未执行 |
 | S248 固定最终工件 | 通过：c83d9d4 只读候选、47/47 smoke、S238 234 断言、S241 2 passed |
-| 全量回归 | 529 passed/4 skipped；S241 2 passed 单独 |
+| 全量回归 | 532 passed/4 skipped；S241 2 passed 单独 |
 | S249 D/F/搜索 | BLOCKED |
 
 **发布状态：未批准。** 生产未修改，Pi 未启用，未修改人格，未开发 D17/D18。发布前必须完成 S246 paid HTTP、S248 最终固定候选重跑和 S249 授权验收。

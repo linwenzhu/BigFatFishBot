@@ -516,6 +516,8 @@ class _Observed:
     new_runs: list[dict[str, Any]] = field(default_factory=list)
     configured: str = ""
     final_engine: str = ""
+    configured_engine: str = ""
+    source_urls: list[str] = field(default_factory=list)
     tool_rows: dict[str, int] = field(default_factory=dict)
     metered_requests: int = 0
     cross_store_isolated: bool | None = None
@@ -789,10 +791,12 @@ class CoreHttpAcceptance:
         call_start = len(core.recording.calls)
         try:
             persona, _ = await core.directory.services[scenario.channel].bot.personas.resolve(user)
-            observed.final_engine = core.directory.services[scenario.channel].bot.engines.selection(
-                persona.id
-            )["effective"]
+            observed.configured_engine = core.directory.services[
+                scenario.channel
+            ].bot.engines.selection(persona.id)["effective"]
+            observed.final_engine = observed.configured_engine
         except Exception:
+            observed.configured_engine = ""
             observed.final_engine = ""
         submitted = await http.post("/v2/messages", json=payload)
         observed.submitted = submitted.status_code
@@ -823,6 +827,20 @@ class CoreHttpAcceptance:
                 observed.receipt_replay_status = replay.status_code
                 task = await self._wait_task(http, observed.task_id, want_reply=False)
                 observed.task_state = str(task.get("state", observed.task_state))
+        try:
+            bot = core.directory.services[scenario.channel].bot
+            persona, _ = await bot.personas.resolve(user)
+            actual = bot.engines.versions.get(persona.id, {})
+            if actual.get("engine"):
+                observed.final_engine = str(actual["engine"])
+            _, sources = await store.latest_tool_sources(user, persona.id)
+            observed.source_urls = [
+                str(source.get("url"))
+                for source in sources
+                if isinstance(source, dict) and source.get("url")
+            ]
+        except Exception:
+            pass
         observed.calls = core.recording.calls[call_start:]
         observed.new_runs = [
             run
@@ -912,6 +930,9 @@ class CoreHttpAcceptance:
             "configured_runtime": observed.configured,
             "executed_runtime": observed.executed_runtime,
             "final_engine": observed.final_engine,
+            "configured_engine": observed.configured_engine,
+            "engine_actually_used": observed.final_engine,
+            "source_urls": observed.source_urls,
             "fallback": observed.fallback,
             "new_run_ids": [run["run_id"] for run in observed.new_runs],
             "run_ids_new": all(
@@ -933,9 +954,6 @@ class CoreHttpAcceptance:
                 and observed.duplicate_parts == len(observed.parts)
             ),
             "cross_store_isolated": observed.cross_store_isolated,
-            "source_urls": [
-                source.url for source in (result.sources if result is not None else ())
-            ],
         }
 
     def _delivery_checks(self, observed: _Observed) -> Checks:

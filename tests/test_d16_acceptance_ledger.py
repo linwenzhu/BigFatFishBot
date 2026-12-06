@@ -47,6 +47,15 @@ def test_history_is_global_idempotent_and_cannot_be_reseeded(tmp_path):
     assert second.summary("approval-a").global_requests == 28
 
 
+def test_kimi_history_is_charged_to_its_subauthorization(tmp_path):
+    ledger = AcceptanceLedger(tmp_path / "ledger.sqlite3")
+    summary = ledger.summary("kimi-r1")
+    assert summary.approval_spent_micros == 26_386
+    assert summary.approval_requests == 10
+    assert summary.approval_remaining_micros == 961_349
+    assert summary.approval_remaining_requests == 10
+
+
 def test_global_accumulates_across_approvals_and_scopes_reject_mismatch(tmp_path):
     ledger = make(tmp_path / "ledger.sqlite3", history=False)
     ledger.register(
@@ -161,6 +170,33 @@ def test_concurrent_cross_process_does_not_oversell(tmp_path):
     assert sum(item is not None for item in results) == 1
 
 
+def test_ledger_model_missing_usage_freezes_and_retains_reservation(tmp_path):
+    class NoUsageModel:
+        name = "fake"
+        identity = type("Identity", (), {"provider_id": "fake-provider"})()
+        rates = ModelRates(1_000_000, 1_000_000)
+        capabilities = type("Caps", (), {"function_calling": True})()
+
+        async def complete(self, messages, *, max_tokens, **options):
+            return Completion("ok", 0, 0, model_version="fake")
+
+    ledger = AcceptanceLedger(tmp_path / "ledger.sqlite3", seed_history=False)
+    ledger.register(
+        "fake",
+        provider="fake-provider",
+        profile="fake",
+        model="fake",
+        max_micros=100_000,
+        max_requests=20,
+    )
+    model = LedgerModel(NoUsageModel(), ledger, "fake", "B")
+    with pytest.raises(LedgerOverrun):
+        asyncio.run(model.complete([{"role": "user", "content": "x"}], max_tokens=8))
+    summary = ledger.summary("fake")
+    assert summary.global_spent_micros > 0
+    assert summary.frozen is True
+
+
 def test_ledger_model_reserves_and_marks_overrun_not_truncated(tmp_path):
     class FakeModel:
         name = "fake"
@@ -184,3 +220,28 @@ def test_ledger_model_reserves_and_marks_overrun_not_truncated(tmp_path):
     asyncio.run(model.complete([{"role": "user", "content": "x"}], max_tokens=8))
     assert ledger.summary("approval-fake").global_spent_micros > 0
     assert ledger.summary("approval-fake").frozen is False
+
+
+def test_old_historical_kimi_row_is_migrated_to_subauth_without_double_count(tmp_path):
+    path = tmp_path / "ledger.sqlite3"
+    ledger = AcceptanceLedger(path, seed_history=False)
+    with ledger._transaction() as db:
+        db.execute(
+            "INSERT INTO approval(id,provider,profile,model,max_micros,max_requests,created_at) VALUES('historical','mixed','mixed','mixed',0,0,1)"
+        )
+        db.execute(
+            "INSERT INTO attempt(id,approval_id,scenario,provider,profile,model,reserved_micros,actual_micros,input_tokens,output_tokens,status,created_at,requests,note) "
+            "VALUES('historical-kimi','historical','historical','mixed','mixed','mixed',26386,26386,0,0,'historical_aggregate',1,10,'old')"
+        )
+        db.execute(
+            "INSERT INTO attempt(id,approval_id,scenario,provider,profile,model,reserved_micros,actual_micros,input_tokens,output_tokens,status,created_at,requests,note) "
+            "VALUES('historical-mistral','historical','historical','mixed','mixed','mixed',12265,12265,0,0,'historical_aggregate',1,18,'old')"
+        )
+        db.execute("INSERT INTO meta(key,value) VALUES('history_seeded','1')")
+    ledger.close()
+    migrated = AcceptanceLedger(path)
+    summary = migrated.summary("kimi-r1")
+    assert summary.global_spent_micros == 38_651
+    assert summary.approval_spent_micros == 26_386
+    assert summary.approval_requests == 10
+    assert summary.approval_remaining_micros == 961_349

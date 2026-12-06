@@ -4,7 +4,7 @@
 
 ## 固定候选
 
-S239 已验证候选：`~/Library/Application Support/BigFatFishBot-D16/c83d9d405e79e86f92af8a75422281ec0c41eb67`。真实目录、非 worktree symlink；代码工件 SHA `194145b...`，本轮后续 S237/S241 变更需重新固定后再用于生产。
+固定候选：`~/Library/Application Support/BigFatFishBot-D16/c83d9d405e79e86f92af8a75422281ec0c41eb67`。真实目录、非 worktree symlink、只读；代码 SHA `c83d9d4`；已在最小 launchd PATH 完成 47/47 smoke、S238 234 断言和 S241 Native 2 passed。
 
 ```bash
 CAND="$HOME/Library/Application Support/BigFatFishBot-D16/c83d9d405e79e86f92af8a75422281ec0c41eb67"
@@ -12,6 +12,13 @@ APP="$CAND/app"
 STATE="$CAND/state"
 NODE="/opt/homebrew/bin/node"
 WORKER="$APP/runtimes/pi/src/main.ts"
+```
+
+预检（只读，生成实际候选 plist；不写生产）：
+
+```bash
+$APP/.venv/bin/python "$APP/scripts/d16_deployment_preflight.py" --candidate "$CAND"
+# 期望：PREFLIGHT PASS，并生成 $CAND/launchd/com.bigfatfishbot.d16.{core,qq,ilink}.plist
 ```
 
 候选校验：
@@ -35,9 +42,9 @@ Worker 无 build 命令，直接使用 `src/main.ts`；Pi SDK 必须为 1.8.0。
 AGENT_RUNTIME=legacy
 PI_RUNTIME_ENABLED=true
 PI_WORKER_COMMAND=/opt/homebrew/bin/node
-PI_WORKER_SCRIPT=<CAND>/app/runtimes/pi/src/main.ts
+PI_WORKER_SCRIPT=$APP/runtimes/pi/src/main.ts
 PI_MAX_CONCURRENT_RUNS=2
-DATA_DIR=<CAND>/state
+DATA_DIR=$STATE
 ```
 
 `PI_RUNTIME_ENABLED=true` 只表示具备切换能力；默认仍 Legacy。共享 `agent-runtime.json` 不得预先写成 Pi。
@@ -56,19 +63,25 @@ BFF_E2E_PORT=18881 .venv/bin/python e2e/start_candidate.py
 实际 label：`com.bigfatfishbot.v2.candidate.core`、`.qq`、`.ilink`。实际生产根：`$HOME/Library/Application Support/BigFatFishBot-D14/3614b03`。
 
 ```bash
+OLD="$HOME/Library/Application Support/BigFatFishBot-D14/3614b03"
+NEW="$CAND"
+PLISTS="$NEW/launchd"
 # 1. 停止接收：先停适配器
-launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.qq.plist
-launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.ilink.plist
-# 2. 等待队列排空；确认无 pending/receipt 任务
-# 3. 最终一致性备份：SQLite backup API / WAL checkpoint，不覆盖旧备份
+launchctl bootout gui/$(id -u) "$HOME/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.qq.plist" || exit 1
+launchctl bootout gui/$(id -u) "$HOME/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.ilink.plist" || exit 1
+# 2. 排空：检查 admin overview、tasks、outbox、receipt；超时则重新 bootstrap 旧适配器
+# 3. 最终一致性备份：SQLite backup API；保留 WAL；不覆盖旧备份
+sqlite3 "$OLD/state/qq/bot.sqlite3" ".backup '$NEW/backups/qq-final.sqlite3'"
+sqlite3 "$OLD/state/ilink/bot.sqlite3" ".backup '$NEW/backups/ilink-final.sqlite3'"
 # 4. 停止旧 Core
-launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.core.plist
-# 5. 切换 services.json / 候选 plist 到固定候选
-# 6. 启动候选 Core，等待 /health
-launchctl bootstrap gui/$(id -u) <candidate-core.plist>
-# 7. 启动唯一 QQ/iLink 适配器
-launchctl bootstrap gui/$(id -u) <candidate-qq.plist>
-launchctl bootstrap gui/$(id -u) <candidate-ilink.plist>
+launchctl bootout gui/$(id -u) "$HOME/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.core.plist" || exit 1
+# 5. 候选 services.json/dual.json 已在预检生成；确认只指向 NEW/state 与权威 D11 数据
+# 6. 启动候选 Core，等待 /health；失败则执行二级回滚
+launchctl bootstrap gui/$(id -u) "$PLISTS/com.bigfatfishbot.d16.core.plist" || exit 1
+curl --fail --retry 20 --retry-delay 1 http://127.0.0.1:8810/health || exit 1
+# 7. 启动唯一 QQ/iLink 适配器；任何重复实例立即停止
+launchctl bootstrap gui/$(id -u) "$PLISTS/com.bigfatfishbot.d16.qq.plist" || exit 1
+launchctl bootstrap gui/$(id -u) "$PLISTS/com.bigfatfishbot.d16.ilink.plist" || exit 1
 ```
 
 每步失败立即停止；不得双开适配器。`launchd` PATH 不含 `/opt/homebrew/bin`，候选必须使用绝对 Node，或显式修正 PATH。
@@ -94,10 +107,12 @@ curl --fail http://127.0.0.1:8810/health
 二级：
 
 ```bash
-launchctl bootout gui/$(id -u) <candidate-adapters-and-core>
-launchctl bootstrap gui/$(id -u) <old-core.plist>
-launchctl bootstrap gui/$(id -u) <old-qq.plist>
-launchctl bootstrap gui/$(id -u) <old-ilink.plist>
+launchctl bootout gui/$(id -u) "$PLISTS/com.bigfatfishbot.d16.qq.plist" || true
+launchctl bootout gui/$(id -u) "$PLISTS/com.bigfatfishbot.d16.ilink.plist" || true
+launchctl bootout gui/$(id -u) "$PLISTS/com.bigfatfishbot.d16.core.plist" || true
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.core.plist" || exit 1
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.qq.plist" || exit 1
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.ilink.plist" || exit 1
 ```
 
 保留候选期间最新权威数据库与 receipt，不自动恢复过期备份；回滚后核对无丢失、无重复、旧程序可读。

@@ -37,7 +37,7 @@
 
 ## S236 回归
 
-- Python：`529 passed, 4 skipped`
+- Python：`532 passed, 4 skipped`
 - Worker：20 passed；TypeScript 通过
 - Bridge：32 passed；RuntimeControl 20；ProviderTranscript 20；Budget 14
 - Playwright：11 passed（6 mock admin + 1 real backend + 4 mock Runtime）

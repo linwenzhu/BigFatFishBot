@@ -202,15 +202,17 @@ async def _run_paid(args: argparse.Namespace) -> int:
         print("paid_execution=refused: approval id is not pre-registered", file=sys.stderr)
         return 2
     ledger = AcceptanceLedger(FIXED_LEDGER, seed_history=True)
-    ledger.register(
-        FIXED_APPROVAL,
-        provider="kimi",
-        profile="kimi",
-        model="kimi-k3.1-pro",
-        max_micros=args.max_paid_micros,
-        max_requests=args.max_requests,
-    )
     summary = ledger.summary(FIXED_APPROVAL)
+    if (
+        args.max_paid_micros > summary.approval_remaining_micros
+        or args.max_requests > summary.approval_remaining_requests
+    ):
+        print(
+            "paid_execution=refused: requested limits exceed the registered authorization",
+            file=sys.stderr,
+        )
+        ledger.close()
+        return 2
     print("ledger_spent_micros=", summary.global_spent_micros)
     print("ledger_requests=", summary.global_requests)
     print("ledger_remaining_micros=", summary.global_remaining_micros)
@@ -273,14 +275,6 @@ async def _run_paid(args: argparse.Namespace) -> int:
         # not modify the production model selection file.
         model = control.profiles[selected_profile]
         provider = getattr(getattr(model, "identity", None), "provider_id", None)
-        ledger.register(
-            FIXED_APPROVAL,
-            provider=str(provider),
-            profile=selected_profile,
-            model=str(getattr(model, "name", "unknown")),
-            max_micros=args.max_paid_micros,
-            max_requests=args.max_requests,
-        )
         ledger_model = LedgerModel(
             model, ledger, FIXED_APPROVAL, "bootstrap", profile=selected_profile
         )
