@@ -4,10 +4,10 @@
 
 ## 固定候选
 
-S239 已验证候选：`~/Library/Application Support/BigFatFishBot-D16/194145b30fe3b6f210a786bf8ecc01ae8074d866`。真实目录、非 worktree symlink；代码工件 SHA `194145b...`，本轮后续 S237/S241 变更需重新固定后再用于生产。
+S239 已验证候选：`~/Library/Application Support/BigFatFishBot-D16/c83d9d405e79e86f92af8a75422281ec0c41eb67`。真实目录、非 worktree symlink；代码工件 SHA `194145b...`，本轮后续 S237/S241 变更需重新固定后再用于生产。
 
 ```bash
-CAND="$HOME/Library/Application Support/BigFatFishBot-D16/194145b30fe3b6f210a786bf8ecc01ae8074d866"
+CAND="$HOME/Library/Application Support/BigFatFishBot-D16/c83d9d405e79e86f92af8a75422281ec0c41eb67"
 APP="$CAND/app"
 STATE="$CAND/state"
 NODE="/opt/homebrew/bin/node"

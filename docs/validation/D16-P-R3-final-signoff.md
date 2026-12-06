@@ -28,8 +28,10 @@
 ## S248 固定候选与回滚复跑
 
 - 固定候选 `~/Library/Application Support/BigFatFishBot-D16/194145b...`：真实目录、无 worktree symlink、只读、443 文件 manifest、Pi SDK 1.8.0、Node v26.12.1、Worker src/main.ts、最小 launchd PATH 下 47/47 smoke。
-- **阻塞**：候选代码 SHA 是 `194145b`，晚于它的 S237/S241/S245 变更未进入固定工件；必须用最终代码 SHA 重新固定并重跑 S238/smoke。当前不能作为最终工件。
-- S238 已在 194145b 工作树/受控副本实际通过 234 断言；固定工件复跑尚未执行。
+- **已重新固定**：最终候选 `~/Library/Application Support/BigFatFishBot-D16/c83d9d405e...`，代码 SHA `c83d9d4`；真实目录、非 symlink、只读、MANIFEST；非 editable 安装最终源码。
+- 最小 launchd PATH smoke：47/47 PASS（双渠道握手、绝对 Node/Worker、Legacy→Pi→Legacy、SIGTERM 回收）。
+- **S238 已绑定最终候选复跑 PASS**：QQ 8055→8070、iLink 2386→2404，234 断言，报告 `D16-S238-migration-rollback-drill-final.json`。
+- **S241 已在最终候选 + 项目 venv/显式 Chromium 复跑 2 passed**。
 
 ## S249 Kimi D/F 与真实搜索
 
@@ -53,9 +55,9 @@ Playwright: 11 passed（上次运行）
 | 门槛 | 状态 |
 |---|---|
 | S245 全局账本/overrun | 源码与测试完成 |
-| S246 真实 HTTP/预算/receipt | 离线 HTTP 9/9；paid 分支已改走 HTTP；真实 Provider 重跑未执行 |
+| S246 真实 HTTP/预算/receipt | paid 代码已走 HTTP；历史真实 A/B/C 未重跑；离线 9/9 + 6 pytest |
 | S247 Runbook | 文档完成；生产未执行 |
-| S248 固定最终工件 | **未完成**：候选 SHA 194145b 早于最终代码 |
+| S248 固定最终工件 | 通过：c83d9d4 只读候选、47/47 smoke、S238 234 断言、S241 2 passed |
 | 全量回归 | 529 passed/4 skipped；S241 2 passed 单独 |
 | S249 D/F/搜索 | BLOCKED |
 
