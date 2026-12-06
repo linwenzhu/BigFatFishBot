@@ -128,11 +128,12 @@ class CompatibleProvider:
             log.warning(
                 "provider_http_error",
                 extra={
-                    "provider": getattr(self, "provider", ""),
-                    "status": error.response.status_code,
-                    "error_type": str(detail.get("type", ""))[:80],
-                    "error_code": str(detail.get("code", ""))[:80],
-                    "error_message": str(detail.get("message", ""))[:160],
+                    "error_type": str(detail.get("type") or "upstream_http")[:80],
+                    "http_status": error.response.status_code,
+                    "platform_code": str(detail.get("code", ""))[:80],
+                    "platform_error_code": str(
+                        detail.get("message") or error.response.headers.get("content-type", "")
+                    )[:160],
                 },
             )
             raise ModelUnavailable("upstream_request_failed") from None
