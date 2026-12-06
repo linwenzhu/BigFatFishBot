@@ -46,3 +46,14 @@ PRAGMA integrity_check;
 ```
 
 随后启动经审查的旧程序和旧适配器。旧版无文学命令，使用旧版的 `/forget` 或角色权限撤回可触发表级级联删除。停留在旧版期间，单独的每日创作删除请求需通过受控离线维护处理。再次升级从关闭态开始，重新核实并取得当事人模型处理和发送许可。代数及授权修订隔离旧作品的模型上下文。若必须从旧备份恢复，在隔离区核对同意、删除及队列状态，在合并撤回记录前保持全部创作和投递停用。SQLite WAL 和旧备份不保证即时物理擦除，应按本机备份保留策略处理。
+
+## W4 更新
+
+以上面的历史步骤作为 V11 迁移背景。W4 上线与排空使用独立 D16 集成树，见 [W4 验收](../validation/VERA-W4-validation.md)。
+
+- 中国区 profile 通过 DAILY_WRITING_PROFILES_FILE 传入，复用 Providers 格式及私有凭证引用。官方端点为 https://api.moonshot.cn/v1，配置 Kimi K3.1 Pro、JSON、低推理、max_tokens 和 768 推理预留。填写启用时核实的四项人民币微单位/百万 Token 费率，控制台选择 CNY。普通聊天使用原配置。
+- 私有配置需要 DAILY_WRITING_FX_USD_PER_CNY_PPM、含时区的 DAILY_WRITING_FX_VALID_UNTIL 和 DAILY_WRITING_FX_BASIS。以独立批准的保守换算值和可审计依据为准。模型、端点、费率及依据发生变化时重新确认受影响的授权。上线前核验账户计价及实际系统总费用。
+- 管理员从指定日期预检发起手动任务。用户需要重新确认模型用途，并分别使用 /daily-writing manual on 和 /daily-writing review on 确认手动投递与后台读稿。未来素材延长使用 /daily-writing retention <小时> <天> 并二次确认。自动发送采用本人同意加逐用户管理开关，默认关闭。
+- iLink context 只在适配器内存中，正数 BFF_ILINK_CONTEXT_SECONDS 可缩短 6 小时本地上限。重启、解绑和凭证轮换后等待真实新入站。平台接受、手机收件、实际会话时限和配额各自需要证据。
+- D16 排空前关闭创作与发送总开关。排空工具额外查看生成中和已领取/发送中的分片。未知结果不重发。未送达作品仍可从文集读取，额度和去重状态保留。
+- 回退原 D16 仍使用权威 SQLite，并先停用所有创作出站。回退到旧 W3 阅读器时，把 dw_config.value 改为严格 W3 可读字段，enabled=false、delivery=false。轮换授权修订，清除 auto_due、manual_since、review_since 和 model_since。清理采集副本与有效待发并保留文章、已受理回执及计量。再次升级保持关闭并重新取得有效授权。用备份恢复前核对撤回记录和旧队列。

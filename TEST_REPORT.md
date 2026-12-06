@@ -1,5 +1,10 @@
 # 最终测试报告
 
+## VERA 每日文学创作 W4
+
+- 专项与实际回滚 37 通过。D16 集成 Python 全量 598 通过、6 跳过，10 个本地端口失败节点同环境基线一致。浏览器断言受权限阻塞，真实模型调用与渠道发送为零。
+- [W4 验收](docs/validation/VERA-W4-validation.md)
+
 ## VERA 每日文学创作 W2/W3
 
 - 专项及旧人格合并回归 26 通过，含实际 SQLite V11 回滚、防删除数据复活及 HTTP Mock。Pi Worker 20 通过，Ruff、Web 类型和构建通过。
