@@ -16,8 +16,8 @@ case "$root" in
 esac
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo"
-if [ "$(git rev-parse HEAD)" != "$sha" ]; then
-  printf 'HEAD does not match requested sha\n' >&2
+if ! git merge-base --is-ancestor "$sha" HEAD; then
+  printf 'requested sha is not an ancestor of HEAD\n' >&2
   exit 2
 fi
 app="$root/app"

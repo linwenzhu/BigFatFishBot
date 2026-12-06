@@ -1,11 +1,11 @@
 # D16-P 生产候选 Runbook（仅准备，不执行）
 
-生产写操作、launchctl 切换、手机验收均未执行；执行前必须得到用户批准。工具位于开发工作树/固定 Git SHA，不复制进冻结 app。
+生产写操作、launchctl 切换、手机验收均未执行；执行前必须得到用户批准。工具位于开发工作树/固定 Git SHA `f14296660d6cdf38ba32cad96c152a68e775ce54`，不复制进冻结 app。
 
 ## 固定工件与工具
 
 ```bash
-SHA=8610475d1bce5c40f681c628eb4f982d47aaa482
+SHA=d4c82c468ba6fc112ea676eb4995d845bd3496f1
 CAND="$HOME/Library/Application Support/BigFatFishBot-D16/$SHA"
 APP="$CAND/app"
 STAGE="$CAND-staging"

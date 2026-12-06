@@ -1,6 +1,6 @@
 # D16-P DeepSeek Flash 最终收尾签核
 
-基线 `3786a70`；代码工件 `8610475d1bce5c40f681c628eb4f982d47aaa482`；工具/部署提交 `b131b87`。生产未部署、未重启、Pi 未启用、生产模型未修改、Kimi 历史 F FAIL 保留。
+基线 `3786a70`；代码提交 `d4c82c468ba6fc112ea676eb4995d845bd3496f1`；固定工件 `d4c82c468ba6fc112ea676eb4995d845bd3496f1`；工具/部署提交 `f14296660d6cdf38ba32cad96c152a68e775ce54`。生产未部署、未重启、Pi 未启用、生产模型未修改、Kimi 历史 F FAIL 保留。
 
 ## S256 模型与预算
 
@@ -16,7 +16,7 @@
 - 离线验证：
   - 单元：同 run 重复执行一次、不同参数执行、失败重试执行、跨 run 不共享缓存、并发合并（`tests/test_pi_runtime.py`）。
   - **真实 Native PromptManager + Fake Provider**：3 个请求（calculator×2 + datetime）仅 2 次实际执行，`tool_daily` calculator=1/datetime=1，最终提示证据各一次；`tests/test_sillytavern_native_real.py` **3 passed**（项目 venv + 显式 Chromium）。
-- 业务代码变更 → 重建固定工件 `8610475`（`git archive` + 锁定依赖 + MANIFEST/ARTIFACT，只读），S238 迁移/回滚演练复跑 **234 断言 PASS**（QQ 8055→8070、iLink 2386→2404）。
+- 业务代码变更 → 重建固定工件 `d4c82c468ba6fc112ea676eb4995d845bd3496f1`（`git archive` + 锁定依赖 + MANIFEST/ARTIFACT，只读），S238 迁移/回滚演练复跑 **234 断言 PASS**（新工件 `d4c82c468ba6fc112ea676eb4995d845bd3496f1`）（QQ 8055→8070、iLink 2386→2404）。
 
 ## S258 DeepSeek Flash 独立 F（已批准，一次）
 
@@ -53,6 +53,6 @@ Preflight: PASS（真实 Legacy 探测）；Drain drill: PASS
 ```
 
 - 历史通过保留：真实 DF PASS（3786a70 工具链）、Kimi A/B/C 通过、Kimi 独立 F FAIL（重复 calculator 3 次，未改写）。
-- 工件 SHA `8610475`；验收/工具 SHA `b131b87`（本轮部署工具提交）；生产未执行任何写操作。
+- 工件 SHA `d4c82c468ba6fc112ea676eb4995d845bd3496f1`；验收/工具 SHA `f14296660d6cdf38ba32cad96c152a68e775ce54`（本轮部署工具提交）；生产未执行任何写操作。
 - **受限 Legacy 发布申请**：初始 Legacy、Pi 不启用、生产 Kimi 不变；候选/备份/排空/preflight/回滚证据就绪，需用户批准切换与双渠道手机验收。
 - **完整 Pi 启用不批准**：需单独决定 Kimi 模型风险与生产 Pi 验收；DeepSeek F PASS 不自动覆盖。
