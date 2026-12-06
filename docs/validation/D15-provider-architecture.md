@@ -42,3 +42,15 @@
 - 生产发布 `e36119c0…`：原地更新 app/src、重装包、替换 web/dist、更新 release；重启 Core/QQ/iLink。管理台 release 一致，双渠道在线、积压 0，VERA v13 正常。
 - 模型面板：active=deepseek、key/budget ready；Kimi 未配置；`can_switch=false`。限流保持 QQ `[500,1M,300k]`、微信 `[2500,5M,0]`。
 - 回滚：恢复 `state/backups/pre-provider-20261206-155057/` 的 app/src、site-packages、web/dist、services/dual 后重启 Core；新增表可保留。真实模型、Mistral/Kimi 账户和手机送达仍未验证。
+
+## AIHubMix / Mistral 上线与故障修复（DSH，2026-12-06 16:18–16:46）
+
+- 生产新增 AIHubMix `mistral-large-3`（`https://aihubmix.com/v1`，256K，$0.5/M 入、$1.5/M 出），通过本机回环代理 `127.0.0.1:7890` 访问；当前 active 为 `mistral-large-3`，previous 为 DeepSeek。
+- 兼容供应商新增：`Connection.proxy` 仅允许本机回环 HTTP(S)；`CompatibleProvider` 使用独立 `httpx.AsyncClient(proxy=...)`；瞬时 5xx/传输失败重试一次。
+- 故障 1：AIHubMix 返回 **422 `extra_forbidden`**，拒绝消息的 `name` 字段（SillyTavern 示例消息 `example_user`）。修复：发送前剥离每条消息的 `name`，新增回归测试。
+- 故障 2：QQ 费用达到 299,429/300,000 后提示“模型已达上限”。处理：QQ 300k→1,000,000、共享 1,000,000→2,000,000 微美元/日；额度调整属于生产费用决策。
+- 故障 3：AIHubMix 偶发约 79 秒无响应，旧请求 `CancelledError`；将 provider timeout 90→45 秒并保留一次重试。
+- 故障 4：VERA `sillytavern_compose_failed MissingPromptFields / mandatory_fields`。修复：`native_limit` 不再扣除私有 packet，完整预算交给 SillyTavern，历史由后续裁剪处理。
+- 发布序列：`53933b8`（代理）→`5422b15`（重试）→`7cbcc75`/`a80d0e2`（诊断）→`6cf2e08`（name）→`687b453`（native budget，当前）。
+- 验证：全量 **366 passed, 2 skipped**；AIHubMix 目录 657 项含 `mistral-large-3`；最小 completion 与带 `name` 的合成请求均返回 `OK`；双渠道在线、积压 0；VERA v13。
+- 说明：本机直连 AIHubMix 被网络阻断，必须保留 7890 代理；未做真实付费 A/B 和手机送达验收。
