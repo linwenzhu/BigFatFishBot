@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 from pathlib import Path
 
@@ -469,9 +470,119 @@ async def test_pi_worker_health_and_cleanup():
         assert status["pid"]
         assert status["sdk_version"] == "1.8.0"
         assert status["protocol_version"] == "1.0"
+        assert status["health"] == "ready"
+        assert status["health_state"] == "ready"
+        assert status["active_runs"] == 0
+        assert status["validated_at"]
         assert status["max_concurrent_runs"] == 2
     finally:
         await runtime.close()
     status = runtime.status()
     assert status["running"] is False
     assert status["pid"] is None
+    assert status["health"] == "stopped"
+
+
+async def test_worker_crash_forces_new_handshake_and_next_task_succeeds():
+    import os
+    import signal
+
+    runtime = PiRuntime(settings())
+    try:
+        await runtime.validate()
+        first = runtime.status()
+        assert first["initialized_pid"]
+        os.kill(first["initialized_pid"], signal.SIGKILL)
+        await asyncio.sleep(0.3)
+        await runtime.validate()
+        second = runtime.status()
+        assert second["initialized"] is True
+        assert second["initialized_pid"] != first["initialized_pid"]
+        assert second["worker_generation"] > first["worker_generation"]
+
+        async def model(messages, tools, max_tokens):
+            return {
+                "text": "ok",
+                "tool_calls": [],
+                "usage": {"input": 1, "output": 1},
+                "model": "fake",
+                "finish_reason": "stop",
+            }
+
+        async def tool(name, arguments):
+            return {"content": "unused", "is_error": False}
+
+        result = await runtime.plan(
+            run_id="after-crash",
+            messages=[
+                {"role": "system", "content": "test"},
+                {"role": "user", "content": "hello"},
+            ],
+            tools=[],
+            model_complete=model,
+            tool_execute=tool,
+            max_model_calls=1,
+            max_tool_calls=1,
+            max_tokens=16,
+        )
+        assert result.status == "completed"
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize(
+    ("status", "stage", "should_fallback"),
+    [
+        ("failed", "startup", True),
+        ("failed", "handshake", True),
+        ("failed", "execution", False),
+        ("cancelled", "execution", False),
+        ("timeout", "execution", False),
+    ],
+)
+async def test_pi_failure_stage_controls_legacy_fallback(status, stage, should_fallback):
+    from types import SimpleNamespace
+
+    from bigfatfish.agent.pi_runtime import PiRunResult
+    from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
+    from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
+    from bigfatfish.budget import ModelSnapshot
+    from bigfatfish.model import Completion, ModelRates
+    from bigfatfish.settings import Settings
+
+    settings = Settings(_env_file=None, agent_model_loops=2, agent_tool_calls=2, agent_timeout=5)
+    agent = object.__new__(AgentRuntime)
+    agent.settings = settings
+    provider = SimpleNamespace(name="m", capabilities=SimpleNamespace(function_calling=True))
+    agent.budget = SimpleNamespace(
+        model=provider, snapshot=lambda: ModelSnapshot(provider, ModelRates(1, 1))
+    )
+    calls = {"model": 0}
+
+    async def fake_model(user, messages, authorized, revision, **options):
+        calls["model"] += 1
+        return Completion("done", 10, 2, model_version="m", finish_reason="stop")
+
+    class FakePi:
+        available = True
+
+        async def plan(self, **kwargs):
+            return PiRunResult(status=status, failure_stage=stage)
+
+    agent.model_request = fake_model
+    agent.pi_runtime = FakePi()
+    agent.runtime_mode = "pi"
+    evidence = EvidenceContext()
+    registry = Registry(Tool("calculator", "math", CalcArgs, calculate, "numeric"))
+    ctx = Context("u", "p", "r", frozenset({"calculator"}), "Asia/Shanghai", 2)
+    target = SimpleNamespace(kind="calculation_plan", raw="2+2")
+
+    async def invoke(name, raw):
+        return Result("4")
+
+    async def authorized():
+        return True
+
+    await agent.plan("u", target, ctx, registry, evidence, invoke, authorized, 1)
+    assert evidence.fallback is should_fallback
+    assert calls["model"] == (1 if should_fallback else 0)

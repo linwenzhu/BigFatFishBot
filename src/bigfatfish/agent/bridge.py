@@ -357,6 +357,11 @@ class PiBridge:
         return proc is not None and proc.returncode is None
 
     @property
+    def active_runs(self) -> int:
+        """Number of live run contexts, independent of cached Worker health."""
+        return len(self._runs)
+
+    @property
     def pid(self) -> int | None:
         return self._pid if self.running else None
 

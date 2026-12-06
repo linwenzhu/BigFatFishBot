@@ -34,6 +34,13 @@ class PiRunStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+class PiFailureStage(str, Enum):
+    STARTUP = "startup"
+    HANDSHAKE = "handshake"
+    EXECUTION = "execution"
+    SHUTDOWN = "shutdown"
+
+
 @dataclass(frozen=True)
 class PiRunResult:
     status: str
@@ -47,6 +54,8 @@ class PiRunResult:
     elapsed_ms: int = 0
     events: tuple[dict, ...] = ()
     error: str | None = None
+    failure_stage: str | None = None
+    executed_runtime: str = "pi"
 
 
 def pi_messages_to_chat(messages: Sequence[Mapping[str, Any]]) -> list[dict]:
@@ -155,6 +164,12 @@ class PiRuntime:
         self._started = False
         self._info: dict[str, Any] | None = None
         self._health: dict[str, Any] | None = None
+        self._validated_identity: tuple[int | None, int] | None = None
+        self._handshake_lock = asyncio.Lock()
+        self._validated_at: float | None = None
+        self._initialized_pid: int | None = None
+        self._worker_generation = 0
+        self._starting = False
         self.last_runs: deque[PiRunResult] = deque(maxlen=20)
         self._closed = False
 
@@ -167,19 +182,49 @@ class PiRuntime:
             and shutil.which(self.settings.pi_worker_command)
         )
 
-    async def validate(self) -> dict[str, Any]:
-        """Initialize and health-check the Worker before a Runtime switch."""
+    async def validate(self, *, force: bool = False) -> dict[str, Any]:
+        """Bind the handshake to the current Worker process, not a stale one."""
         if not self.available or self.bridge is None:
             raise PiUnavailable("Pi worker unavailable")
-        await self.bridge.start()
-        self._info = await self.bridge.initialize()
-        self._health = await self.bridge.health()
-        if not self._info.get("versions_match_pin"):
-            raise PiUnavailable("Pi SDK version mismatch")
-        if self._health.get("status") != "ok":
-            raise PiUnavailable("Pi worker health check failed")
-        self._started = True
-        return {**self._info, "health": self._health}
+        async with self._handshake_lock:
+            self._starting = True
+            await self.bridge.start()
+            bridge = self.bridge.status()
+            identity = (bridge.pid, bridge.restarts)
+            if (
+                not force
+                and self._info is not None
+                and self._validated_identity == identity
+                and bridge.running
+            ):
+                return {**self._info, "health": self._health}
+            # A new process/generation must never inherit the old Info/Health.
+            self._info = None
+            self._health = None
+            info = await self.bridge.initialize()
+            health = await self.bridge.health()
+            if not info.get("versions_match_pin"):
+                raise PiUnavailable("Pi SDK version mismatch")
+            if health.get("status") != "ok" or health.get("initialized") is not True:
+                raise PiUnavailable("Pi worker health check failed")
+            capabilities = info.get("capabilities")
+            if not isinstance(capabilities, Mapping) or (
+                capabilities.get("model_rpc") != "model.complete"
+                or capabilities.get("tool_rpc") != "tool.execute"
+            ):
+                raise PiUnavailable("Pi worker capabilities missing")
+            self._info = info
+            self._health = health
+            if self._validated_identity is None:
+                self._worker_generation = 1
+            elif self._validated_identity != identity:
+                self._worker_generation += 1
+            self._validated_identity = identity
+            self._initialized_pid = bridge.pid
+            self._validated_at = time.time()
+            self._started = True
+            self._starting = False
+            return {**info, "health": health}
 
     async def plan(
         self,
@@ -206,6 +251,7 @@ class PiRuntime:
         input_tokens = 0
         output_tokens = 0
         cancelled = False
+        stage = PiFailureStage.STARTUP.value
 
         async def model_handler(params: Mapping[str, Any]) -> dict:
             nonlocal model_calls, model_attempts, input_tokens, output_tokens
@@ -268,10 +314,8 @@ class PiRuntime:
             events.append(row)
 
         try:
-            await self.bridge.start()
-            if self._info is None:
-                self._info = await self.bridge.initialize()
-            self._started = True
+            await self.validate()
+            stage = PiFailureStage.EXECUTION.value
             result = await self.bridge.run_agent(
                 {
                     "run_id": run_id,
@@ -315,6 +359,7 @@ class PiRuntime:
             error=str(result.get("error"))
             if isinstance(result, Mapping) and result.get("error")
             else None,
+            failure_stage=stage if raw_status != PiRunStatus.COMPLETED.value else None,
         )
         self.last_runs.append(outcome)
         try:
@@ -329,6 +374,18 @@ class PiRuntime:
         bridge = self.bridge.status() if self.bridge else None
         info = self._info or {}
         health = self._health or {}
+        if not self.available:
+            state = "disabled"
+        elif self._closed or not (bridge and bridge.running):
+            state = "stopped"
+        elif self._starting or not info:
+            state = "starting"
+        elif bridge and bridge.last_error:
+            state = "failed"
+        elif health.get("status") != "ok" or health.get("initialized") is not True:
+            state = "degraded"
+        else:
+            state = "ready"
         return {
             "available": self.available,
             "active": self._started and not self._closed,
@@ -337,8 +394,14 @@ class PiRuntime:
             "sdk_version": info.get("pi_agent_core_version"),
             "protocol_version": info.get("protocol_version"),
             "initialized": bool(info),
-            "health": health.get("status"),
-            "active_runs": health.get("active_runs", 0),
+            "initialized_pid": self._initialized_pid,
+            "worker_generation": self._worker_generation,
+            "validated_at": self._validated_at,
+            "health": state,
+            "worker_health": health.get("status"),
+            "health_state": state,
+            "health_updated_at": self._validated_at,
+            "active_runs": self.bridge.active_runs if self.bridge else 0,
             "max_concurrent_runs": health.get(
                 "max_active_runs", self.settings.pi_max_concurrent_runs
             ),
@@ -356,6 +419,7 @@ class PiRuntime:
                     "output_tokens": item.output_tokens,
                     "elapsed_ms": item.elapsed_ms,
                     "error": item.error,
+                    "executed_runtime": item.executed_runtime,
                     "events": list(item.events),
                 }
                 for item in reversed(self.last_runs)
@@ -363,6 +427,14 @@ class PiRuntime:
         }
 
     async def close(self) -> None:
+        if self._closed:
+            return
         self._closed = True
         if self.bridge:
             await self.bridge.close()
+        self._info = None
+        self._health = None
+        self._validated_identity = None
+        self._initialized_pid = None
+        self._validated_at = None
+        self._started = False

@@ -661,6 +661,8 @@ class CoreService:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
+        # Channel-owned AgentRuntime/Pi workers must close even when the
+        # shared persona engine is closed once by CoreDirectory.
+        await self.bot.agent.close()
         if close_engine:
             await self.bot.engines.close()
-            await self.bot.agent.close()

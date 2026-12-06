@@ -207,6 +207,10 @@ class EvidenceContext:
     tool_attempted: bool = False
     model_attempt_count: int = 0
     tool_attempt_count: int = 0
+    tool_success_count: int = 0
+    tool_denied_count: int = 0
+    tool_invalid_count: int = 0
+    tool_timeout_count: int = 0
     authorization_revoked: bool = False
     fallback: bool = False
     memory_inputs: tuple[int, ...] = ()
@@ -605,8 +609,17 @@ class AgentRuntime:
             result.tool_attempt_count += 1
             if not await authorized():
                 result.authorization_revoked = True
+                result.tool_denied_count += 1
                 return Result(error="denied")
             seen = await self.executor.call(registry, ctx, name, raw)
+            if seen.error is None:
+                result.tool_success_count += 1
+            elif seen.error in {"denied", "privacy_or_permission", "unknown_tool"}:
+                result.tool_denied_count += 1
+            elif seen.error == "timeout":
+                result.tool_timeout_count += 1
+            elif seen.error in {"invalid_arguments", "invalid_expression", "tool_budget"}:
+                result.tool_invalid_count += 1
             content_blocked = (
                 protected(seen.content)
                 if name != "persona_knowledge"
@@ -784,11 +797,15 @@ class AgentRuntime:
             return completion_payload(response, model_name)
 
         async def tool_execute(name: str, arguments: Mapping) -> dict:
-            evidence.tool_attempted = True
-            evidence.tool_attempt_count += 1
             if name not in options:
+                evidence.tool_attempted = True
+                evidence.tool_attempt_count += 1
+                evidence.tool_denied_count += 1
                 return {"error": "denied"}
             if not await authorized():
+                evidence.tool_attempted = True
+                evidence.tool_attempt_count += 1
+                evidence.tool_denied_count += 1
                 evidence.authorization_revoked = True
                 return {"error": "authorization_changed"}
             seen = await invoke(name, json.dumps(dict(arguments), ensure_ascii=False))
@@ -832,47 +849,62 @@ class AgentRuntime:
         )
         if not options:
             return
-        if self.runtime_mode == "pi" and self.pi_runtime is not None and self.pi_runtime.available:
-            try:
-                outcome = await self.pi_plan(
-                    user,
-                    target,
-                    ctx,
-                    registry,
-                    evidence,
-                    invoke,
-                    authorized,
-                    revision,
-                    options,
-                )
-            except PiUnavailable as error:
-                log.warning("pi_plan_unavailable", extra={"error_type": type(error).__name__})
+        if self.runtime_mode == "pi":
+            if self.pi_runtime is None or not self.pi_runtime.available:
                 if (
                     evidence.model_attempted
                     or evidence.tool_attempted
+                    or evidence.results
                     or evidence.authorization_revoked
                     or not await authorized()
                     or ctx.remaining <= 0
                 ):
                     return
                 evidence.fallback = True
-                log.info("pi_plan_fallback")
-            except PiLimitError:
-                return
+                log.info("pi_plan_fallback", extra={"reason": "startup"})
             else:
-                safe_fallback = (
-                    outcome.status in {"failed", "timeout", "cancelled"}
-                    and not evidence.model_attempted
-                    and not evidence.tool_attempted
-                    and not evidence.results
-                    and not evidence.authorization_revoked
-                    and await authorized()
-                    and ctx.remaining > 0
-                )
-                if not safe_fallback:
+                try:
+                    outcome = await self.pi_plan(
+                        user,
+                        target,
+                        ctx,
+                        registry,
+                        evidence,
+                        invoke,
+                        authorized,
+                        revision,
+                        options,
+                    )
+                except PiUnavailable as error:
+                    log.warning("pi_plan_unavailable", extra={"error_type": type(error).__name__})
+                    if (
+                        evidence.model_attempted
+                        or evidence.tool_attempted
+                        or evidence.results
+                        or evidence.authorization_revoked
+                        or not await authorized()
+                        or ctx.remaining <= 0
+                    ):
+                        return
+                    evidence.fallback = True
+                    log.info("pi_plan_fallback", extra={"reason": "startup"})
+                except PiLimitError:
                     return
-                evidence.fallback = True
-                log.info("pi_plan_fallback")
+                else:
+                    safe_fallback = (
+                        outcome.status == "failed"
+                        and outcome.failure_stage in {"startup", "handshake"}
+                        and not evidence.model_attempted
+                        and not evidence.tool_attempted
+                        and not evidence.results
+                        and not evidence.authorization_revoked
+                        and await authorized()
+                        and ctx.remaining > 0
+                    )
+                    if not safe_fallback:
+                        return
+                    evidence.fallback = True
+                    log.info("pi_plan_fallback", extra={"reason": outcome.failure_stage})
         messages = [
             {
                 "role": "system",
