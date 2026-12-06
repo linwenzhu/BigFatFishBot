@@ -1,4 +1,4 @@
-# D16-P-R1 Kimi 真实验收计划（未执行）
+# D16-P-R1 Kimi 真实验收计划与实际结果
 
 ## 当前实际配置（只读核对）
 
@@ -37,4 +37,17 @@
 
 ## 状态
 
-**BLOCKED**：等待用户对实际 Kimi 模型、剩余费用和额外请求次数的明确批准；本轮未发起付费调用。
+**A/B/C 已执行；D/E/F 未执行。** 用户已批准新 Kimi 账本 20 请求 / 987,735 microUSD。
+
+## 实际执行结果（用户批准 20 次请求；费用上限 987,735 microUSD）
+
+- active profile：`kimi`；model `kimi-k3.1-pro`；provider `kimi`；function_calling=true。
+- 新 approval `kimi-r1`：20 次请求、987,735 microUSD 硬上限；隔离内存 Store、合成用户/角色。
+- 实际 Kimi A/B/C：
+  - A 普通闲聊：1 请求，487/68 Token，1,654 micro；Pi 未运行。
+  - B calculator：3 请求，1,699/411 Token，6,588 micro；`calculator` 成功。
+  - C calculator→datetime：3 请求，2,132/718 Token，10,064 micro；两工具成功，顺序规划。
+- 之前 B 因 `turn_cost_limit` 失败 1 请求/3,298 micro；已保留在 Kimi 账本，不删除。
+- Kimi 账本合计：**10 请求、26,386 microUSD**；remaining 10 请求 / 961,349 microUSD。
+- 原始 18 次/12,265 micro 与 Kimi 账本分开保留；总计 28 次、38,651 microUSD，仍低于 1,000,000 microUSD 总费用上限。
+- D/E/F 真实场景仍未执行；真实搜索/SillyTavern Native 未执行。

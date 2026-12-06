@@ -14,7 +14,7 @@
 
 ## S232 Kimi
 
-只读核对 active `kimi`/`kimi-k3.1-pro`、工具 true、费率 2/10；原授权剩余 **2 次请求、987,735 microUSD**。Kimi 矩阵会超过请求次数，必须新批准；**BLOCKED**，未发起 Kimi 付费调用。详见 [Kimi 计划](D16-P-R1-kimi-plan.md)。
+用户批准新的 Kimi 账本 20 请求 / 987,735 microUSD；实际 A 普通 1 请求、B calculator 3 请求、C 顺序双工具 3 请求，工具成功且无 fallback；Kimi 账本共 10 请求/26,386 microUSD（含一次 B 的 `turn_cost_limit` 失败保留）。D/E/F 未执行。详见 [Kimi 计划](D16-P-R1-kimi-plan.md)。
 
 ## S233 搜索与 SillyTavern
 
@@ -48,10 +48,10 @@
 | 门槛 | 状态 |
 |---|---|
 | 验收脚本预算/正确性 | **部分**：账本 5 项通过；HTTP Core/receipt/旧 run 测试未完成 |
-| 当前生产模型 Kimi 工具能力真实验证 | **BLOCKED**：需要新增请求次数批准 |
+| 当前生产模型 Kimi 工具能力真实验证 | A/B/C 通过；D/E/F 未执行 |
 | 搜索/真实 Native | **未执行** |
 | 迁移/无损回滚演练 | **未通过**：只完成一致性备份 |
 | 候选固定且 runbook 可执行 | Runbook 已写；候选仍为 worktree symlink，未固定安装 |
 | 全量回归 | 通过 516/2 |
 
-**发布状态：未批准。** 生产未部署，Pi 未启用，未修改人格。真实 Kimi/搜索/手机/生产切换需另行批准。
+**发布状态：未批准。** 生产未部署，Pi 未启用，未修改人格。真实搜索/手机/生产切换需另行批准；Kimi A/B/C 已完成。

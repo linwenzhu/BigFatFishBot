@@ -155,6 +155,8 @@ async def _run_paid(args: argparse.Namespace) -> int:
             "pi_worker_script": script,
             "agent_turn_total_requests": 4,
             "agent_turn_final_reserved_requests": 1,
+            "conversation_turn_cost_micros": args.max_paid_micros,
+            "conversation_turn_tokens": 80_000,
             "agent_model_loops": 3,
             "agent_tool_calls": 4,
             "global_daily_requests": args.max_requests,
