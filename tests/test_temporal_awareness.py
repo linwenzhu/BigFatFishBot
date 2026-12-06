@@ -4,6 +4,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from bigfatfish.bot import Bot
+from bigfatfish.budget import conservative_input
 from bigfatfish.conversation import GenerationRequest, TurnLimits
 from bigfatfish.conversation_budget import prepared_data, used_history, within_limit
 from bigfatfish.conversation_context import ConversationContext, snapshot
@@ -452,7 +453,9 @@ def test_st_effective_limit_reserves_the_final_block():
     request_time = native_request(with_time)
     limit_base, _ = prepared_data(request_base, ["卡片"])
     limit_time, _ = prepared_data(request_time, ["卡片"])
-    assert limit_base - limit_time == temporal.reserve_bytes([1, 2, 3])
+    # The native maxContext must not shrink: SillyTavern may otherwise clip a
+    # mandatory persona field. The block is fitted by dropping history instead.
+    assert limit_base == limit_time == 4_000
 
     native = [{"role": "system", "content": "卡片"}]
     for _, question, answer in history:
@@ -464,10 +467,11 @@ def test_st_effective_limit_reserves_the_final_block():
         )
     native.append({"role": "user", "content": "当前"})
     used = used_history(with_time, native, False)
-    final = finalize_native(native, used, with_time, request_time, limit_time)
+    final, used_after = finalize_native(native, used, with_time, request_time, limit_time)
     assert any("时间上下文" in row["content"] for row in final)
     assert final[-1] == {"role": "user", "content": "当前"}
     assert within_limit(final, request_time, limit_time)
+    assert used_after == used
 
 
 def test_skill_fallback_fits_near_budget_with_temporal_block():
@@ -499,3 +503,49 @@ def test_skill_fallback_fits_near_budget_with_temporal_block():
     assert any(row["role"] == "system" and row["content"] == block for row in messages)
     limit, _ = prepared_data(request, [])
     assert within_limit(messages, request, limit)
+
+
+def test_native_finalize_drops_oldest_history_when_the_block_does_not_fit():
+    persona = trim_persona()
+    history = [(index, f"问题{index}", f"回答{index}") for index in range(1, 4)]
+    times = [at(2026, 12, 5, 20, 0), at(2026, 12, 6, 9, 0), at(2026, 12, 6, 10, 0)]
+    temporal = context(
+        at(2026, 12, 6, 11, 0),
+        [TurnTime(turn, at) for (turn, _, _), at in zip(history, times, strict=True)],
+    )
+    shaped = snapshot(persona, "当前", history, lambda _: False)
+    context_rows = ConversationContext(
+        persona=shaped,
+        history=tuple(history),
+        memory=(),
+        evidence=(),
+        state_json="{}",
+        prior_tool_dialogue=(),
+        rules="规则",
+        state_instructions="",
+        tool_followup=False,
+        temporal=temporal,
+        context_tokens=4_000,
+    )
+    request = native_request(context_rows, max_tokens=100)
+    native = [{"role": "system", "content": "卡片"}]
+    for _, question, answer in history:
+        native.extend(
+            [
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": answer},
+            ]
+        )
+    native.append({"role": "user", "content": "当前"})
+    used = used_history(context_rows, native, False)
+    # Fit the block for two turns, so the three-turn block must drop one pair.
+    limit = (
+        conservative_input(native)
+        + request.max_tokens
+        + len(temporal.block(used[1:]).encode("utf-8"))
+    )
+    final, used_after = finalize_native(native, used, context_rows, request, limit)
+    assert used_after == used[1:]
+    assert used[0] not in used_after
+    assert within_limit(final, request, limit)
+    assert stamp(times[0]) not in temporal.block(used_after)
