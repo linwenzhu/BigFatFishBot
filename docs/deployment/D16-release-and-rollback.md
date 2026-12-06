@@ -10,9 +10,10 @@
 
 1. 从 `dsh/d16-pi-runtime` 检出候选 commit，保持 Pi Agent Core/AI 1.8.0 固定版本。
 2. Python：使用项目现有锁定环境安装；生产式安装使用 `uv pip install --no-deps --force-reinstall .`，不使用 `uv sync` 覆盖生产环境。
-3. Worker：在候选 `runtimes/pi` 执行 `npm ci` 与构建（产物 `dist`）；确认 `@earendil-works/pi-agent-core`、`pi-ai` 存在且版本固定。
-4. Web：`npm --prefix web ci`、`npm --prefix web run build`，确认 `RuntimePanel` 产物更新。
-5. 记录候选 commit、Node 绝对路径/版本、Worker dist 路径、Pi SDK 版本。
+3. Worker：在候选 `runtimes/pi` 执行 `npm ci` 安装锁定依赖；执行 `npm run typecheck` 与 `npm test`。该工件没有 build 命令，**直接使用 `runtimes/pi/src/main.ts`**，不依赖未经校验的 `dist`。
+4. 确认 `@earendil-works/pi-agent-core` 与 `pi-ai` 固定为 1.8.0；不升级 SDK。
+5. Web：`npm --prefix web ci`、`npm --prefix web run build`，确认 `RuntimePanel` 产物更新。
+6. 记录候选 commit、Node 绝对路径/版本、Worker 脚本绝对路径、Pi SDK 版本。
 
 ## 状态与备份
 
@@ -25,7 +26,15 @@
 - 复制并修改独立候选 plist，使用候选 `app` 和 `state` 路径；不要原地编辑生产 plist。
 - **launchd 默认 PATH 不含 `/opt/homebrew/bin`**：候选必须显式设置 `PI_WORKER_COMMAND=/opt/homebrew/bin/node`（或修正 plist PATH），并确认 Worker 脚本绝对路径。
 - 先 `bootout` 候选旧实例，再 `bootstrap` 新 plist；记录实际 domain/label。
-- 初次部署 `AGENT_RUNTIME=legacy`、`PI_RUNTIME_ENABLED=false`；不默认启用 Pi。
+- 初次部署使用以下候选环境（首轮实际运行仍为 Legacy，但允许管理员后续显式切换）：
+  ```text
+  AGENT_RUNTIME=legacy
+  PI_RUNTIME_ENABLED=true
+  PI_WORKER_COMMAND=/opt/homebrew/bin/node
+  PI_WORKER_SCRIPT=<候选根目录>/runtimes/pi/src/main.ts
+  PI_MAX_CONCURRENT_RUNS=2
+  ```
+  不得使用相对的 `node`，因为 launchd PATH 不含 `/opt/homebrew/bin`。`PI_RUNTIME_ENABLED=true` 只表示候选具备 Pi 能力，不表示已经执行 Pi；默认运行仍由 `AGENT_RUNTIME=legacy` 决定。
 
 ## 健康检查
 
@@ -43,7 +52,7 @@
 
 ## 回滚
 
-- **一级**：管理台切回 Legacy（共享 `agent-runtime.json` 写 legacy），观察两个 Worker 退出。
+- **一级**：管理台切回 Legacy（共享 `agent-runtime.json` 写 legacy）。停止使用 Pi 不等于立即终止空闲 Worker；Worker 可能保持到 Core 正常关闭或下一次显式回收。Core 正常关闭必须回收两个渠道全部 Worker、RPC pending 和 callback task，关闭后断言 PID 消失。
 - **二级**：恢复旧生产 app 与旧 launchctl plist，保留候选期间新产生的数据库/聊天记录，不自动用旧备份覆盖。
 - 回滚后检查 `/health`、适配器心跳、手机收发、管理台登录；记录回滚时间和实际 commit。
 

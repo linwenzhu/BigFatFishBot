@@ -1,80 +1,271 @@
 #!/usr/bin/env python3
-"""Offline preparation for D16 real-provider acceptance.
+"""D16 real-provider acceptance runner.
 
-The default mode never contacts a provider and never reads API keys.  A paid
-run requires both an explicit --approve-paid flag and a separate reviewer
-approval; this repository revision intentionally stops before that boundary.
+Default mode is dry-run: it never constructs an HTTP client, never reads an API
+key and never sends a provider request.  A paid run requires all of:
+
+  --approve-paid
+  --max-paid-micros <positive>
+  --max-requests <positive>
+  --env-file <candidate env file>
+
+The runner uses the existing D15 Provider/ModelBudget/Bot/AgentRuntime/Pi
+Worker/Executor path.  It never switches provider automatically and never
+prints API keys or message contents.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
-import os
 import sys
 from pathlib import Path
+from typing import Any
 
-SCENARIOS = (
-    "ordinary_chat_does_not_start_pi",
-    "calculator_single_tool",
-    "calculator_then_datetime_sequential",
-    "web_search_and_evidence",
-    "tool_error_and_budget_limit",
-)
+SCENARIOS = ("A", "B", "C", "D", "E", "F")
 
 
-def profile_summary(path: Path) -> dict[str, str]:
-    """Return only non-secret provider/profile identifiers."""
+def _profile_summary(path: Path | None) -> dict[str, Any]:
+    if path is None:
+        return {}
     try:
         raw = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
-    result: dict[str, str] = {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
     for key in ("profile_id", "provider_id", "adapter_type", "model", "active"):
         value = raw.get(key)
         if isinstance(value, (str, int, float)):
-            result[key] = str(value)
-    return result
+            out[key] = value
+    return out
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--env-file", type=Path, help="candidate env file; required for a paid run")
+    parser.add_argument("--scenario", choices=SCENARIOS, action="append", default=None)
+    parser.add_argument("--profile", help="optional expected active profile id")
+    parser.add_argument("--expect-provider", help="optional provider id assertion")
+    parser.add_argument("--worker-script", type=Path, default=Path("runtimes/pi/src/main.ts"))
+    parser.add_argument("--node", default="/opt/homebrew/bin/node")
+    parser.add_argument("--approve-paid", action="store_true")
+    parser.add_argument("--max-paid-micros", type=int, default=0)
+    parser.add_argument("--max-requests", type=int, default=0)
+    parser.add_argument("--result-file", type=Path)
+    return parser.parse_args()
+
+
+def _dry_run(args: argparse.Namespace) -> int:
+    script = args.worker_script.expanduser().absolute()
+    print("mode=dry-run")
+    print("scenarios=", ",".join(args.scenario or SCENARIOS))
+    print("profile=", args.profile or "<active profile>")
+    print("expect_provider=", args.expect_provider or "<not asserted>")
+    print("worker_script=", script, "exists=", script.is_file())
+    print("node=", args.node)
+    print("max_paid_micros=", max(0, args.max_paid_micros))
+    print("max_requests=", max(0, args.max_requests))
+    print("paid_execution=disabled (requires --approve-paid, positive limits and --env-file)")
+    return 0
+
+
+async def _run_paid(args: argparse.Namespace) -> int:
+    if not args.approve_paid:
+        print("paid_execution=disabled; --approve-paid is required", file=sys.stderr)
+        return 2
+    if args.max_paid_micros <= 0 or args.max_requests <= 0:
+        print(
+            "paid_execution=refused: positive --max-paid-micros and --max-requests are required",
+            file=sys.stderr,
+        )
+        return 2
+    if args.env_file is None or not args.env_file.is_file():
+        print("paid_execution=refused: --env-file must exist", file=sys.stderr)
+        return 2
+    script = args.worker_script.expanduser().absolute()
+    if not script.is_file():
+        print("paid_execution=refused: Pi worker script not found", file=sys.stderr)
+        return 2
+    if not Path(args.node).is_file():
+        print("paid_execution=refused: node executable not found", file=sys.stderr)
+        return 2
+
+    # Import only after the approval and input checks: dry-run never touches the
+    # provider/key model layer.
+    import httpx
+
+    from bigfatfish.bot import Bot
+    from bigfatfish.budget import BudgetExceeded
+    from bigfatfish.model import (
+        ModelCapabilityError,
+        ModelRateLimited,
+        ModelTimeout,
+        ModelUnavailable,
+    )
+    from bigfatfish.settings import Settings
+    from bigfatfish.store import Store
+    from bigfatfish.unified.model_control import ModelControl
+
+    settings = Settings(_env_file=args.env_file)
+    if args.profile and settings.model_provider != args.profile:
+        # A profile assertion is checked after ModelControl resolves the active
+        # profile; do not force a selector here.
+        pass
+    settings = settings.model_copy(
+        update={
+            "pi_runtime_enabled": True,
+            "agent_runtime": "pi",
+            "agent_tools_enabled": True,
+            "pi_worker_command": args.node,
+            "pi_worker_script": script,
+            "agent_turn_total_requests": 4,
+            "agent_turn_final_reserved_requests": 1,
+            "agent_model_loops": 3,
+            "agent_tool_calls": 4,
+            "global_daily_requests": min(settings.global_daily_requests, args.max_requests),
+            "user_daily_requests": min(settings.user_daily_requests, args.max_requests),
+            "global_daily_cost_micros": min(
+                settings.global_daily_cost_micros or args.max_paid_micros, args.max_paid_micros
+            ),
+        }
+    )
+    async with httpx.AsyncClient(trust_env=False, timeout=120) as http:
+        control = ModelControl(settings, http)
+        if args.profile and control.active != args.profile:
+            print(
+                f"paid_execution=refused: active profile is {control.active}, expected {args.profile}",
+                file=sys.stderr,
+            )
+            return 2
+        model = control.model
+        provider = getattr(getattr(model, "identity", None), "provider_id", None)
+        if args.expect_provider and provider != args.expect_provider:
+            print(
+                f"paid_execution=refused: provider is {provider}, expected {args.expect_provider}",
+                file=sys.stderr,
+            )
+            return 2
+        rates = getattr(model, "rates", None)
+        capabilities = getattr(model, "capabilities", None)
+        expected_scenarios = args.scenario or list(SCENARIOS)
+        print("mode=paid")
+        print("active_profile=", control.active)
+        print("provider=", provider)
+        print("model=", getattr(model, "name", "<unknown>"))
+        print("rates_configured=", bool(rates and rates.input > 0 and rates.output > 0))
+        print("function_calling=", bool(capabilities and capabilities.function_calling))
+        print("worker_script=", script)
+        print("max_paid_micros=", args.max_paid_micros)
+        print("max_requests=", args.max_requests)
+
+        async with Store.open(":memory:") as store:
+            user = "d16-acceptance-synthetic"
+            await store.register(user)
+            await store.set_state(user, "allowed")
+            await store.consent(user)
+            bot = Bot(settings, store, model)
+            records: list[dict[str, Any]] = []
+
+            async def usage() -> tuple[int, int, int]:
+                requests, input_tokens, output_tokens = await store.usage(None)
+                return requests, input_tokens, output_tokens
+
+            try:
+                for name in expected_scenarios:
+                    before = await usage()
+                    before_cost = await store.model_cost_today()
+                    if before[0] >= args.max_requests or before_cost >= args.max_paid_micros:
+                        records.append({"scenario": name, "status": "stopped_budget"})
+                        break
+                    record: dict[str, Any] = {
+                        "scenario": name,
+                        "runtime_configured": bot.agent.runtime_mode,
+                        "provider": provider,
+                        "model": getattr(model, "name", None),
+                    }
+                    try:
+                        if name == "A":
+                            reply = await bot.chat(user, "你好，请用一句话回应。")
+                            if bot.agent.pi_runtime is not None:
+                                record["pi_running"] = bot.agent.pi_runtime.status()["running"]
+                        elif name == "B":
+                            reply = await bot.chat(user, "比较两个方案的成本差额 125*0.85")
+                        elif name == "C":
+                            reply = await bot.chat(
+                                user, "比较两个方案的成本差额 125*0.85，并核对当前时间"
+                            )
+                        elif name == "D":
+                            reply = await bot.chat(
+                                user, "搜索公开的 DeepSeek 官方文档并核对", explicit_search=True
+                            )
+                        elif name == "E":
+                            reply = await bot.chat(
+                                user, "比较两个方案的成本差额 125*0.85，并继续请求工具"
+                            )
+                        else:
+                            reply = await bot.chat(user, "比较两个方案的成本差额 125*0.85")
+                        after = await usage()
+                        after_cost = await store.model_cost_today()
+                        last = (
+                            bot.agent.pi_runtime.last_runs[-1]
+                            if bot.agent.pi_runtime and bot.agent.pi_runtime.last_runs
+                            else None
+                        )
+                        record.update(
+                            {
+                                "status": "ok",
+                                "reply_success": bool(reply),
+                                "requests_delta": after[0] - before[0],
+                                "input_tokens_delta": after[1] - before[1],
+                                "output_tokens_delta": after[2] - before[2],
+                                "cost_micros_delta": max(0, after_cost - before_cost),
+                                "tool_calls": last.tool_calls if last else 0,
+                                "model_calls": last.model_calls if last else 0,
+                                "executed_runtime": last.executed_runtime if last else None,
+                                "fallback": last.fallback if last else False,
+                            }
+                        )
+                    except (
+                        BudgetExceeded,
+                        ModelTimeout,
+                        ModelRateLimited,
+                        ModelUnavailable,
+                        ModelCapabilityError,
+                    ) as error:
+                        after = await usage()
+                        after_cost = await store.model_cost_today()
+                        record.update(
+                            {
+                                "status": "error",
+                                "error": type(error).__name__,
+                                "requests_delta": after[0] - before[0],
+                                "input_tokens_delta": after[1] - before[1],
+                                "output_tokens_delta": after[2] - before[2],
+                                "cost_micros_delta": max(0, after_cost - before_cost),
+                            }
+                        )
+                    records.append(record)
+                    if record.get("requests_delta", 0) and (
+                        (await usage())[0] >= args.max_requests
+                        or await store.model_cost_today() >= args.max_paid_micros
+                    ):
+                        break
+                if args.result_file:
+                    args.result_file.write_text(json.dumps(records, ensure_ascii=False, indent=2))
+                print("records=", json.dumps(records, ensure_ascii=False))
+                return 0
+            finally:
+                await bot.agent.close()
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--profiles",
-        type=Path,
-        default=Path(os.environ.get("MODEL_PROFILES_FILE", "state/model-profiles.json")),
-    )
-    parser.add_argument(
-        "--selection",
-        type=Path,
-        default=Path(os.environ.get("MODEL_SELECTION_FILE", "state/model-selection.json")),
-    )
-    parser.add_argument("--provider", default="aihubmix")
-    parser.add_argument(
-        "--approve-paid",
-        action="store_true",
-        help="explicitly acknowledge a separately approved paid run",
-    )
-    parser.add_argument("--max-paid-micros", type=int, default=0)
-    args = parser.parse_args()
-
-    print("mode=dry-run")
-    print("provider=", args.provider)
-    print("scenarios=", ",".join(SCENARIOS))
-    print("profile_keys=", sorted(profile_summary(args.profiles)))
-    print("selection_keys=", sorted(profile_summary(args.selection)))
-    print("max_paid_micros=", max(0, args.max_paid_micros))
-    print("runtime=legacy_by_default")
-    print("worker_pid_required=false_in_dry_run")
+    args = _parse_args()
     if not args.approve_paid:
-        print("paid_execution=disabled (pass --approve-paid only after explicit approval)")
-        return 0
-    print(
-        "paid_execution=blocked: this revision contains no approved paid runner; "
-        "obtain reviewer approval before adding one",
-        file=sys.stderr,
-    )
-    return 3
+        return _dry_run(args)
+    return asyncio.run(_run_paid(args))
 
 
 if __name__ == "__main__":
