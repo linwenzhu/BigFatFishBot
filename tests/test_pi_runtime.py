@@ -1109,3 +1109,193 @@ async def test_worker_crash_during_task_does_not_auto_restart():
         assert status["worker_generation"] > first["worker_generation"]
     finally:
         await runtime.close()
+
+
+async def _pi_suppression_harness(tool_sequence):
+    """Build a minimal AgentRuntime.pi_plan harness that replays tool_sequence."""
+    from types import SimpleNamespace
+
+    from bigfatfish.agent.pi_runtime import PiRunResult
+    from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
+    from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
+    from bigfatfish.budget import ModelSnapshot
+    from bigfatfish.model import Completion, ModelRates
+    from bigfatfish.settings import Settings
+
+    agent = object.__new__(AgentRuntime)
+    agent.settings = Settings(
+        _env_file=None, agent_model_loops=3, agent_tool_calls=6, agent_timeout=10
+    )
+    provider_model = SimpleNamespace(
+        name="test-model", capabilities=SimpleNamespace(function_calling=True)
+    )
+    agent.budget = SimpleNamespace(
+        model=provider_model,
+        snapshot=lambda: ModelSnapshot(provider_model, ModelRates(1, 1)),
+    )
+
+    async def fake_model(user, messages, authorized, revision, **options):
+        return Completion("", 10, 2, (), model_version="test-model", finish_reason="tool_calls")
+
+    agent.model_request = fake_model
+    executions = []
+
+    class FakePi:
+        available = True
+
+        async def plan(self, **kwargs):
+            for name, arguments in tool_sequence:
+                result = await kwargs["tool_execute"](name, arguments)
+                assert result["is_error"] is False
+            return PiRunResult(
+                status="completed",
+                stop_reason="stop",
+                model_calls=1,
+                tool_calls=len(tool_sequence),
+            )
+
+    agent.pi_runtime = FakePi()
+    registry = Registry(
+        Tool(
+            "calculator",
+            "math",
+            CalcArgs,
+            lambda args: __import__("asyncio").sleep(0, Result(str(calculate(args)))),
+            "numeric",
+        )
+    )
+    evidence = EvidenceContext()
+    ctx = Context("user", "persona", "request", frozenset({"calculator"}), "Asia/Shanghai", 6)
+
+    async def invoke(name, raw):
+        executions.append(raw)
+        return Result("4", structure={"value": 4}) if "3+3" not in raw else Result("6")
+
+    async def authorized():
+        return True
+
+    return agent, evidence, ctx, registry, invoke, authorized, executions
+
+
+async def test_pi_plan_suppresses_identical_successful_calls_in_one_run():
+    seq = [("calculator", {"expression": "2+2"})] * 2
+    agent, evidence, ctx, registry, invoke, authorized, executions = await _pi_suppression_harness(
+        seq
+    )
+    target = __import__("types").SimpleNamespace(kind="calculation_plan", raw="2+2")
+    outcome = await agent.pi_plan(
+        "user", target, ctx, registry, evidence, invoke, authorized, 1, {"calculator"}
+    )
+    assert outcome.tool_calls == 2
+    assert executions == ['{"expression": "2+2"}']
+    assert evidence.tool_duplicate_suppressed == 1
+
+
+async def test_pi_plan_allows_different_args_and_does_not_cache_errors():
+    from types import SimpleNamespace
+
+    seq = [
+        ("calculator", {"expression": "2+2"}),
+        ("calculator", {"expression": "3+3"}),
+        ("calculator", {"expression": "2+2"}),
+    ]
+    agent, evidence, ctx, registry, invoke, authorized, executions = await _pi_suppression_harness(
+        seq
+    )
+    target = SimpleNamespace(kind="calculation_plan", raw="2+2")
+    await agent.pi_plan(
+        "user", target, ctx, registry, evidence, invoke, authorized, 1, {"calculator"}
+    )
+    assert len(executions) == 2  # 2+2 once, 3+3 once, repeat suppressed
+    assert evidence.tool_duplicate_suppressed == 1
+
+    calls = []
+
+    async def failing_invoke(name, raw):
+        calls.append(raw)
+        if len(calls) == 1:
+            return __import__("bigfatfish.agent.tools", fromlist=["Result"]).Result(error="timeout")
+        return __import__("bigfatfish.agent.tools", fromlist=["Result"]).Result("4")
+
+    class ErrorPi:
+        available = True
+
+        async def plan(self, **kwargs):
+            first = await kwargs["tool_execute"]("calculator", {"expression": "2+2"})
+            assert first["is_error"] is True
+            second = await kwargs["tool_execute"]("calculator", {"expression": "2+2"})
+            assert second["is_error"] is False
+            return __import__("bigfatfish.agent.pi_runtime", fromlist=["PiRunResult"]).PiRunResult(
+                status="completed", stop_reason="stop", model_calls=1, tool_calls=2
+            )
+
+    evidence2 = type(evidence)()
+    ctx2 = type(ctx)("user", "persona", "request", frozenset({"calculator"}), "Asia/Shanghai", 6)
+    agent.pi_runtime = ErrorPi()
+    await agent.pi_plan(
+        "user",
+        target,
+        ctx2,
+        registry,
+        evidence2,
+        failing_invoke,
+        authorized,
+        1,
+        {"calculator"},
+    )
+    # The first call failed, so the identical retry must execute again.
+    assert len(calls) == 2
+    assert evidence2.tool_duplicate_suppressed == 0
+
+
+async def test_pi_tool_suppression_cache_is_per_run():
+    seq = [("calculator", {"expression": "2+2"})] * 2
+    agent, evidence, ctx, registry, invoke, authorized, executions = await _pi_suppression_harness(
+        seq
+    )
+    target = __import__("types").SimpleNamespace(kind="calculation_plan", raw="2+2")
+    await agent.pi_plan(
+        "user", target, ctx, registry, evidence, invoke, authorized, 1, {"calculator"}
+    )
+    await agent.pi_plan(
+        "user", target, ctx, registry, evidence, invoke, authorized, 1, {"calculator"}
+    )
+    # One execution for the first run (second request suppressed), one for the
+    # fresh second run: the cache never leaks across runs.
+    assert len(executions) == 2
+    assert evidence.tool_duplicate_suppressed == 2
+
+
+async def test_pi_plan_coalesces_concurrent_identical_tool_calls():
+    import asyncio
+    from types import SimpleNamespace
+
+    from bigfatfish.agent.pi_runtime import PiRunResult
+
+    seq = [("calculator", {"expression": "2+2"})]
+    agent, evidence, ctx, registry, invoke, authorized, executions = await _pi_suppression_harness(
+        seq
+    )
+
+    async def slow_invoke(name, raw):
+        await asyncio.sleep(0.02)
+        return await invoke(name, raw)
+
+    class ConcurrentPi:
+        available = True
+
+        async def plan(self, **kwargs):
+            first, second = await asyncio.gather(
+                kwargs["tool_execute"]("calculator", {"expression": "2+2"}),
+                kwargs["tool_execute"]("calculator", {"expression": "2+2"}),
+            )
+            assert first["is_error"] is False and second["is_error"] is False
+            return PiRunResult(status="completed", stop_reason="stop", model_calls=1, tool_calls=2)
+
+    agent.pi_runtime = ConcurrentPi()
+    target = SimpleNamespace(kind="calculation_plan", raw="2+2")
+    await agent.pi_plan(
+        "user", target, ctx, registry, evidence, slow_invoke, authorized, 1, {"calculator"}
+    )
+    assert len(executions) == 1
+    assert evidence.tool_duplicate_suppressed == 1

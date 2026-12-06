@@ -359,7 +359,7 @@ class FakeProvider:
         if not has_tool_result:
             return self._calculator()
         if (
-            self.mode == "sequential"
+            self.mode in {"sequential", "duplicate_sequential"}
             and not self._datetime_sent
             and CALC_VALUE in self._tool_text(messages)
         ):
@@ -372,8 +372,12 @@ class FakeProvider:
         has_tool_result = any(message.get("role") == "tool" for message in messages)
         usage = model_input_bound(messages, options)
         if tools:
-            call = self._plan_call(messages, has_tool_result)
-            calls = (call,) if call else ()
+            if self.mode == "duplicate_sequential" and not has_tool_result:
+                calls = (self._calculator(), self._calculator())
+                call = calls[0]
+            else:
+                call = self._plan_call(messages, has_tool_result)
+                calls = (call,) if call else ()
             return Completion(
                 "",
                 usage,
@@ -385,7 +389,7 @@ class FakeProvider:
         if self.mode == "final_error":
             raise ModelUnavailable("synthetic_final_failure")
         text = "好的，我在。" if self.mode == "ordinary" else f"结论：差额 {CALC_VALUE}。"
-        if self.mode == "sequential" and has_tool_result:
+        if self.mode in {"sequential", "duplicate_sequential"} and has_tool_result:
             match = DATETIME_RE.search(self._tool_text(messages))
             if match:
                 text = f"结论：差额 {CALC_VALUE}，当前 {match.group(1)}。"
@@ -948,6 +952,7 @@ class CoreHttpAcceptance:
         finals = _final_calls(observed.calls)
         final_prompt = _message_text(finals[-1]) if finals else ""
         tool_names = _tool_events(observed.run_result)
+        evidence_tool_names = tool_names
         calculator_seen = CALC_VALUE in final_prompt or any(
             CALC_VALUE in _tool_text(call["messages"]) for call in observed.calls
         )
@@ -1008,6 +1013,20 @@ class CoreHttpAcceptance:
             "tool_calls": result.tool_calls if result is not None else 0,
             "tool_success": result.tool_success_count if result is not None else 0,
             "tool_rows": observed.tool_rows,
+            "tool_requests": len(evidence_tool_names),
+            "tool_executions": sum(
+                count
+                for name, count in observed.tool_rows.items()
+                if name
+                in {
+                    "calculator",
+                    "datetime",
+                    "web_search",
+                    "read_url",
+                    "memory_search",
+                    "persona_knowledge",
+                }
+            ),
             "run_status": result.status if result is not None else None,
             "run_failure_stage": result.failure_stage if result is not None else None,
             "configured_runtime": observed.configured,
@@ -1189,6 +1208,13 @@ class CoreHttpAcceptance:
             )
             checks.add("calculator_executed", evidence["tool_rows"].get("calculator") == 1)
             checks.add("datetime_executed", evidence["tool_rows"].get("datetime") == 1)
+            checks.add(
+                "no_duplicate_tool_execution",
+                evidence["tool_rows"].get("calculator") == 1
+                and evidence["tool_rows"].get("datetime") == 1,
+                f"requests={evidence['tool_requests']} executions={evidence['tool_executions']}",
+            )
+            checks.add("second_planning_saw_first", evidence["second_planning_saw_first"])
             checks.add("final_prompt_evidence", evidence["final_prompt_has_evidence"])
             checks.add("final_prompt_calculator", evidence["final_prompt_has_calculator"])
             checks.add("receipt", evidence["receipt_accepted"] is True)

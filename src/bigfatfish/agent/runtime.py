@@ -56,6 +56,11 @@ from .web import URL_RE, overlap, public_url
 
 log = logging.getLogger(__name__)
 EXTERNAL = {"web_search", "read_url"}
+# Read-only tools whose identical successful calls are safe to replay from the
+# per-run cache.  Anything with side effects must stay out of this set.
+SUPPRESSIBLE_TOOLS = frozenset(
+    {"web_search", "read_url", "calculator", "datetime", "memory_search", "persona_knowledge"}
+)
 UNVERIFIED_REPLY = "这轮缺少能支持结论的有效引用，暂时无法核实。"
 PUBLIC = re.compile(
     r"最新|新闻|刚刚发布|现在(?:支持|版本|价格)|目前(?:支持|版本)|是否(?:已|支持)|今天.*(?:更新|新闻)|latest|current version|release notes",
@@ -209,6 +214,7 @@ class EvidenceContext:
     tool_attempt_count: int = 0
     tool_success_count: int = 0
     tool_denied_count: int = 0
+    tool_duplicate_suppressed: int = 0
     tool_invalid_count: int = 0
     tool_timeout_count: int = 0
     authorization_revoked: bool = False
@@ -841,13 +847,65 @@ class AgentRuntime:
                 evidence.tool_denied_count += 1
                 evidence.authorization_revoked = True
                 return {"error": "authorization_changed"}
-            seen = await invoke(name, json.dumps(dict(arguments), ensure_ascii=False))
+            # Suppress only safe, byte-identical successful calls within this run:
+            # same canonical tool name and normalized arguments.  Different
+            # arguments, a retry after an error and a new run all execute again.
+            canonical = json.dumps(
+                dict(arguments), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            key = (name, canonical)
+            if name in SUPPRESSIBLE_TOOLS and key in executed:
+                evidence.tool_attempted = True
+                evidence.tool_attempt_count += 1
+                evidence.tool_duplicate_suppressed += 1
+                log.info(
+                    "pi_tool_duplicate_suppressed",
+                    extra={"tool": name, "run": ctx.request_id[:12]},
+                )
+                seen = executed[key]
+                return {
+                    "content": seen.content or "",
+                    "details": seen.packet(),
+                    "is_error": False,
+                }
+            pending = inflight.get(key) if name in SUPPRESSIBLE_TOOLS else None
+            if pending is not None:
+                # A concurrent identical request awaits the in-flight call
+                # instead of executing the tool a second time.
+                seen = await pending
+                if seen.error is None:
+                    evidence.tool_attempted = True
+                    evidence.tool_attempt_count += 1
+                    evidence.tool_duplicate_suppressed += 1
+                    log.info(
+                        "pi_tool_duplicate_suppressed",
+                        extra={"tool": name, "run": ctx.request_id[:12]},
+                    )
+                return {
+                    "content": seen.content or (seen.error or ""),
+                    "details": seen.packet(),
+                    "is_error": seen.error is not None,
+                }
+            raw = json.dumps(dict(arguments), ensure_ascii=False)
+            if name in SUPPRESSIBLE_TOOLS:
+                task = asyncio.ensure_future(invoke(name, raw))
+                inflight[key] = task
+                try:
+                    seen = await task
+                finally:
+                    inflight.pop(key, None)
+            else:
+                seen = await invoke(name, raw)
+            if seen.error is None and name in SUPPRESSIBLE_TOOLS:
+                executed[key] = seen
             return {
                 "content": seen.content or (seen.error or ""),
                 "details": seen.packet(),
                 "is_error": seen.error is not None,
             }
 
+        executed: dict[tuple[str, str], Result] = {}
+        inflight: dict[tuple[str, str], asyncio.Future] = {}
         evidence.planned = True
         try:
             outcome = await self.pi_runtime.plan(

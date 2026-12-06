@@ -527,3 +527,120 @@ async def test_real_native_sillytavern_prompt_from_synthetic_evidence():
     assert_no_protocol_leak(text)
     assert_no_protocol_leak(str(request.context))
     assert used.history == ()
+
+
+class DuplicateSyntheticPiModel(SyntheticPiModel):
+    """Fake Provider that requests the same calculator call twice in one batch."""
+
+    async def complete(self, messages, **options):
+        self.calls.append((messages, options))
+        tools = options.get("tools") or []
+        tool_messages = [message for message in messages if message.get("role") == "tool"]
+        if tools and not tool_messages:
+            return Completion(
+                "",
+                30,
+                8,
+                (
+                    ToolCall("calc-1", "calculator", json.dumps({"expression": EXPRESSION})),
+                    ToolCall("calc-2", "calculator", json.dumps({"expression": EXPRESSION})),
+                    ToolCall("date-1", "datetime", json.dumps({"action": "now"})),
+                ),
+                model_version=self.name,
+                finish_reason="tool_calls",
+            )
+        if tools:
+            return Completion(
+                "planning complete",
+                40,
+                4,
+                model_version=self.name,
+                finish_reason="stop",
+            )
+        return Completion(
+            f"合成最终回复：成本差额为 {CALC_VALUE}。", 60, 12, model_version=self.name
+        )
+
+
+async def test_real_native_pi_duplicate_tool_requests_execute_once(tmp_path):
+    """S257: identical successful tool requests in one run execute once, with real Native."""
+    if not PI_AVAILABLE:
+        pytest.skip("Pi Worker/Node not installed; real duplicate tool requests unavailable")
+    info = await check_live_sillytavern()
+    assert info["pkgVersion"] and SILLYTAVERN_REVISION.startswith(
+        str(info.get("gitRevision") or "")
+    )
+    runtime = await native_runtime()
+    model = DuplicateSyntheticPiModel()
+    prepare_calls = []
+    original = runtime.prepare
+
+    async def record_prepare(request, structured):
+        result = await original(request, structured)
+        prepare_calls.append((request, structured, result))
+        return result
+
+    runtime.prepare = record_prepare
+    run_ids = []
+
+    try:
+        async with Store.open(":memory:") as db:
+            bot, engines = await bot_for(tmp_path, db, model, runtime)
+            plan = bot.agent.pi_runtime.plan
+
+            async def record_plan(**options):
+                run_ids.append(options["run_id"])
+                return await plan(**options)
+
+            bot.agent.pi_runtime.plan = record_plan
+            try:
+                reply = await bot.chat(USER, TEXT)
+                instances = dict(engines.instances)
+                final_messages = model.calls[-1][0]
+                runtime_report = runtime.status()
+            finally:
+                await bot.agent.close()
+                await engines.close()
+
+            assert reply == f"合成最终回复：成本差额为 {CALC_VALUE}。"
+            assert runtime_report["state"] == "ready", runtime_report
+            assert engines.versions[PERSONA_ID]["engine"] == "sillytavern"
+            assert isinstance(
+                instances[("sillytavern", PERSONA_ID, PERSONA_VERSION)], SillyTavernEngine
+            )
+            assert len(prepare_calls) == 1
+            request, structured, (prepared, _used) = prepare_calls[0]
+            assert final_messages == prepared
+            text = final_prompt(model)
+            context = request.context
+            assert len(context.evidence) == 2
+            captured = evidence_entries(context.evidence)
+            assert {entry["工具"] for entry in captured} == {"calculator", "datetime"}
+            assert text.count(EVIDENCE_PREFIX) == 2
+            assert text.count('"工具": "calculator"') == 1
+            assert text.count('"工具": "datetime"') == 1
+            assert_retained(text)
+            assert_no_protocol_leak(text, run_ids)
+
+            # Three external tool requests were issued, but only two actual
+            # executions happened: the identical calculator call was served from
+            # the per-run cache and the duplicate is traceable in the transcript.
+            planning = [call for call in model.calls if call[1].get("tools")]
+            tool_messages = [message for message in planning[1][0] if message.get("role") == "tool"]
+            assert [message["tool_call_id"] for message in tool_messages] == [
+                "calc-1",
+                "calc-2",
+                "date-1",
+            ]
+            assert tool_messages[0]["content"] == tool_messages[1]["content"] == CALC_VALUE
+            run = bot.agent.pi_runtime.last_runs[-1]
+            assert run.status == "completed"
+            assert run.executed_runtime == "pi"
+            assert run.fallback is False
+            assert run.tool_calls == 3
+            assert await db._rows(
+                "SELECT tool, calls, failed FROM tool_daily WHERE scope='global' ORDER BY tool"
+            ) == [("calculator", 1, 0), ("datetime", 1, 0)]
+    finally:
+        if not runtime.closed:
+            await runtime.close()
