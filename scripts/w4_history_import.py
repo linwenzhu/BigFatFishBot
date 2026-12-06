@@ -56,10 +56,11 @@ def dual_roots(dual_path: Path) -> dict[str, Path]:
     return {channel: Path(data[channel]) for channel in ("qq", "ilink")}
 
 
-def connect(path: Path) -> sqlite3.Connection:
+def connect(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
     if path.is_symlink() or not path.is_file():
         raise SystemExit(f"FATAL: authoritative database missing: {path}")
-    connection = sqlite3.connect(path, timeout=30, isolation_level=None)
+    target = f"file:{path}?mode=ro" if readonly else str(path)
+    connection = sqlite3.connect(target, timeout=30, isolation_level=None, uri=readonly)
     connection.execute("PRAGMA foreign_keys=ON")
     connection.execute("PRAGMA busy_timeout=30000")
     return connection
@@ -118,8 +119,23 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
         "SELECT coalesce(revision,'') FROM data_generation WHERE user_id=?", (scope,)
     ).fetchone()
     generation = generation[0] if generation else ""
-    retention_hours = min(retention_hours, 72)
+    retention_hours = min(retention_hours, int(retention or 72))
     start = now - retention_hours * 3600
+    surviving = {
+        "inbound_bodies": int(
+            connection.execute(
+                "SELECT count(*) FROM inbound_tasks WHERE user_scope=? AND payload IS NOT NULL AND trim(payload)<>''",
+                (scope,),
+            ).fetchone()[0]
+        ),
+        "outbound_bodies": int(
+            connection.execute(
+                "SELECT count(*) FROM outbound_parts p JOIN inbound_tasks t ON t.id=p.task_id "
+                "WHERE t.user_scope=? AND p.outcome='accepted' AND p.body IS NOT NULL AND trim(p.body)<>''",
+                (scope,),
+            ).fetchone()[0]
+        ),
+    }
     inbound = {}
     for task_id, key, created, payload in connection.execute(
         "SELECT id,message_key,created,payload FROM inbound_tasks WHERE user_scope=?",
@@ -128,6 +144,20 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
         if key:
             inbound[fingerprint(key)] = (task_id, created, payload is not None)
     role_latest = max(role_version, latest_version(connection, scope))
+    parts_by_task = {}
+    for task_id, part_id, body, proposal in connection.execute(
+        """SELECT p.task_id,p.id,p.body,c.proposal FROM outbound_parts p
+           JOIN task_commits c ON c.task_id=p.task_id
+           JOIN inbound_tasks t ON t.id=p.task_id
+           WHERE t.user_scope=? AND p.outcome='accepted' AND p.body IS NOT NULL
+             AND trim(p.body)<>'' ORDER BY p.task_id,p.position""",
+        (scope,),
+    ):
+        try:
+            version = int(json.loads(proposal or "{}").get("version", 0))
+        except (TypeError, ValueError):
+            version = 0
+        parts_by_task.setdefault(task_id, []).append((part_id, body, version))
     rows = connection.execute(
         """SELECT t.id,t.question,t.answer,t.persona_version,e.created,e.origin_hash
            FROM turns t JOIN conversation_events e ON e.id=t.event_id
@@ -135,10 +165,11 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
         (scope, ROLE),
     ).fetchall()
     items = []
+    duplicates = []
     existing = existing_material(connection, scope)
     skipped = {"command": 0, "empty": 0, "version": 0, "expired": 0, "duplicate": 0, "no_time": 0}
     for turn_id, question, answer, version, created, origin in rows:
-        if version != role_latest:
+        if version <= 0:
             skipped["version"] += 1
             continue
         match = inbound.get(origin) if origin else None
@@ -160,6 +191,58 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
             expires = stamp + retention_hours * 3600
             if expires <= now:
                 skipped["expired"] += 1
+                continue
+            if side == "assistant" and match and parts_by_task.get(match[0]):
+                for part_id, part_body, part_version in parts_by_task[match[0]]:
+                    part_source = f"v:{part_id}"
+                    if connection.execute(
+                        "SELECT 1 FROM dw_material WHERE source=?", (part_source,)
+                    ).fetchone():
+                        skipped["duplicate"] += 1
+                        continue
+                    if part_version <= 0:
+                        skipped["version"] += 1
+                        continue
+                    items.append(
+                        {
+                            "source": part_source,
+                            "stamp": float(created),
+                            "side": "assistant",
+                            "body": part_body,
+                            "version": part_version,
+                            "expires": float(created + retention_hours * 3600),
+                            "precision": "round",
+                        }
+                    )
+                if connection.execute(
+                    "SELECT 1 FROM dw_material WHERE source=?", (f"hist:{turn_id}:a",)
+                ).fetchone() and (
+                    parts_by_task.get(match[0])
+                    or connection.execute(
+                        """SELECT 1 FROM dw_material m JOIN outbound_parts p ON m.source='v:'||p.id
+                           WHERE p.task_id=? AND p.outcome='accepted' LIMIT 1""",
+                        (match[0],),
+                    ).fetchone()
+                ):
+                    duplicates.append(f"hist:{turn_id}:a")
+                continue
+            if (
+                side == "assistant"
+                and match
+                and connection.execute(
+                    """SELECT 1 FROM dw_material m JOIN outbound_parts p ON m.source='v:'||p.id
+                   WHERE p.task_id=? AND p.outcome='accepted' LIMIT 1""",
+                    (match[0],),
+                ).fetchone()
+            ):
+                # Accepted parts already represent this reply: never add the
+                # merged round-level answer as a second canonical message.
+                if connection.execute(
+                    "SELECT 1 FROM dw_material WHERE source=?", (f"hist:{turn_id}:a",)
+                ).fetchone():
+                    duplicates.append(f"hist:{turn_id}:a")
+                else:
+                    skipped["duplicate"] += 1
                 continue
             source = None
             if side == "user" and match:
@@ -207,9 +290,12 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
         "end": now,
         "existing": existing,
         "items": items,
+        "duplicates": duplicates,
         "skipped": skipped,
         "role_version": role_latest,
         "retention_hours": retention_hours,
+        "surviving": surviving,
+        "zone": zone,
     }
 
 
@@ -223,19 +309,67 @@ def apply_scope(connection, plan, now: float) -> None:
     scope = plan["scope"]
     connection.execute("BEGIN IMMEDIATE")
     try:
-        connection.execute(
-            """INSERT OR IGNORE INTO dw_history(scope,consent,generation,profile_key,start,end,created)
-               VALUES(?,?,?,?,?,?,?)""",
-            (
-                scope,
-                plan["consent"],
-                plan["generation"],
-                plan["profile_key"],
-                plan["start"],
-                plan["end"],
-                now,
-            ),
-        )
+        # Re-validate in the write transaction: consent, role, generation and
+        # provider fingerprint must all still match the plan.
+        check = connection.execute(
+            """SELECT s.channel,s.profile_key,s.revision,s.model_policy,u.state,u.consent,
+                      coalesce((SELECT revision FROM data_generation WHERE user_id=s.scope),'')
+               FROM dw_subscriptions s JOIN users u ON u.id=s.scope WHERE s.scope=?""",
+            (scope,),
+        ).fetchone()
+        if not check:
+            raise SystemExit("authorization changed before apply")
+        channel, profile_key, revision, policy, state, consent, generation = check
+        if (
+            channel != plan["channel"]
+            or profile_key != plan["profile_key"]
+            or revision != plan["consent"]
+            or generation != plan["generation"]
+            or policy != 4
+            or state != "allowed"
+            or not consent
+        ):
+            raise SystemExit("authorization changed before apply")
+        previous = connection.execute(
+            """SELECT start,end FROM dw_history WHERE scope=? AND consent=? AND generation=?
+               AND profile_key=? ORDER BY start LIMIT 1""",
+            (scope, plan["consent"], plan["generation"], plan["profile_key"]),
+        ).fetchone()
+        if previous:
+            connection.execute(
+                """UPDATE dw_history SET start=?,end=? WHERE scope=? AND consent=?
+                   AND generation=? AND profile_key=? AND start=?""",
+                (
+                    min(previous[0], plan["start"]),
+                    max(previous[1], plan["end"]),
+                    scope,
+                    plan["consent"],
+                    plan["generation"],
+                    plan["profile_key"],
+                    previous[0],
+                ),
+            )
+            connection.execute(
+                """DELETE FROM dw_history WHERE scope=? AND consent=? AND generation=?
+                   AND profile_key=? AND start>?""",
+                (scope, plan["consent"], plan["generation"], plan["profile_key"], previous[0]),
+            )
+        else:
+            connection.execute(
+                """INSERT INTO dw_history(scope,consent,generation,profile_key,start,end,created)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (
+                    scope,
+                    plan["consent"],
+                    plan["generation"],
+                    plan["profile_key"],
+                    plan["start"],
+                    plan["end"],
+                    now,
+                ),
+            )
+        for source in plan.get("duplicates", []):
+            connection.execute("DELETE FROM dw_material WHERE source=?", (source,))
         for item in plan["items"]:
             connection.execute(
                 """INSERT OR IGNORE INTO dw_material(source,scope,generation,consent,version,
@@ -278,14 +412,20 @@ def report(plans, *, now: float, apply: bool) -> dict:
                 "role_version": plan["role_version"],
                 "retention_hours": plan["retention_hours"],
                 "existing": plan["existing"],
+                "surviving": plan["surviving"],
+                "zone": plan["zone"],
                 "importable": len(plan["items"]),
                 "by_day": by_day,
                 "skipped": plan["skipped"],
+                "duplicates_removed": len(plan.get("duplicates", [])),
             }
         )
         totals["imported"] += len(plan["items"])
         totals["existing"] += plan["existing"]
         totals["skipped"] += sum(plan["skipped"].values())
+        totals["duplicates_removed"] = totals.get("duplicates_removed", 0) + len(
+            plan.get("duplicates", [])
+        )
     result["totals"] = totals
     return result
 
@@ -303,7 +443,9 @@ def main(argv=None) -> int:
     plans = []
     connections = {}
     for (channel, scope), entry in allow.items():
-        connection = connections.setdefault(channel, connect(roots[channel] / "bot.sqlite3"))
+        connection = connections.setdefault(
+            channel, connect(roots[channel] / "bot.sqlite3", readonly=not args.apply)
+        )
         plan = plan_scope(
             connection,
             scope,

@@ -1,0 +1,68 @@
+# W4-R2 素材完整性审计与补录
+
+日期：2026-12-07。仅 QQ owner 与 iLink friend1 的 VERA（`shen_jianwei`）。未调用创作模型、未生成文章、未发送消息、未开启自动任务；1 元预算、Kimi 中国区 profile、DeepSeek + Pi 均未改变。
+
+## R201 全源盘点（只读）
+
+使用一致只读打开权威双库，读 schema 与实际行。正文一律不输出，仅计数。
+
+| 来源 | QQ owner | iLink friend1 |
+| --- | --- | --- |
+| `conversation_events`（VERA） | 185 | 60 |
+| `turns` 有正文（VERA，全部版本） | 17 轮 = 17 用户 + 17 助手消息 | 1 轮 = 1 + 1 |
+| `turns` 旧版本 | 无（仅 v13） | 无（仅 v13） |
+| `inbound_tasks`（VERA） | 278 completed + 2 failed；payload 非空 **0** | 39 completed + 1 failed；payload 非空 **0** |
+| `outbound_parts` accepted | 698；body 非空 **0** | 90；body 非空 **0** |
+| `task_commits` | 221（全部 committed） | 36（全部 committed） |
+| `dw_material` | 36：17 用户 / 19 助手；history=1 共 32，实时 4 | 2：1+1，均 history=1 |
+| 质量语料 `quality_turns`（VERA） | 193（v7:10、v8:31、v9:19、v10:19、v11:24、v12:8、v13:75） | 0 |
+| 质量语料用途 | 质量复核同意，非写作目的；**不导入** | 无 |
+
+结论：`inbound_tasks.payload` 与 `outbound_parts.body` 已按既有归档策略清空，只剩元数据；旧版 VERA 正文不在 `turns`。合法可辨认的现存正文即上表 `turns`/已接受分片。QQ 质量语料是真实聊天正文，但其同意用途为质量复核，未经单独写作目的授权不得导入，故保留未用；friend1 无质量语料。W1-R1 的 22 条 friend1 历史事件为只剩元数据的事件，不是可用正文。
+
+## R202 修复
+
+- 导入器优先使用真实原始入站/已接受分片，`turns` 作为经过验证的回退；来源稳定键 `u:`/`v:`/`hist:`，不按正文全局去重。
+- 已接受分片存在时不再导入整轮合并助手文本；已修正 1 条可证明的 round-level 重复（`hist:240:a`），保留 3 个 accepted part 作为 canonical。
+- 移除 R1 的固定 v13 过滤：保留原始版本记录；当前仍以 v13 为可用版本，旧版本若无当时人物上下文则显示版本不兼容，不篡改版本。
+- 留存改为订阅实际 `retention_hours`（当前 72h），按真实消息时间计算过期；未延长。
+- dry-run 使用 SQLite `mode=ro`；apply 在事务内重核 user/VERA grant/channel/profile/consent/generation，变化即停。
+- `dw_history` 授权范围按 scope/generation/consent/profile 合并为单行，重复 apply 不新增。
+- 日期过滤修复：历史补录素材必须落在所选自然日窗口内（12-07 不再包含 12-06）。
+- 修复新增 `history` 列后的实时采集 `INSERT ... SELECT` 列数，恢复采集。
+
+## R203 实际补录与对账
+
+- 本轮合法新增：**0**（无遗漏可补录）；重复删除：**1**。
+- 重复 dry-run：importable 0、duplicates_removed 0、existing 38。
+- `inbound/outbound` 现存正文 0，无法从已归档元数据恢复；未读取备份/WAL/日志。
+
+| scope | 日期 | 用户 | 助手 | 合计 |
+| --- | --- | --- | --- | --- |
+| QQ owner | 2026-12-07 | 17 | 19 | **36** |
+| iLink friend1 | 2026-12-06 | 1 | 1 | **2** |
+
+R1 基线 39（QQ37 + iLink2）→ 本轮 38（QQ36 + iLink2）：差值 -1 为上述已证明重复。friend1 只有 2 条是因为仅 1 轮 VERA v13 正文仍存在，其余 22 个历史事件已无正文。
+
+管理端实际预检：
+
+```text
+QQ  dates: 2026-12-07 · 36 条；12-07 preview count=36 partial=true reason=null
+    12-06 preview count=0 reason=material_unavailable
+iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=null
+    12-07 preview count=0 reason=material_unavailable
+```
+
+预检与 `prepare_day` 使用同一 `dw_material` 范围与版本过滤；历史素材始终 partial，不声称整日捕获。未创建任务、未调用 Kimi、未发送。
+
+## 发布/回滚
+
+- 生产 release：`~/Library/Application Support/BigFatFishBot-D16/releases/96a369d3`；源码 `96a369d3dd9a7e6d6e86de2abc34141ad8e0f76e`；manifest 520 项，SHA-256 `62fb11ce3745b926f42b79c70de3a22ceddab1605effa3d407c9abde41297020`。
+- 维护工具 `scripts/w4_history_import.py` 位于 Git 工具树，不进入冻结 app。
+- 回滚：删除 `dw_history` 范围与 `dw_material WHERE history=1`（先备份），实时素材/聊天/回执/文章保留；旧 D16/W4 release 可读 schema 11。
+- QQ/iLink online、backlog 0；`active=pi/effective=pi`；`dw_jobs=0`、`dw_usage=0`；真实模型请求 0、发送 0；`auto_enabled=false`。
+
+## 剩余限制
+
+- 质量语料 193 条 QQ VERA 聊天正文因用途限制未导入；如要作为写作素材，需当事人对“质量语料用于创作”的单独明示授权。
+- 已归档的入站/出站正文无法恢复；不再扩大留存或恢复已删除内容。

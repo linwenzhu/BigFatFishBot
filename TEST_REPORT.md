@@ -1,3 +1,4 @@
+- W4-R2：608 Python、2 历史导入专项；全源审计（turns 17+1 轮、inbound/outbound 正文0、QQ 质量语料193条用途受限未导入）；实际补录0、重复-1；管理端预检一致。
 - W4-R1：608 Python、2 历史导入专项；QQ 37/iLink 2 素材；管理端 dates/preview 正确；无模型/发送/任务。
 - W4 手动创作诊断：两用户 VERA、dw_material=0、日期预检 material_unavailable；投递总开关开、auto 关；UI 禁用原因已显示；无生成/发送。
 - W4 创作用户开通：管理端 total=2、capture=true、auto=false、manual/review 已授权、dw_jobs=0、用量 0；未发消息/未生成。
