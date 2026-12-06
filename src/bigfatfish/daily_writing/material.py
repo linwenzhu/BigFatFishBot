@@ -51,11 +51,11 @@ async def prepare_day(bot, role, job, config):
     rows = await store._rows(
         """SELECT m.source,m.stamp,m.side,m.body,m.version FROM dw_material m
            WHERE m.scope=? AND m.generation=? AND m.consent=? AND m.stamp<? AND m.expires>?
-             AND (m.stamp>=? OR (m.history=1 AND EXISTS(
+             AND (m.stamp>=? OR (m.stamp>=? AND m.history=1 AND EXISTS(
                  SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
                    AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))
            ORDER BY m.stamp, m.rowid LIMIT 1001""",
-        (scope, generation, consent, end, config[2], after, profile_key),
+        (scope, generation, consent, end, config[2], after, start, profile_key),
     )
     if len(rows) > 1000 or any(len(body) > 12000 for _, _, _, body, _ in rows):
         raise Rejected("context_over_budget")

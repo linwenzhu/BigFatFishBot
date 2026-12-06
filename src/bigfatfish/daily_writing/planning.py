@@ -41,11 +41,11 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
     rows = await store._rows(
         """SELECT m.source,m.stamp,m.version,m.side FROM dw_material m
            WHERE m.scope=? AND m.generation=? AND m.consent=? AND m.stamp<? AND m.expires>?
-             AND (m.stamp>=? OR (m.history=1 AND EXISTS(
+             AND (m.stamp>=? OR (m.stamp>=? AND m.history=1 AND EXISTS(
                  SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
                    AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))
            ORDER BY m.stamp,m.source LIMIT 1001""",
-        (scope, generation, sub[6], cutoff, now, eligible_start, sub[3]),
+        (scope, generation, sub[6], cutoff, now, eligible_start, start, sub[3]),
     )
     gaps = await store._rows(
         "SELECT stamp FROM dw_gaps WHERE scope=? AND stamp>=? AND stamp<? ORDER BY stamp",
