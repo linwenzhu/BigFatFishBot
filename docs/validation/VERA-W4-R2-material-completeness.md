@@ -16,9 +16,9 @@
 | `task_commits` | 221（全部 committed） | 36（全部 committed） |
 | `dw_material` | 36：17 用户 / 19 助手；history=1 共 32，实时 4 | 2：1+1，均 history=1 |
 | 质量语料 `quality_turns`（VERA） | 193（v7:10、v8:31、v9:19、v10:19、v11:24、v12:8、v13:75） | 0 |
-| 质量语料用途 | 质量复核同意，非写作目的；**不导入** | 无 |
+| 质量语料用途 | 用户 2026-12-07 02:05 明确授权用于文学创作；**已导入** | 无 |
 
-结论：`inbound_tasks.payload` 与 `outbound_parts.body` 已按既有归档策略清空，只剩元数据；旧版 VERA 正文不在 `turns`。合法可辨认的现存正文即上表 `turns`/已接受分片。QQ 质量语料是真实聊天正文，但其同意用途为质量复核，未经单独写作目的授权不得导入，故保留未用；friend1 无质量语料。W1-R1 的 22 条 friend1 历史事件为只剩元数据的事件，不是可用正文。
+结论：`inbound_tasks.payload` 与 `outbound_parts.body` 已按既有归档策略清空，只剩元数据；旧版 VERA 正文不在 `turns`。合法可辨认的现存正文即上表 `turns`/已接受分片。QQ 质量语料在用户明确授权“用于文学创作”后导入；其中 v7–v12 保留真实版本，但当前缺少当时人物上下文，日期预检显示 `role_version_changed`，不篡改为 v13。friend1 无质量语料。W1-R1 的 22 条 friend1 历史事件为只剩元数据的事件，不是可用正文。
 
 ## R202 修复
 
@@ -39,7 +39,8 @@
 
 | scope | 日期 | 用户 | 助手 | 合计 |
 | --- | --- | --- | --- | --- |
-| QQ owner | 2026-12-07 | 17 | 19 | **36** |
+| QQ owner | 2026-12-07 | 24 | 26 | **50** |
+| QQ owner | 2026-12-06 | 162 | 162 | **324** |
 | iLink friend1 | 2026-12-06 | 1 | 1 | **2** |
 
 R1 基线 39（QQ37 + iLink2）→ 本轮 38（QQ36 + iLink2）：差值 -1 为上述已证明重复。friend1 只有 2 条是因为仅 1 轮 VERA v13 正文仍存在，其余 22 个历史事件已无正文。
@@ -47,8 +48,8 @@ R1 基线 39（QQ37 + iLink2）→ 本轮 38（QQ36 + iLink2）：差值 -1 为�
 管理端实际预检：
 
 ```text
-QQ  dates: 2026-12-07 · 36 条；12-07 preview count=36 partial=true reason=null
-    12-06 preview count=0 reason=material_unavailable
+QQ  dates: 2026-12-07 · 50 条；12-07 preview count=50 partial=true reason=null
+    2026-12-06 · 324 条；preview count=324 reason=role_version_changed（旧版素材保留但不可用）
 iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=null
     12-07 preview count=0 reason=material_unavailable
 ```
@@ -62,7 +63,18 @@ iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=nul
 - 回滚：删除 `dw_history` 范围与 `dw_material WHERE history=1`（先备份），实时素材/聊天/回执/文章保留；旧 D16/W4 release 可读 schema 11。
 - QQ/iLink online、backlog 0；`active=pi/effective=pi`；`dw_jobs=0`、`dw_usage=0`；真实模型请求 0、发送 0；`auto_enabled=false`。
 
+## 质量语料授权补充（2026-12-07 02:05）
+
+用户明确授权将 QQ 质量语料用于文学创作后，导入 `quality_turns` 中 QQ owner 的 VERA 正文：
+
+- 新增 338 条（169 轮 × 用户/助手）；其中 12-06 324 条、12-07 14 条。
+- 重复跳过：17 轮已在 `turns` 中存在（34 条）。
+- 总素材：QQ 374 条（12-06 324 / 12-07 50），iLink 2 条。
+- 12-07 由 v13 素材组成，preview `count=50 reason=null`，可生成。
+- 12-06 由 v7–v12 与 v13 混合，preview `count=324 reason=role_version_changed`；旧版本保留真实版本，不篡改为 v13，缺当时人物上下文时不可作为创作输入。
+- 真实模型请求 0、文章发送 0；自动任务仍关闭。
+
 ## 剩余限制
 
-- 质量语料 193 条 QQ VERA 聊天正文因用途限制未导入；如要作为写作素材，需当事人对“质量语料用于创作”的单独明示授权。
+- 12-06 旧版本素材因缺少当时人物资料/边界不可用；如要使用，需另行提供可核实的历史人物上下文。
 - 已归档的入站/出站正文无法恢复；不再扩大留存或恢复已删除内容。

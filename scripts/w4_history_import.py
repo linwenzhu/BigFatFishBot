@@ -91,7 +91,15 @@ def existing_material(connection, scope: str) -> int:
     )
 
 
-def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role_version: int):
+def plan_scope(
+    connection,
+    scope: str,
+    *,
+    now: float,
+    retention_hours: int,
+    role_version: int,
+    quality_authorized: bool = False,
+):
     sub = subscription(connection, scope)
     if not sub:
         return None
@@ -143,7 +151,7 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
     ):
         if key:
             inbound[fingerprint(key)] = (task_id, created, payload is not None)
-    role_latest = max(role_version, latest_version(connection, scope))
+
     parts_by_task = {}
     for task_id, part_id, body, proposal in connection.execute(
         """SELECT p.task_id,p.id,p.body,c.proposal FROM outbound_parts p
@@ -158,17 +166,29 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
         except (TypeError, ValueError):
             version = 0
         parts_by_task.setdefault(task_id, []).append((part_id, body, version))
+    role_latest = max(role_version, latest_version(connection, scope))
+    quality_rows = []
+    quality_ok = bool(quality_authorized) and bool(
+        connection.execute("SELECT 1 FROM quality_permission WHERE user_id=?", (scope,)).fetchone()
+    )
+    if quality_ok:
+        quality_rows = connection.execute(
+            """SELECT event_id,persona_version,created,question,reply FROM quality_turns
+               WHERE user_id=? AND persona_id=? ORDER BY created""",
+            (scope, ROLE),
+        ).fetchall()
     rows = connection.execute(
-        """SELECT t.id,t.question,t.answer,t.persona_version,e.created,e.origin_hash
+        """SELECT t.id,t.question,t.answer,t.persona_version,e.created,e.origin_hash,e.id
            FROM turns t JOIN conversation_events e ON e.id=t.event_id
            WHERE t.user_id=? AND t.persona_id=? ORDER BY e.created,t.id""",
         (scope, ROLE),
     ).fetchall()
+    turn_events = {row[6] for row in rows}
     items = []
     duplicates = []
     existing = existing_material(connection, scope)
     skipped = {"command": 0, "empty": 0, "version": 0, "expired": 0, "duplicate": 0, "no_time": 0}
-    for turn_id, question, answer, version, created, origin in rows:
+    for turn_id, question, answer, version, created, origin, _event in rows:
         if version <= 0:
             skipped["version"] += 1
             continue
@@ -278,6 +298,35 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
                     "precision": precision,
                 }
             )
+    for event_id, version, created, question, reply in quality_rows:
+        if event_id in turn_events:
+            skipped["duplicate"] += 2
+            continue
+        for side, body in (("user", question), ("assistant", reply)):
+            if not body or not body.strip():
+                skipped["empty"] += 1
+                continue
+            if str(body).lstrip().startswith("/"):
+                skipped["command"] += 1
+                continue
+            if not created or created < start or created >= now:
+                skipped["expired"] += 1
+                continue
+            source = f"qt:{event_id}:{side[0]}"
+            if connection.execute("SELECT 1 FROM dw_material WHERE source=?", (source,)).fetchone():
+                skipped["duplicate"] += 1
+                continue
+            items.append(
+                {
+                    "source": source,
+                    "stamp": float(created),
+                    "side": side,
+                    "body": body,
+                    "version": int(version),
+                    "expires": float(created + retention_hours * 3600),
+                    "precision": "quality",
+                }
+            )
     return {
         "scope": scope,
         "channel": channel,
@@ -295,6 +344,8 @@ def plan_scope(connection, scope: str, *, now: float, retention_hours: int, role
         "role_version": role_latest,
         "retention_hours": retention_hours,
         "surviving": surviving,
+        "quality_authorized": bool(quality_authorized),
+        "quality_rows": len(quality_rows),
         "zone": zone,
     }
 
@@ -413,6 +464,8 @@ def report(plans, *, now: float, apply: bool) -> dict:
                 "retention_hours": plan["retention_hours"],
                 "existing": plan["existing"],
                 "surviving": plan["surviving"],
+                "quality_authorized": plan.get("quality_authorized"),
+                "quality_rows": plan.get("quality_rows"),
                 "zone": plan["zone"],
                 "importable": len(plan["items"]),
                 "by_day": by_day,
@@ -452,6 +505,7 @@ def main(argv=None) -> int:
             now=now,
             retention_hours=int(entry.get("retention_hours", 72)),
             role_version=int(entry.get("role_version", 0)),
+            quality_authorized=bool(entry.get("quality_writing")),
         )
         if plan is None:
             print(f"WARN: allowlisted scope missing subscription ({channel})", file=sys.stderr)
