@@ -22,13 +22,14 @@
 - 离线：`test_pi_sillytavern_evidence.py` 2 passed（Native 请求/组装夹具 + Legacy fallback；证据一次、角色/世界/时间保留、无协议泄漏）。
 - **未完成**：真实搜索、真实 PromptManager Native、来源 URL 的在线验收；没有使用无授权付费搜索，也不把 fixture 标为 Native 实测。
 
-## S234 数据迁移与回滚演练
+## S234 数据迁移与回滚演练（PASS）
 
 - 已用 SQLite backup API 从生产 D11 源只读备份 QQ/iLink 数据库到隔离候选：
   - `qq-bot.sqlite3`：2,121,728 bytes，integrity ok，user_version 11，50 表
   - `ilink-bot.sqlite3`：897,024 bytes，integrity ok，user_version 11，49 表
   - 备份权限 0600；未上传、未覆盖生产。
-- 未执行完整“旧程序→候选迁移→新消息/receipt→旧程序回滚读取”演练；未证明旧程序能读取候选新 schema/新记录。S234 **未通过**，发布硬关卡仍阻塞。
+- 2026-12-06 已完成完整“旧程序（实际 D14 app）读取→候选迁移→候选隔离 HTTP 合成消息/outbox/receipt/去重→旧程序回滚读取新记录”演练。两渠道 schema 摘要不变、全表旧行只增不减、`integrity_check=ok`、外键违规 0、重放同一 `message_id` 无重复、冲突 409；无 schema 差异，因此不需要反向迁移，也未用旧备份覆盖新行。234 项断言全部通过，命令退出码 0。
+- 限制：DemoModel 非真实 Provider，未启动真实适配器/手机收件；有限视角 `shen_jianwei` 因私有剧情库未进入 HTTP 运行时，仅做旧/候选解析兼容；工作树当时有并发未提交改动，发布前应以固定提交重跑。证据：[S238 演练](D16-S238-migration-rollback-drill.md) · [JSON](D16-S238-migration-rollback-drill.json) · [脚本](../../scripts/s238_migration_rollback_drill.py)。
 
 ## S235 Runbook
 
@@ -36,7 +37,7 @@
 
 ## S236 回归
 
-- Python：`521 passed, 2 skipped`
+- Python：`527 passed, 4 skipped`
 - Worker：20 passed；TypeScript 通过
 - Bridge：32 passed；RuntimeControl 20；ProviderTranscript 20；Budget 14
 - Playwright：11 passed（6 mock admin + 1 real backend + 4 mock Runtime）

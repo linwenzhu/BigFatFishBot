@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""D16 real-provider acceptance runner.
+"""D16 acceptance runner: offline Core HTTP by default, paid path on approval.
 
-Default mode is dry-run: it never constructs an HTTP client, never reads an API
-key and never sends a provider request.  A paid run requires all of:
+Without ``--approve-paid`` the default is the S237 offline acceptance: isolated
+CoreService / CoreDirectory + FastAPI + httpx.ASGITransport + the real Pi Worker
+with a synthetic Fake Provider.  It performs no paid calls, reads no API key and
+never touches the paid ledger.  ``--dry-run`` prints the configuration only.
+
+A paid run requires all of:
 
   --approve-paid
   --max-paid-micros <positive>
   --max-requests <positive>
   --env-file <candidate env file>
 
-The runner uses the existing D15 Provider/ModelBudget/Bot/AgentRuntime/Pi
-Worker/Executor path.  It never switches provider automatically and never
+The paid path keeps the existing D15 Provider/ModelBudget/Bot/AgentRuntime/Pi
+Worker/Executor assembly.  It never switches provider automatically and never
 prints API keys or message contents.
 """
 
@@ -19,12 +23,27 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
 SCENARIOS = ("A", "B", "C", "D", "E", "F")
+DEFAULT_WORKER_SCRIPT = Path(__file__).resolve().parents[1] / "runtimes/pi/src/main.ts"
+PAID_SCENARIOS = frozenset(SCENARIOS)
+HTTP_SCENARIOS = (
+    "A",
+    "B",
+    "C",
+    "DUAL",
+    "REQUEST",
+    "TOKEN",
+    "COST",
+    "ERROR",
+    "DUPLICATE",
+)
+ALL_SCENARIOS = SCENARIOS + tuple(key for key in HTTP_SCENARIOS if key not in SCENARIOS)
 
 
 def _profile_summary(path: Path | None) -> dict[str, Any]:
@@ -44,13 +63,26 @@ def _profile_summary(path: Path | None) -> dict[str, Any]:
     return out
 
 
-def _parse_args() -> argparse.Namespace:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, help="candidate env file; required for a paid run")
-    parser.add_argument("--scenario", choices=SCENARIOS, action="append", default=None)
+    parser.add_argument("--scenario", choices=ALL_SCENARIOS, action="append", default=None)
+    parser.add_argument(
+        "--core-http",
+        action="store_true",
+        help="run the S237 offline Core HTTP acceptance (default without --approve-paid)",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print configuration only; do not run scenarios"
+    )
+    parser.add_argument(
+        "--acceptance-root", type=Path, help="parent directory for isolated acceptance state"
+    )
+    parser.add_argument("--acceptance-timeout", type=float, default=60.0)
+    parser.add_argument("--json", action="store_true", help="print the sanitized JSON report")
     parser.add_argument("--profile", help="optional expected active profile id")
     parser.add_argument("--expect-provider", help="optional provider id assertion")
-    parser.add_argument("--worker-script", type=Path, default=Path("runtimes/pi/src/main.ts"))
+    parser.add_argument("--worker-script", type=Path, default=DEFAULT_WORKER_SCRIPT)
     parser.add_argument("--node", default="/opt/homebrew/bin/node")
     parser.add_argument("--approve-paid", action="store_true")
     parser.add_argument("--max-paid-micros", type=int, default=0)
@@ -61,7 +93,47 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--approval-id", default="d16-p-r1")
     parser.add_argument("--no-seed-history", action="store_true")
-    return parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def _core_http_imports():
+    try:
+        from .d16_core_acceptance import emit_report, run_http_acceptance
+    except ImportError:
+        from d16_core_acceptance import emit_report, run_http_acceptance
+    return run_http_acceptance, emit_report
+
+
+def _run_core_http(args: argparse.Namespace) -> int:
+    """Run the S237 isolated HTTP acceptance; never spends provider money."""
+
+    if args.approve_paid:
+        print(
+            "core_http=refused: --core-http is offline only and cannot be combined with "
+            "--approve-paid",
+            file=sys.stderr,
+        )
+        return 2
+    selected = tuple(args.scenario) if args.scenario else None
+    if selected and any(name not in HTTP_SCENARIOS for name in selected):
+        print(
+            "core_http=refused: only A/B/C/DUAL/REQUEST/TOKEN/COST/ERROR/DUPLICATE "
+            "are available offline",
+            file=sys.stderr,
+        )
+        return 2
+    run_http_acceptance, emit_report = _core_http_imports()
+    node = args.node if shutil.which(args.node) else shutil.which("node") or args.node
+    report = asyncio.run(
+        run_http_acceptance(
+            root=args.acceptance_root,
+            scenarios=selected,
+            worker_script=args.worker_script.expanduser().absolute(),
+            node=node,
+            timeout=args.acceptance_timeout,
+        )
+    )
+    return emit_report(report, result_file=args.result_file, as_json=args.json)
 
 
 def _dry_run(args: argparse.Namespace) -> int:
@@ -103,7 +175,11 @@ async def _run_paid(args: argparse.Namespace) -> int:
     # Import only after the approval and input checks: dry-run never touches the
     # provider/key model layer.
     import httpx
-    from d16_acceptance_ledger import AcceptanceLedger, LedgerModel
+
+    try:
+        from .d16_acceptance_ledger import AcceptanceLedger, LedgerModel
+    except ImportError:
+        from d16_acceptance_ledger import AcceptanceLedger, LedgerModel
 
     from bigfatfish.bot import Bot
     from bigfatfish.budget import BudgetExceeded
@@ -135,6 +211,13 @@ async def _run_paid(args: argparse.Namespace) -> int:
     print("ledger_remaining_micros=", summary.remaining_micros)
     print("ledger_remaining_requests=", summary.remaining_requests)
     expected_scenarios = args.scenario or list(SCENARIOS)
+    if any(name not in PAID_SCENARIOS for name in expected_scenarios):
+        ledger.close()
+        print(
+            "paid_execution=refused: DUAL/REQUEST/TOKEN/COST/ERROR/DUPLICATE are offline only",
+            file=sys.stderr,
+        )
+        return 2
     if summary.remaining_requests < len(expected_scenarios):
         ledger.close()
         print(
@@ -315,8 +398,13 @@ async def _run_paid(args: argparse.Namespace) -> int:
                 ledger.close()
 
 
-def main() -> int:
-    args = _parse_args()
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    if args.core_http and args.dry_run:
+        print("--core-http and --dry-run are mutually exclusive", file=sys.stderr)
+        return 2
+    if args.core_http or (not args.approve_paid and not args.dry_run):
+        return _run_core_http(args)
     if not args.approve_paid:
         return _dry_run(args)
     return asyncio.run(_run_paid(args))

@@ -1,0 +1,3665 @@
+{
+  "drill": "S238",
+  "started_at": "2026-12-06T13:37:38Z",
+  "finished_at": "2026-12-06T13:37:48Z",
+  "result": "PASS",
+  "candidate": {
+    "python": "3.12.14",
+    "package": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/src/bigfatfish/__init__.py",
+    "schema_version": 11,
+    "deps": {
+      "aiosqlite": "0.22.1",
+      "fastapi": "0.165.0",
+      "uvicorn": "0.55.0",
+      "httpx": "0.29.0",
+      "pydantic": "2.14.4",
+      "openai": "2.54.0"
+    },
+    "executable": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/.venv/bin/python",
+    "app": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy",
+    "dirty_files": [
+      "M docs/validation/D16-P-R1-final-validation.md",
+      " M scripts/d16_pi_provider_acceptance.py",
+      " M src/bigfatfish/sillytavern.py",
+      "?? docs/validation/D16-S238-migration-rollback-drill.json",
+      "?? docs/validation/D16-S238-migration-rollback-drill.md",
+      "?? scripts/d16_core_acceptance.py",
+      "?? scripts/s238_migration_rollback_drill.py",
+      "?? tests/test_d16_http_acceptance.py",
+      "?? tests/test_sillytavern_native_real.py"
+    ],
+    "database_sha256": "d8bd6f1203fd2a2fcaca0ace4803e3e82dfdbb5549dce65b69bc5412ac100864",
+    "journal_sha256": "9d5a86df0f842afe0fc7cc179d1997e0310a5434cff86820e28e3ec23f7eb0f1",
+    "migration_sha256": "21045df1c4bfbf26efd135f227a923f36561e34a5f49e7c712b0d34f1aba3468",
+    "head": "194145b30fe3b6f210a786bf8ecc01ae8074d866",
+    "branch": "dsh/d16-pi-runtime",
+    "dirty": "M docs/validation/D16-P-R1-final-validation.md\n M scripts/d16_pi_provider_acceptance.py\n M src/bigfatfish/sillytavern.py\n?? docs/validation/D16-S238-migration-rollback-drill.json\n?? docs/validation/D16-S238-migration-rollback-drill.md\n?? scripts/d16_core_acceptance.py\n?? scripts/s238_migration_rollback_drill.py\n?? tests/test_d16_http_acceptance.py\n?? tests/test_sillytavern_native_real.py",
+    "dirty_note": "uncommitted changes present; recorded for provenance"
+  },
+  "old_core": {
+    "python": "3.12.14",
+    "package": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/lib/python3.12/site-packages/bigfatfish/__init__.py",
+    "schema_version": 11,
+    "deps": {
+      "aiosqlite": "0.22.1",
+      "fastapi": "0.165.0",
+      "uvicorn": "0.55.0",
+      "httpx": "0.29.0",
+      "pydantic": "2.14.4",
+      "openai": "2.54.0"
+    },
+    "executable": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+    "app": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+    "database_sha256": "d8bd6f1203fd2a2fcaca0ace4803e3e82dfdbb5549dce65b69bc5412ac100864",
+    "journal_sha256": "9d5a86df0f842afe0fc7cc179d1997e0310a5434cff86820e28e3ec23f7eb0f1",
+    "migration_sha256": "21045df1c4bfbf26efd135f227a923f36561e34a5f49e7c712b0d34f1aba3468",
+    "is_git_checkout": false
+  },
+  "backups": {
+    "directory": "/Users/Admin1/Library/Application Support/BigFatFishBot-D16/d1ad2364967d810234f0da02cf7356abb2ea26b6/backups/state-20261206",
+    "qq": {
+      "path": "/Users/Admin1/Library/Application Support/BigFatFishBot-D16/d1ad2364967d810234f0da02cf7356abb2ea26b6/backups/state-20261206/qq-bot.sqlite3",
+      "bytes": 2121728,
+      "mode": "-rw-------",
+      "sha256": "4e6f94dea3d9ca9dd5e7ad6b06405f1ea2eb826bbdaf63ca6007580e6c2f2248"
+    },
+    "ilink": {
+      "path": "/Users/Admin1/Library/Application Support/BigFatFishBot-D16/d1ad2364967d810234f0da02cf7356abb2ea26b6/backups/state-20261206/ilink-bot.sqlite3",
+      "bytes": 897024,
+      "mode": "-rw-------",
+      "sha256": "b4418e6ad2ab2b3ef9673a884706853299c55fb2a7341866b6037ab5c6cd15bb"
+    }
+  },
+  "production": {
+    "processes": [
+      "64201 Sun Dec  6 17:41:45 2026     /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python -m bigfatfish.unified.cli core --env-file /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/core.env --host 127.0.0.1 --port 8810 --dual-config /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/dual.json --admin-dist /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/web/dist",
+      "64253 Sun Dec  6 17:41:51 2026     /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python -m bigfatfish.unified.cli channel qq --data-dir /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/qq --core-url http://127.0.0.1:8810 --release b49b0ad5efe34ea170f7bf090fe034df89e6beef --bot-id 3078467979 --onebot-url ws://127.0.0.1:33001/",
+      "64313 Sun Dec  6 17:42:08 2026     /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python -m bigfatfish.unified.cli channel ilink --data-dir /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/ilink --core-url http://127.0.0.1:8810 --release b49b0ad5efe34ea170f7bf090fe034df89e6beef --ilink-state-root /Users/Admin1/Library/Application Support/BigFatFishBot-D11/f7b6e9e/wechat"
+    ],
+    "production_core": [
+      "64201 Sun Dec  6 17:41:45 2026     /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python -m bigfatfish.unified.cli core --env-file /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/core.env --host 127.0.0.1 --port 8810 --dual-config /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/dual.json --admin-dist /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/web/dist"
+    ],
+    "dual": {
+      "path": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/dual.json",
+      "qq": "/Users/Admin1/Library/Application Support/BigFatFishBot-D11/f7b6e9e/qq/core",
+      "ilink": "/Users/Admin1/Library/Application Support/BigFatFishBot-D11/f7b6e9e/wechat",
+      "release": "b49b0ad5efe34ea170f7bf090fe034df89e6beef"
+    },
+    "other_bigfatfish_processes": [
+      "64253 Sun Dec  6 17:41:51 2026     /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python -m bigfatfish.unified.cli channel qq --data-dir /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/qq --core-url http://127.0.0.1:8810 --release b49b0ad5efe34ea170f7bf090fe034df89e6beef --bot-id 3078467979 --onebot-url ws://127.0.0.1:33001/",
+      "64313 Sun Dec  6 17:42:08 2026     /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python -m bigfatfish.unified.cli channel ilink --data-dir /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/ilink --core-url http://127.0.0.1:8810 --release b49b0ad5efe34ea170f7bf090fe034df89e6beef --ilink-state-root /Users/Admin1/Library/Application Support/BigFatFishBot-D11/f7b6e9e/wechat"
+    ],
+    "launchctl": [
+      "64253\t0\tcom.bigfatfishbot.v2.candidate.qq",
+      "71235\t0\tcom.bigfatfishbot.sillytavern.d11",
+      "64313\t0\tcom.bigfatfishbot.v2.candidate.ilink",
+      "64201\t-15\tcom.bigfatfishbot.v2.candidate.core"
+    ],
+    "plists": {
+      "com.bigfatfishbot.v2.candidate.core": {
+        "path": "/Users/Admin1/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.core.plist",
+        "mode": "-rw-------",
+        "program_arguments": [
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/scripts/unified-ops.py",
+          "--config",
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/services.json",
+          "run",
+          "core"
+        ],
+        "working_directory": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state",
+        "standard_out": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/core.log",
+        "standard_error": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/core.log"
+      },
+      "com.bigfatfishbot.v2.candidate.qq": {
+        "path": "/Users/Admin1/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.qq.plist",
+        "mode": "-rw-------",
+        "program_arguments": [
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/scripts/unified-ops.py",
+          "--config",
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/services.json",
+          "run",
+          "qq"
+        ],
+        "working_directory": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state",
+        "standard_out": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/qq.log",
+        "standard_error": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/qq.log"
+      },
+      "com.bigfatfishbot.v2.candidate.ilink": {
+        "path": "/Users/Admin1/Library/LaunchAgents/com.bigfatfishbot.v2.candidate.ilink.plist",
+        "mode": "-rw-------",
+        "program_arguments": [
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/scripts/unified-ops.py",
+          "--config",
+          "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/services.json",
+          "run",
+          "ilink"
+        ],
+        "working_directory": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state",
+        "standard_out": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/ilink.log",
+        "standard_error": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/ilink.log"
+      }
+    },
+    "paths": {
+      "d14_state": {
+        "exists": true,
+        "db": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/bot.sqlite3",
+        "db_stats": null
+      },
+      "qq_core": {
+        "exists": true,
+        "db": "/Users/Admin1/Library/Application Support/BigFatFishBot-D11/f7b6e9e/qq/core/bot.sqlite3",
+        "db_stats": {
+          "bytes": 2113536,
+          "mode": "-rw-------",
+          "mtime": 1796551086,
+          "sidecars": {
+            "-wal": {
+              "bytes": 4445512,
+              "mode": "-rw-------"
+            },
+            "-shm": {
+              "bytes": 32768,
+              "mode": "-rw-------"
+            }
+          }
+        }
+      },
+      "ilink": {
+        "exists": true,
+        "db": "/Users/Admin1/Library/Application Support/BigFatFishBot-D11/f7b6e9e/wechat/bot.sqlite3",
+        "db_stats": {
+          "bytes": 806912,
+          "mode": "-rw-------",
+          "mtime": 1796488576,
+          "sidecars": {
+            "-wal": {
+              "bytes": 4206552,
+              "mode": "-rw-------"
+            },
+            "-shm": {
+              "bytes": 32768,
+              "mode": "-rw-------"
+            }
+          }
+        }
+      }
+    },
+    "adapters_release": "b49b0ad5efe34ea170f7bf090fe034df89e6beef",
+    "note": "adapter --release is not the Core version; Core identity comes from the actual D14 app interpreter/package recorded above.  Any other BigFatFishBot process belongs to an isolated candidate and is listed separately."
+  },
+  "config": {
+    "personas": {
+      "source": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/roles",
+      "files": {
+        "ace_taffy.json": {
+          "bytes": 1574,
+          "sha256": "50ce300cccd308450f07f4bd7ad9860fed2755854a7461f25554542f767d4eeb"
+        },
+        "shen_jianwei.json": {
+          "bytes": 212904,
+          "sha256": "19ff345e5c24d5fccb807f8c70b3c31ef9781bedd9499e9d0a243f2353017eeb"
+        }
+      },
+      "runtime_subset": [
+        "ace_taffy.json"
+      ],
+      "runtime_note": "finite-view shen_jianwei needs the private plot vault; it is parsed by both programs but excluded from the HTTP runtime"
+    },
+    "reply_delivery": {
+      "path": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/reply-delivery.json",
+      "sha256": "47a186b5f25763ebbae5dd67075212fe838dd2f54945d132986e2874be2329a4"
+    },
+    "model_profiles": {
+      "path": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+      "sha256": "218cb77ad5d08da2f87dbbf0fac8a1b28b131ea7b25d3138f832397ad3e4edc7"
+    },
+    "model_selection": {
+      "path": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+      "sha256": "ebf79d928e2a841a333c3ad884cc9d10cf808875ef62738d48b49955a11e417b"
+    },
+    "dual": {
+      "path": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+      "sha256": "927d8fc7c399f1738c8c39bf98392965e0e3f723b8af8c3e102b78277d274d05",
+      "release": "development",
+      "limits": [
+        0,
+        0,
+        0
+      ],
+      "synthetic_admin_ids": 2
+    },
+    "env_keys": [
+      "PERSONA_DIR",
+      "REPLY_DELIVERY_FILE",
+      "MODEL_PROFILES_FILE",
+      "MODEL_SELECTION_FILE",
+      "AGENT_TOOLS_ENABLED",
+      "AGENT_WEB_ENABLED",
+      "AGENT_REST_ENABLED",
+      "EXPERIMENTAL_DIRECTOR",
+      "BFF_V2_QQ_TOKEN",
+      "BFF_V2_ILINK_TOKEN"
+    ]
+  },
+  "counts": {
+    "qq": {
+      "baseline": {
+        "admin_audit": 24,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 207,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 209,
+        "d13_qq_routes": 0,
+        "d14_model_labels": 51,
+        "d15_model_usage": 51,
+        "data_generation": 2,
+        "director_sources": 34,
+        "director_state": 5,
+        "inbound_tasks": 274,
+        "memory": 0,
+        "memory_items": 149,
+        "memory_sources": 174,
+        "model_consent": 2,
+        "model_daily": 10,
+        "narrative_state": 0,
+        "network_daily": 0,
+        "outbound_parts": 661,
+        "persona_availability": 0,
+        "persona_grants": 4,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 160,
+        "quality_feedback": 0,
+        "quality_permission": 2,
+        "quality_review": 0,
+        "quality_turns": 160,
+        "search_sessions": 0,
+        "seen": 12,
+        "sqlite_sequence": 2,
+        "task_commits": 207,
+        "tool_daily": 2,
+        "tool_dialogue": 0,
+        "tool_preferences": 0,
+        "tool_source_sets": 0,
+        "turn_history_inputs": 4740,
+        "turn_memory_inputs": 854,
+        "turns": 51,
+        "usage": 4,
+        "users": 2,
+        "web_daily": 0
+      },
+      "baseline_tables": 50,
+      "baseline_schema_digest": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87",
+      "old_read_copy": {
+        "admin_audit": 24,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 207,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 209,
+        "d13_qq_routes": 0,
+        "d14_model_labels": 51,
+        "d15_model_usage": 51,
+        "data_generation": 2,
+        "director_sources": 34,
+        "director_state": 5,
+        "inbound_tasks": 274,
+        "memory": 0,
+        "memory_items": 149,
+        "memory_sources": 174,
+        "model_consent": 2,
+        "model_daily": 10,
+        "narrative_state": 0,
+        "network_daily": 0,
+        "outbound_parts": 661,
+        "persona_availability": 0,
+        "persona_grants": 4,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 160,
+        "quality_feedback": 0,
+        "quality_permission": 2,
+        "quality_review": 0,
+        "quality_turns": 160,
+        "search_sessions": 0,
+        "seen": 12,
+        "sqlite_sequence": 2,
+        "task_commits": 207,
+        "tool_daily": 2,
+        "tool_dialogue": 0,
+        "tool_preferences": 0,
+        "tool_source_sets": 0,
+        "turn_history_inputs": 4740,
+        "turn_memory_inputs": 854,
+        "turns": 51,
+        "usage": 4,
+        "users": 2,
+        "web_daily": 0
+      },
+      "old_read_copy_schema": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87",
+      "old_read_personas": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      },
+      "old_read_profiles": {
+        "providers": 1,
+        "profiles": 1
+      },
+      "old_read_deployment": {
+        "skipped": true
+      },
+      "candidate_open": {
+        "admin_audit": 24,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 207,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 209,
+        "d13_qq_routes": 0,
+        "d14_model_labels": 51,
+        "d15_model_usage": 51,
+        "data_generation": 2,
+        "director_sources": 34,
+        "director_state": 5,
+        "inbound_tasks": 274,
+        "memory": 0,
+        "memory_items": 149,
+        "memory_sources": 174,
+        "model_consent": 2,
+        "model_daily": 10,
+        "narrative_state": 0,
+        "network_daily": 0,
+        "outbound_parts": 661,
+        "persona_availability": 0,
+        "persona_grants": 4,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 160,
+        "quality_feedback": 0,
+        "quality_permission": 2,
+        "quality_review": 0,
+        "quality_turns": 160,
+        "search_sessions": 0,
+        "seen": 12,
+        "sqlite_sequence": 2,
+        "task_commits": 207,
+        "tool_daily": 2,
+        "tool_dialogue": 0,
+        "tool_preferences": 0,
+        "tool_source_sets": 0,
+        "turn_history_inputs": 4740,
+        "turn_memory_inputs": 854,
+        "turns": 51,
+        "usage": 4,
+        "users": 2,
+        "web_daily": 0
+      },
+      "candidate_schema_digest": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87",
+      "candidate_personas": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      },
+      "candidate_profiles": {
+        "providers": 1,
+        "profiles": 1
+      },
+      "candidate_deployment": {
+        "skipped": true
+      },
+      "config_old": {
+        "personas": {
+          "entries": [
+            {
+              "id": "ace_taffy",
+              "version": 2
+            },
+            {
+              "id": "default",
+              "version": 1
+            },
+            {
+              "id": "shen_jianwei",
+              "version": 13
+            }
+          ]
+        },
+        "profiles": {
+          "providers": 1,
+          "profiles": 1
+        },
+        "deployment": {
+          "release": "development",
+          "limits": [
+            0,
+            0,
+            0
+          ],
+          "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+          "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+          "qq_admin_count": 1,
+          "ilink_admin_count": 1
+        }
+      },
+      "config_candidate": {
+        "personas": {
+          "entries": [
+            {
+              "id": "ace_taffy",
+              "version": 2
+            },
+            {
+              "id": "default",
+              "version": 1
+            },
+            {
+              "id": "shen_jianwei",
+              "version": 13
+            }
+          ]
+        },
+        "profiles": {
+          "providers": 1,
+          "profiles": 1
+        },
+        "deployment": {
+          "release": "development",
+          "limits": [
+            0,
+            0,
+            0
+          ],
+          "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+          "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+          "qq_admin_count": 1,
+          "ilink_admin_count": 1
+        }
+      },
+      "candidate_close_sidecars": {
+        "-wal": {
+          "bytes": 515032,
+          "mode": "-rw-------"
+        },
+        "-shm": {
+          "bytes": 32768,
+          "mode": "-rw-------"
+        }
+      },
+      "old_after_candidate": {
+        "admin_audit": 24,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 208,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 210,
+        "d13_qq_routes": 0,
+        "d14_model_labels": 52,
+        "d15_model_usage": 52,
+        "data_generation": 2,
+        "director_sources": 34,
+        "director_state": 5,
+        "inbound_tasks": 277,
+        "memory": 0,
+        "memory_items": 149,
+        "memory_sources": 174,
+        "model_consent": 2,
+        "model_daily": 11,
+        "narrative_state": 0,
+        "network_daily": 0,
+        "outbound_parts": 664,
+        "persona_availability": 0,
+        "persona_grants": 4,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 160,
+        "quality_feedback": 0,
+        "quality_permission": 2,
+        "quality_review": 0,
+        "quality_turns": 160,
+        "search_sessions": 0,
+        "seen": 12,
+        "sqlite_sequence": 2,
+        "task_commits": 208,
+        "tool_daily": 2,
+        "tool_dialogue": 0,
+        "tool_preferences": 0,
+        "tool_source_sets": 0,
+        "turn_history_inputs": 4740,
+        "turn_memory_inputs": 854,
+        "turns": 52,
+        "usage": 5,
+        "users": 3,
+        "web_daily": 0
+      },
+      "old_after_candidate_schema": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87",
+      "final": {
+        "admin_audit": 24,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 208,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 210,
+        "d13_qq_routes": 0,
+        "d14_model_labels": 52,
+        "d15_model_usage": 52,
+        "data_generation": 2,
+        "director_sources": 34,
+        "director_state": 5,
+        "inbound_tasks": 277,
+        "memory": 0,
+        "memory_items": 149,
+        "memory_sources": 174,
+        "model_consent": 2,
+        "model_daily": 11,
+        "narrative_state": 0,
+        "network_daily": 0,
+        "outbound_parts": 664,
+        "persona_availability": 0,
+        "persona_grants": 4,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 160,
+        "quality_feedback": 0,
+        "quality_permission": 2,
+        "quality_review": 0,
+        "quality_turns": 160,
+        "search_sessions": 0,
+        "seen": 12,
+        "sqlite_sequence": 2,
+        "task_commits": 208,
+        "tool_daily": 2,
+        "tool_dialogue": 0,
+        "tool_preferences": 0,
+        "tool_source_sets": 0,
+        "turn_history_inputs": 4740,
+        "turn_memory_inputs": 854,
+        "turns": 52,
+        "usage": 5,
+        "users": 3,
+        "web_daily": 0
+      },
+      "final_schema": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87",
+      "added_tables": [],
+      "content_retention": {
+        "turns": {
+          "before": {
+            "count": 51,
+            "bytes": 3634,
+            "min_id": 1,
+            "max_id": 207
+          },
+          "after": {
+            "count": 52,
+            "bytes": 3737,
+            "min_id": 1,
+            "max_id": 208
+          }
+        },
+        "memory_items": {
+          "before": {
+            "count": 149,
+            "bytes": 1912,
+            "min_id": 1,
+            "max_id": 149
+          },
+          "after": {
+            "count": 149,
+            "bytes": 1912,
+            "min_id": 1,
+            "max_id": 149
+          }
+        },
+        "users": {
+          "before": {
+            "count": 2
+          },
+          "after": {
+            "count": 3
+          }
+        }
+      },
+      "rows": {
+        "baseline_total": 8055,
+        "final_total": 8070,
+        "new_total": 15
+      },
+      "schema_diff": {
+        "removed": [],
+        "changed": [],
+        "added": []
+      }
+    },
+    "ilink": {
+      "baseline": {
+        "admin_audit": 0,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 149,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 40,
+        "d14_model_labels": 0,
+        "d15_model_usage": 0,
+        "data_generation": 3,
+        "director_sources": 27,
+        "director_state": 9,
+        "inbound_tasks": 37,
+        "memory": 0,
+        "memory_items": 96,
+        "memory_sources": 120,
+        "model_consent": 0,
+        "model_daily": 14,
+        "narrative_state": 0,
+        "network_daily": 4,
+        "outbound_parts": 87,
+        "persona_availability": 0,
+        "persona_grants": 5,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 0,
+        "quality_feedback": 0,
+        "quality_permission": 0,
+        "quality_review": 0,
+        "quality_turns": 0,
+        "search_sessions": 0,
+        "seen": 212,
+        "sqlite_sequence": 2,
+        "task_commits": 36,
+        "tool_daily": 12,
+        "tool_dialogue": 0,
+        "tool_preferences": 1,
+        "tool_source_sets": 4,
+        "turn_history_inputs": 1278,
+        "turn_memory_inputs": 191,
+        "turns": 49,
+        "usage": 3,
+        "users": 3,
+        "web_daily": 2
+      },
+      "baseline_tables": 49,
+      "baseline_schema_digest": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029",
+      "old_read_copy": {
+        "admin_audit": 0,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 149,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 40,
+        "d14_model_labels": 0,
+        "d15_model_usage": 0,
+        "data_generation": 3,
+        "director_sources": 27,
+        "director_state": 9,
+        "inbound_tasks": 37,
+        "memory": 0,
+        "memory_items": 96,
+        "memory_sources": 120,
+        "model_consent": 0,
+        "model_daily": 14,
+        "narrative_state": 0,
+        "network_daily": 4,
+        "outbound_parts": 87,
+        "persona_availability": 0,
+        "persona_grants": 5,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 0,
+        "quality_feedback": 0,
+        "quality_permission": 0,
+        "quality_review": 0,
+        "quality_turns": 0,
+        "search_sessions": 0,
+        "seen": 212,
+        "sqlite_sequence": 2,
+        "task_commits": 36,
+        "tool_daily": 12,
+        "tool_dialogue": 0,
+        "tool_preferences": 1,
+        "tool_source_sets": 4,
+        "turn_history_inputs": 1278,
+        "turn_memory_inputs": 191,
+        "turns": 49,
+        "usage": 3,
+        "users": 3,
+        "web_daily": 2
+      },
+      "old_read_copy_schema": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029",
+      "old_read_personas": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      },
+      "old_read_profiles": {
+        "providers": 1,
+        "profiles": 1
+      },
+      "old_read_deployment": {
+        "skipped": true
+      },
+      "candidate_open": {
+        "admin_audit": 0,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 149,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 40,
+        "d14_model_labels": 0,
+        "d15_model_usage": 0,
+        "data_generation": 3,
+        "director_sources": 27,
+        "director_state": 9,
+        "inbound_tasks": 37,
+        "memory": 0,
+        "memory_items": 96,
+        "memory_sources": 120,
+        "model_consent": 0,
+        "model_daily": 14,
+        "narrative_state": 0,
+        "network_daily": 4,
+        "outbound_parts": 87,
+        "persona_availability": 0,
+        "persona_grants": 5,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 0,
+        "quality_feedback": 0,
+        "quality_permission": 0,
+        "quality_review": 0,
+        "quality_turns": 0,
+        "search_sessions": 0,
+        "seen": 212,
+        "sqlite_sequence": 2,
+        "task_commits": 36,
+        "tool_daily": 12,
+        "tool_dialogue": 0,
+        "tool_preferences": 1,
+        "tool_source_sets": 4,
+        "turn_history_inputs": 1278,
+        "turn_memory_inputs": 191,
+        "turns": 49,
+        "usage": 3,
+        "users": 3,
+        "web_daily": 2
+      },
+      "candidate_schema_digest": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029",
+      "candidate_personas": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      },
+      "candidate_profiles": {
+        "providers": 1,
+        "profiles": 1
+      },
+      "candidate_deployment": {
+        "skipped": true
+      },
+      "config_old": {
+        "personas": {
+          "entries": [
+            {
+              "id": "ace_taffy",
+              "version": 2
+            },
+            {
+              "id": "default",
+              "version": 1
+            },
+            {
+              "id": "shen_jianwei",
+              "version": 13
+            }
+          ]
+        },
+        "profiles": {
+          "providers": 1,
+          "profiles": 1
+        },
+        "deployment": {
+          "release": "development",
+          "limits": [
+            0,
+            0,
+            0
+          ],
+          "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+          "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+          "qq_admin_count": 1,
+          "ilink_admin_count": 1
+        }
+      },
+      "config_candidate": {
+        "personas": {
+          "entries": [
+            {
+              "id": "ace_taffy",
+              "version": 2
+            },
+            {
+              "id": "default",
+              "version": 1
+            },
+            {
+              "id": "shen_jianwei",
+              "version": 13
+            }
+          ]
+        },
+        "profiles": {
+          "providers": 1,
+          "profiles": 1
+        },
+        "deployment": {
+          "release": "development",
+          "limits": [
+            0,
+            0,
+            0
+          ],
+          "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+          "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+          "qq_admin_count": 1,
+          "ilink_admin_count": 1
+        }
+      },
+      "candidate_close_sidecars": {
+        "-wal": {
+          "bytes": 444992,
+          "mode": "-rw-------"
+        },
+        "-shm": {
+          "bytes": 32768,
+          "mode": "-rw-------"
+        }
+      },
+      "old_after_candidate": {
+        "admin_audit": 0,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 150,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 41,
+        "d14_model_labels": 1,
+        "d15_model_usage": 1,
+        "data_generation": 3,
+        "director_sources": 27,
+        "director_state": 9,
+        "inbound_tasks": 40,
+        "memory": 0,
+        "memory_items": 96,
+        "memory_sources": 120,
+        "model_consent": 0,
+        "model_daily": 15,
+        "narrative_state": 0,
+        "network_daily": 4,
+        "outbound_parts": 90,
+        "persona_availability": 0,
+        "persona_grants": 5,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 0,
+        "quality_feedback": 0,
+        "quality_permission": 0,
+        "quality_review": 0,
+        "quality_turns": 0,
+        "search_sessions": 0,
+        "seen": 215,
+        "sqlite_sequence": 2,
+        "task_commits": 37,
+        "tool_daily": 12,
+        "tool_dialogue": 0,
+        "tool_preferences": 1,
+        "tool_source_sets": 4,
+        "turn_history_inputs": 1278,
+        "turn_memory_inputs": 191,
+        "turns": 50,
+        "usage": 4,
+        "users": 4,
+        "web_daily": 2
+      },
+      "old_after_candidate_schema": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029",
+      "final": {
+        "admin_audit": 0,
+        "archive_progress": 0,
+        "archive_retry": 0,
+        "conversation_events": 150,
+        "conversation_pilots": 0,
+        "conversation_profiles": 0,
+        "d13_model_meter": 41,
+        "d14_model_labels": 1,
+        "d15_model_usage": 1,
+        "data_generation": 3,
+        "director_sources": 27,
+        "director_state": 9,
+        "inbound_tasks": 40,
+        "memory": 0,
+        "memory_items": 96,
+        "memory_sources": 120,
+        "model_consent": 0,
+        "model_daily": 15,
+        "narrative_state": 0,
+        "network_daily": 4,
+        "outbound_parts": 90,
+        "persona_availability": 0,
+        "persona_grants": 5,
+        "persona_selection": 2,
+        "persona_state": 0,
+        "plot_beliefs": 0,
+        "plot_chat_evidence": 0,
+        "plot_discoveries": 0,
+        "plot_evidence": 0,
+        "quality_candidate": 0,
+        "quality_capture": 0,
+        "quality_feedback": 0,
+        "quality_permission": 0,
+        "quality_review": 0,
+        "quality_turns": 0,
+        "search_sessions": 0,
+        "seen": 215,
+        "sqlite_sequence": 2,
+        "task_commits": 37,
+        "tool_daily": 12,
+        "tool_dialogue": 0,
+        "tool_preferences": 1,
+        "tool_source_sets": 4,
+        "turn_history_inputs": 1278,
+        "turn_memory_inputs": 191,
+        "turns": 50,
+        "usage": 4,
+        "users": 4,
+        "web_daily": 2
+      },
+      "final_schema": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029",
+      "added_tables": [],
+      "content_retention": {
+        "turns": {
+          "before": {
+            "count": 49,
+            "bytes": 3671,
+            "min_id": 1,
+            "max_id": 145
+          },
+          "after": {
+            "count": 50,
+            "bytes": 3774,
+            "min_id": 1,
+            "max_id": 146
+          }
+        },
+        "memory_items": {
+          "before": {
+            "count": 96,
+            "bytes": 1423,
+            "min_id": 1,
+            "max_id": 96
+          },
+          "after": {
+            "count": 96,
+            "bytes": 1423,
+            "min_id": 1,
+            "max_id": 96
+          }
+        },
+        "users": {
+          "before": {
+            "count": 3
+          },
+          "after": {
+            "count": 4
+          }
+        }
+      },
+      "rows": {
+        "baseline_total": 2386,
+        "final_total": 2404,
+        "new_total": 18
+      },
+      "schema_diff": {
+        "removed": [],
+        "changed": [],
+        "added": []
+      }
+    }
+  },
+  "verification": {},
+  "assertions": [
+    {
+      "name": "backup qq sha256 matches inventory",
+      "ok": true,
+      "detail": {
+        "expected": "4e6f94dea3d9ca9dd5e7ad6b06405f1ea2eb826bbdaf63ca6007580e6c2f2248",
+        "actual": "4e6f94dea3d9ca9dd5e7ad6b06405f1ea2eb826bbdaf63ca6007580e6c2f2248"
+      }
+    },
+    {
+      "name": "backup qq size matches inventory",
+      "ok": true,
+      "detail": {
+        "expected": 2121728,
+        "actual": 2121728
+      }
+    },
+    {
+      "name": "backup ilink sha256 matches inventory",
+      "ok": true,
+      "detail": {
+        "expected": "b4418e6ad2ab2b3ef9673a884706853299c55fb2a7341866b6037ab5c6cd15bb",
+        "actual": "b4418e6ad2ab2b3ef9673a884706853299c55fb2a7341866b6037ab5c6cd15bb"
+      }
+    },
+    {
+      "name": "backup ilink size matches inventory",
+      "ok": true,
+      "detail": {
+        "expected": 897024,
+        "actual": 897024
+      }
+    },
+    {
+      "name": "old python identity exit 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "candidate python identity exit 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "old interpreter imports the production D14 app package",
+      "ok": true,
+      "detail": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/lib/python3.12/site-packages/bigfatfish/__init__.py"
+    },
+    {
+      "name": "candidate interpreter imports the reviewed worktree package",
+      "ok": true,
+      "detail": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/src/bigfatfish/__init__.py"
+    },
+    {
+      "name": "both old and candidate declare SQLite schema version 11",
+      "ok": true,
+      "detail": {
+        "old": 11,
+        "candidate": 11
+      }
+    },
+    {
+      "name": "database_sha256 identical between old Core and candidate",
+      "ok": true
+    },
+    {
+      "name": "journal_sha256 identical between old Core and candidate",
+      "ok": true
+    },
+    {
+      "name": "migration_sha256 identical between old Core and candidate",
+      "ok": true
+    },
+    {
+      "name": "exactly one actual D14 production Core process is visible read-only",
+      "ok": true,
+      "detail": [
+        "64201 Sun Dec  6 17:41:45 2026     /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python -m bigfatfish.unified.cli core --env-file /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/core.env --host 127.0.0.1 --port 8810 --dual-config /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/state/dual.json --admin-dist /Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/web/dist"
+      ]
+    },
+    {
+      "name": "isolated work directory is outside Application Support",
+      "ok": true,
+      "detail": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z"
+    },
+    {
+      "name": "qq isolated copy is byte-identical",
+      "ok": true
+    },
+    {
+      "name": "qq copy starts without WAL",
+      "ok": true
+    },
+    {
+      "name": "ilink isolated copy is byte-identical",
+      "ok": true
+    },
+    {
+      "name": "ilink copy starts without WAL",
+      "ok": true
+    },
+    {
+      "name": "drill persona directory exists",
+      "ok": true,
+      "detail": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles"
+    },
+    {
+      "name": "production persona JSON files copied into isolation",
+      "ok": true,
+      "detail": [
+        "ace_taffy.json",
+        "shen_jianwei.json"
+      ]
+    },
+    {
+      "name": "qq backup integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "qq backup foreign_key_check empty",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "qq backup user_version is 11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "ilink backup integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "ilink backup foreign_key_check empty",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ilink backup user_version is 11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "old program reads qq copy as user_version 11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "old program qq integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "old program qq foreign keys clean",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "old program opening qq copy changes no row counts",
+      "ok": true,
+      "detail": {
+        "changed": {},
+        "added_nonzero": {}
+      }
+    },
+    {
+      "name": "old program reads ilink copy as user_version 11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "old program ilink integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "old program ilink foreign keys clean",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "old program opening ilink copy changes no row counts",
+      "ok": true,
+      "detail": {
+        "changed": {},
+        "added_nonzero": {}
+      }
+    },
+    {
+      "name": "candidate qq user_version remains 11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "candidate qq schema digest matches old-read schema",
+      "ok": true,
+      "detail": {
+        "old": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87",
+        "candidate": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87"
+      }
+    },
+    {
+      "name": "candidate opening/migrating qq changes no row counts",
+      "ok": true,
+      "detail": {
+        "changed": {},
+        "added_nonzero": {}
+      }
+    },
+    {
+      "name": "candidate qq persona registry matches old program",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate ilink user_version remains 11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "candidate ilink schema digest matches old-read schema",
+      "ok": true,
+      "detail": {
+        "old": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029",
+        "candidate": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029"
+      }
+    },
+    {
+      "name": "candidate opening/migrating ilink changes no row counts",
+      "ok": true,
+      "detail": {
+        "changed": {},
+        "added_nonzero": {}
+      }
+    },
+    {
+      "name": "candidate ilink persona registry matches old program",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "old program parses production personas (qq)",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate parses production personas (qq)",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "old and candidate persona registries match (qq)",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "old program parses drill deployment (qq)",
+      "ok": true,
+      "detail": {
+        "release": "development",
+        "limits": [
+          0,
+          0,
+          0
+        ],
+        "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+        "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+        "qq_admin_count": 1,
+        "ilink_admin_count": 1
+      }
+    },
+    {
+      "name": "candidate parses drill deployment (qq)",
+      "ok": true,
+      "detail": {
+        "release": "development",
+        "limits": [
+          0,
+          0,
+          0
+        ],
+        "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+        "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+        "qq_admin_count": 1,
+        "ilink_admin_count": 1
+      }
+    },
+    {
+      "name": "old and candidate deployment parse identically (qq)",
+      "ok": true
+    },
+    {
+      "name": "old and candidate parse model profiles (qq)",
+      "ok": true,
+      "detail": {
+        "old": {
+          "providers": 1,
+          "profiles": 1
+        },
+        "candidate": {
+          "providers": 1,
+          "profiles": 1
+        }
+      }
+    },
+    {
+      "name": "old and candidate model profile counts match (qq)",
+      "ok": true
+    },
+    {
+      "name": "old program parses production personas (ilink)",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "candidate parses production personas (ilink)",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "old and candidate persona registries match (ilink)",
+      "ok": true,
+      "detail": {
+        "entries": [
+          {
+            "id": "ace_taffy",
+            "version": 2
+          },
+          {
+            "id": "default",
+            "version": 1
+          },
+          {
+            "id": "shen_jianwei",
+            "version": 13
+          }
+        ]
+      }
+    },
+    {
+      "name": "old program parses drill deployment (ilink)",
+      "ok": true,
+      "detail": {
+        "release": "development",
+        "limits": [
+          0,
+          0,
+          0
+        ],
+        "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+        "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+        "qq_admin_count": 1,
+        "ilink_admin_count": 1
+      }
+    },
+    {
+      "name": "candidate parses drill deployment (ilink)",
+      "ok": true,
+      "detail": {
+        "release": "development",
+        "limits": [
+          0,
+          0,
+          0
+        ],
+        "qq": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq",
+        "ilink": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink",
+        "qq_admin_count": 1,
+        "ilink_admin_count": 1
+      }
+    },
+    {
+      "name": "old and candidate deployment parse identically (ilink)",
+      "ok": true
+    },
+    {
+      "name": "old and candidate parse model profiles (ilink)",
+      "ok": true,
+      "detail": {
+        "old": {
+          "providers": 1,
+          "profiles": 1
+        },
+        "candidate": {
+          "providers": 1,
+          "profiles": 1
+        }
+      }
+    },
+    {
+      "name": "old and candidate model profile counts match (ilink)",
+      "ok": true
+    },
+    {
+      "name": "qq produced at least one outbound part",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "qq produced at least one outbound part",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "qq produced at least one outbound part",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "candidate qq duplicate message_id returns the same task",
+      "ok": true,
+      "detail": {
+        "status": 202,
+        "id": "a5cee4e874cb4147b0dab0256d76882a"
+      }
+    },
+    {
+      "name": "candidate qq same message_id with different content is rejected",
+      "ok": true,
+      "detail": 409
+    },
+    {
+      "name": "ilink produced at least one outbound part",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "ilink produced at least one outbound part",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "ilink produced at least one outbound part",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "candidate ilink duplicate message_id returns the same task",
+      "ok": true,
+      "detail": {
+        "status": 202,
+        "id": "7c9a8dc295ce4c2997c5a018552c4db1"
+      }
+    },
+    {
+      "name": "candidate ilink same message_id with different content is rejected",
+      "ok": true,
+      "detail": 409
+    },
+    {
+      "name": "candidate Core exits via graceful SIGTERM (uvicorn re-raises the captured signal)",
+      "ok": true,
+      "detail": -15
+    },
+    {
+      "name": "old program reads pre-existing qq row after candidate migration",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "id": "c40dfee5683e418094e6bbe394a97f5c",
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program reads candidate-created qq notice row",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program reads candidate-created qq consent row",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program reads candidate-created qq chat row",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program replay of qq message_id is a no-op",
+      "ok": true,
+      "detail": {
+        "status": 202,
+        "id": "a5cee4e874cb4147b0dab0256d76882a"
+      }
+    },
+    {
+      "name": "old program rejects conflicting qq message content",
+      "ok": true,
+      "detail": 409
+    },
+    {
+      "name": "old program reads pre-existing ilink row after candidate migration",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "id": "a20968633dc445919b21edba5df06f2b",
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program reads candidate-created ilink notice row",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program reads candidate-created ilink consent row",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program reads candidate-created ilink chat row",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "state": "completed"
+      }
+    },
+    {
+      "name": "old program replay of ilink message_id is a no-op",
+      "ok": true,
+      "detail": {
+        "status": 202,
+        "id": "7c9a8dc295ce4c2997c5a018552c4db1"
+      }
+    },
+    {
+      "name": "old program rejects conflicting ilink message content",
+      "ok": true,
+      "detail": 409
+    },
+    {
+      "name": "old Core exits via graceful SIGTERM (uvicorn re-raises the captured signal)",
+      "ok": true,
+      "detail": -15
+    },
+    {
+      "name": "old program reads candidate state qq as v11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "old program candidate-state qq integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "old program candidate-state qq foreign keys clean",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "old program reads candidate state ilink as v11",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "old program candidate-state ilink integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "old program candidate-state ilink foreign keys clean",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "old replay/conflict on qq adds no rows (no duplicate consumption)",
+      "ok": true,
+      "detail": {
+        "changed": {}
+      }
+    },
+    {
+      "name": "final qq integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "final qq foreign keys clean",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "final qq has no WAL sidecar after checkpoint/close",
+      "ok": true,
+      "detail": {
+        "-wal": null,
+        "-shm": null
+      }
+    },
+    {
+      "name": "final qq journal_mode is wal",
+      "ok": true,
+      "detail": "wal"
+    },
+    {
+      "name": "old replay/conflict on ilink adds no rows (no duplicate consumption)",
+      "ok": true,
+      "detail": {
+        "changed": {}
+      }
+    },
+    {
+      "name": "final ilink integrity ok",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "final ilink foreign keys clean",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "final ilink has no WAL sidecar after checkpoint/close",
+      "ok": true,
+      "detail": {
+        "-wal": null,
+        "-shm": null
+      }
+    },
+    {
+      "name": "final ilink journal_mode is wal",
+      "ok": true,
+      "detail": "wal"
+    },
+    {
+      "name": "qq baseline table admin_audit retained",
+      "ok": true,
+      "detail": {
+        "baseline": 24,
+        "final": 24
+      }
+    },
+    {
+      "name": "qq baseline table archive_progress retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table archive_retry retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table conversation_events retained",
+      "ok": true,
+      "detail": {
+        "baseline": 207,
+        "final": 208
+      }
+    },
+    {
+      "name": "qq baseline table conversation_pilots retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table conversation_profiles retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table d13_model_meter retained",
+      "ok": true,
+      "detail": {
+        "baseline": 209,
+        "final": 210
+      }
+    },
+    {
+      "name": "qq baseline table d13_qq_routes retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table d14_model_labels retained",
+      "ok": true,
+      "detail": {
+        "baseline": 51,
+        "final": 52
+      }
+    },
+    {
+      "name": "qq baseline table d15_model_usage retained",
+      "ok": true,
+      "detail": {
+        "baseline": 51,
+        "final": 52
+      }
+    },
+    {
+      "name": "qq baseline table data_generation retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "qq baseline table director_sources retained",
+      "ok": true,
+      "detail": {
+        "baseline": 34,
+        "final": 34
+      }
+    },
+    {
+      "name": "qq baseline table director_state retained",
+      "ok": true,
+      "detail": {
+        "baseline": 5,
+        "final": 5
+      }
+    },
+    {
+      "name": "qq baseline table inbound_tasks retained",
+      "ok": true,
+      "detail": {
+        "baseline": 274,
+        "final": 277
+      }
+    },
+    {
+      "name": "qq baseline table memory retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table memory_items retained",
+      "ok": true,
+      "detail": {
+        "baseline": 149,
+        "final": 149
+      }
+    },
+    {
+      "name": "qq baseline table memory_sources retained",
+      "ok": true,
+      "detail": {
+        "baseline": 174,
+        "final": 174
+      }
+    },
+    {
+      "name": "qq baseline table model_consent retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "qq baseline table model_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 10,
+        "final": 11
+      }
+    },
+    {
+      "name": "qq baseline table narrative_state retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table network_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table outbound_parts retained",
+      "ok": true,
+      "detail": {
+        "baseline": 661,
+        "final": 664
+      }
+    },
+    {
+      "name": "qq baseline table persona_availability retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table persona_grants retained",
+      "ok": true,
+      "detail": {
+        "baseline": 4,
+        "final": 4
+      }
+    },
+    {
+      "name": "qq baseline table persona_selection retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "qq baseline table persona_state retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table plot_beliefs retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table plot_chat_evidence retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table plot_discoveries retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table plot_evidence retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table quality_candidate retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table quality_capture retained",
+      "ok": true,
+      "detail": {
+        "baseline": 160,
+        "final": 160
+      }
+    },
+    {
+      "name": "qq baseline table quality_feedback retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table quality_permission retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "qq baseline table quality_review retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table quality_turns retained",
+      "ok": true,
+      "detail": {
+        "baseline": 160,
+        "final": 160
+      }
+    },
+    {
+      "name": "qq baseline table search_sessions retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table seen retained",
+      "ok": true,
+      "detail": {
+        "baseline": 12,
+        "final": 12
+      }
+    },
+    {
+      "name": "qq baseline table sqlite_sequence retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "qq baseline table task_commits retained",
+      "ok": true,
+      "detail": {
+        "baseline": 207,
+        "final": 208
+      }
+    },
+    {
+      "name": "qq baseline table tool_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "qq baseline table tool_dialogue retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table tool_preferences retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table tool_source_sets retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq baseline table turn_history_inputs retained",
+      "ok": true,
+      "detail": {
+        "baseline": 4740,
+        "final": 4740
+      }
+    },
+    {
+      "name": "qq baseline table turn_memory_inputs retained",
+      "ok": true,
+      "detail": {
+        "baseline": 854,
+        "final": 854
+      }
+    },
+    {
+      "name": "qq baseline table turns retained",
+      "ok": true,
+      "detail": {
+        "baseline": 51,
+        "final": 52
+      }
+    },
+    {
+      "name": "qq baseline table usage retained",
+      "ok": true,
+      "detail": {
+        "baseline": 4,
+        "final": 5
+      }
+    },
+    {
+      "name": "qq baseline table users retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 3
+      }
+    },
+    {
+      "name": "qq baseline table web_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "qq all synthetic inbound rows readable",
+      "ok": true,
+      "detail": {
+        "expected": 3,
+        "found": 3
+      }
+    },
+    {
+      "name": "qq synthetic rows keep channel isolation",
+      "ok": true
+    },
+    {
+      "name": "qq synthetic message keys are unique",
+      "ok": true
+    },
+    {
+      "name": "qq outbound parts match claimed receipts",
+      "ok": true,
+      "detail": {
+        "expected": 3,
+        "found": 3
+      }
+    },
+    {
+      "name": "qq all claimed parts persist accepted receipts",
+      "ok": true,
+      "detail": {
+        "outcomes": [
+          "accepted"
+        ]
+      }
+    },
+    {
+      "name": "qq accepted chat commits task_commits",
+      "ok": true,
+      "detail": [
+        1
+      ]
+    },
+    {
+      "name": "qq accepted chat creates a readable turn",
+      "ok": true,
+      "detail": 52
+    },
+    {
+      "name": "QQ completed chat clears its transient d13 recovery route",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "qq replay leaves exactly one dedup row",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "qq receipt/commit relations have no orphans",
+      "ok": true,
+      "detail": {
+        "parts": 0,
+        "commits": 0
+      }
+    },
+    {
+      "name": "qq explicit foreign_key_check is empty",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "qq pre-existing turns rows/content retained",
+      "ok": true,
+      "detail": {
+        "before": {
+          "count": 51,
+          "bytes": 3634,
+          "min_id": 1,
+          "max_id": 207
+        },
+        "after": {
+          "count": 52,
+          "bytes": 3737,
+          "min_id": 1,
+          "max_id": 208
+        }
+      }
+    },
+    {
+      "name": "qq pre-existing memory_items rows/content retained",
+      "ok": true,
+      "detail": {
+        "before": {
+          "count": 149,
+          "bytes": 1912,
+          "min_id": 1,
+          "max_id": 149
+        },
+        "after": {
+          "count": 149,
+          "bytes": 1912,
+          "min_id": 1,
+          "max_id": 149
+        }
+      }
+    },
+    {
+      "name": "qq pre-existing users retained",
+      "ok": true,
+      "detail": {
+        "before": {
+          "count": 2
+        },
+        "after": {
+          "count": 3
+        }
+      }
+    },
+    {
+      "name": "ilink baseline table admin_audit retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table archive_progress retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table archive_retry retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table conversation_events retained",
+      "ok": true,
+      "detail": {
+        "baseline": 149,
+        "final": 150
+      }
+    },
+    {
+      "name": "ilink baseline table conversation_pilots retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table conversation_profiles retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table d13_model_meter retained",
+      "ok": true,
+      "detail": {
+        "baseline": 40,
+        "final": 41
+      }
+    },
+    {
+      "name": "ilink baseline table d14_model_labels retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 1
+      }
+    },
+    {
+      "name": "ilink baseline table d15_model_usage retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 1
+      }
+    },
+    {
+      "name": "ilink baseline table data_generation retained",
+      "ok": true,
+      "detail": {
+        "baseline": 3,
+        "final": 3
+      }
+    },
+    {
+      "name": "ilink baseline table director_sources retained",
+      "ok": true,
+      "detail": {
+        "baseline": 27,
+        "final": 27
+      }
+    },
+    {
+      "name": "ilink baseline table director_state retained",
+      "ok": true,
+      "detail": {
+        "baseline": 9,
+        "final": 9
+      }
+    },
+    {
+      "name": "ilink baseline table inbound_tasks retained",
+      "ok": true,
+      "detail": {
+        "baseline": 37,
+        "final": 40
+      }
+    },
+    {
+      "name": "ilink baseline table memory retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table memory_items retained",
+      "ok": true,
+      "detail": {
+        "baseline": 96,
+        "final": 96
+      }
+    },
+    {
+      "name": "ilink baseline table memory_sources retained",
+      "ok": true,
+      "detail": {
+        "baseline": 120,
+        "final": 120
+      }
+    },
+    {
+      "name": "ilink baseline table model_consent retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table model_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 14,
+        "final": 15
+      }
+    },
+    {
+      "name": "ilink baseline table narrative_state retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table network_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 4,
+        "final": 4
+      }
+    },
+    {
+      "name": "ilink baseline table outbound_parts retained",
+      "ok": true,
+      "detail": {
+        "baseline": 87,
+        "final": 90
+      }
+    },
+    {
+      "name": "ilink baseline table persona_availability retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table persona_grants retained",
+      "ok": true,
+      "detail": {
+        "baseline": 5,
+        "final": 5
+      }
+    },
+    {
+      "name": "ilink baseline table persona_selection retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "ilink baseline table persona_state retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table plot_beliefs retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table plot_chat_evidence retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table plot_discoveries retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table plot_evidence retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table quality_candidate retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table quality_capture retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table quality_feedback retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table quality_permission retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table quality_review retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table quality_turns retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table search_sessions retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table seen retained",
+      "ok": true,
+      "detail": {
+        "baseline": 212,
+        "final": 215
+      }
+    },
+    {
+      "name": "ilink baseline table sqlite_sequence retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "ilink baseline table task_commits retained",
+      "ok": true,
+      "detail": {
+        "baseline": 36,
+        "final": 37
+      }
+    },
+    {
+      "name": "ilink baseline table tool_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 12,
+        "final": 12
+      }
+    },
+    {
+      "name": "ilink baseline table tool_dialogue retained",
+      "ok": true,
+      "detail": {
+        "baseline": 0,
+        "final": 0
+      }
+    },
+    {
+      "name": "ilink baseline table tool_preferences retained",
+      "ok": true,
+      "detail": {
+        "baseline": 1,
+        "final": 1
+      }
+    },
+    {
+      "name": "ilink baseline table tool_source_sets retained",
+      "ok": true,
+      "detail": {
+        "baseline": 4,
+        "final": 4
+      }
+    },
+    {
+      "name": "ilink baseline table turn_history_inputs retained",
+      "ok": true,
+      "detail": {
+        "baseline": 1278,
+        "final": 1278
+      }
+    },
+    {
+      "name": "ilink baseline table turn_memory_inputs retained",
+      "ok": true,
+      "detail": {
+        "baseline": 191,
+        "final": 191
+      }
+    },
+    {
+      "name": "ilink baseline table turns retained",
+      "ok": true,
+      "detail": {
+        "baseline": 49,
+        "final": 50
+      }
+    },
+    {
+      "name": "ilink baseline table usage retained",
+      "ok": true,
+      "detail": {
+        "baseline": 3,
+        "final": 4
+      }
+    },
+    {
+      "name": "ilink baseline table users retained",
+      "ok": true,
+      "detail": {
+        "baseline": 3,
+        "final": 4
+      }
+    },
+    {
+      "name": "ilink baseline table web_daily retained",
+      "ok": true,
+      "detail": {
+        "baseline": 2,
+        "final": 2
+      }
+    },
+    {
+      "name": "ilink all synthetic inbound rows readable",
+      "ok": true,
+      "detail": {
+        "expected": 3,
+        "found": 3
+      }
+    },
+    {
+      "name": "ilink synthetic rows keep channel isolation",
+      "ok": true
+    },
+    {
+      "name": "ilink synthetic message keys are unique",
+      "ok": true
+    },
+    {
+      "name": "ilink outbound parts match claimed receipts",
+      "ok": true,
+      "detail": {
+        "expected": 3,
+        "found": 3
+      }
+    },
+    {
+      "name": "ilink all claimed parts persist accepted receipts",
+      "ok": true,
+      "detail": {
+        "outcomes": [
+          "accepted"
+        ]
+      }
+    },
+    {
+      "name": "ilink accepted chat commits task_commits",
+      "ok": true,
+      "detail": [
+        1
+      ]
+    },
+    {
+      "name": "ilink accepted chat creates a readable turn",
+      "ok": true,
+      "detail": 50
+    },
+    {
+      "name": "ilink replay leaves exactly one dedup row",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "ilink receipt/commit relations have no orphans",
+      "ok": true,
+      "detail": {
+        "parts": 0,
+        "commits": 0
+      }
+    },
+    {
+      "name": "ilink explicit foreign_key_check is empty",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ilink pre-existing turns rows/content retained",
+      "ok": true,
+      "detail": {
+        "before": {
+          "count": 49,
+          "bytes": 3671,
+          "min_id": 1,
+          "max_id": 145
+        },
+        "after": {
+          "count": 50,
+          "bytes": 3774,
+          "min_id": 1,
+          "max_id": 146
+        }
+      }
+    },
+    {
+      "name": "ilink pre-existing memory_items rows/content retained",
+      "ok": true,
+      "detail": {
+        "before": {
+          "count": 96,
+          "bytes": 1423,
+          "min_id": 1,
+          "max_id": 96
+        },
+        "after": {
+          "count": 96,
+          "bytes": 1423,
+          "min_id": 1,
+          "max_id": 96
+        }
+      }
+    },
+    {
+      "name": "ilink pre-existing users retained",
+      "ok": true,
+      "detail": {
+        "before": {
+          "count": 3
+        },
+        "after": {
+          "count": 4
+        }
+      }
+    },
+    {
+      "name": "qq candidate adds no schema objects beyond old Core",
+      "ok": true,
+      "detail": {
+        "old": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87",
+        "candidate": "1271320717a3f436ca0a0fd9b1a5bc6232a40facf5c6f59e886d6204b5172c87"
+      }
+    },
+    {
+      "name": "qq final schema equals candidate schema",
+      "ok": true
+    },
+    {
+      "name": "qq no schema object removed",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "qq no schema object changed",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "qq only old-Core-compatible recovery objects may be added",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ilink candidate adds no schema objects beyond old Core",
+      "ok": true,
+      "detail": {
+        "old": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029",
+        "candidate": "b357e739cb9555dd1fd92133de437c2ce6a561d7e70347194fbad3a65c68c029"
+      }
+    },
+    {
+      "name": "ilink final schema equals candidate schema",
+      "ok": true
+    },
+    {
+      "name": "ilink no schema object removed",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ilink no schema object changed",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ilink only old-Core-compatible recovery objects may be added",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "commands": [
+    {
+      "name": "identity old",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "-c",
+        "import json,sys,bigfatfish,bigfatfish.database as db\nfrom importlib import metadata\nnames=('aiosqlite','fastapi','uvicorn','httpx','pydantic','openai')\ndeps={}\nfor n in names:\n    try: deps[n]=metadata.version(n)\n    except metadata.PackageNotFoundError: deps[n]=None\nprint(json.dumps({'python':sys.version.split()[0],'package':str(bigfatfish.__file__),'schema_version':db.SCHEMA_VERSION,'deps':deps},ensure_ascii=False))\n"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 71,
+      "stdout_tail": "{\"python\": \"3.12.14\", \"package\": \"/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/lib/python3.12/site-packages/bigfatfish/__init__.py\", \"schema_version\": 11, \"deps\": {\"aiosqlite\": \"0.22.1\", \"fastapi\": \"0.165.0\", \"uvicorn\": \"0.55.0\", \"httpx\": \"0.29.0\", \"pydantic\": \"2.14.4\", \"openai\": \"2.54.0\"}}\n",
+      "stderr_tail": ""
+    },
+    {
+      "name": "identity candidate",
+      "command": [
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/.venv/bin/python",
+        "-c",
+        "import json,sys,bigfatfish,bigfatfish.database as db\nfrom importlib import metadata\nnames=('aiosqlite','fastapi','uvicorn','httpx','pydantic','openai')\ndeps={}\nfor n in names:\n    try: deps[n]=metadata.version(n)\n    except metadata.PackageNotFoundError: deps[n]=None\nprint(json.dumps({'python':sys.version.split()[0],'package':str(bigfatfish.__file__),'schema_version':db.SCHEMA_VERSION,'deps':deps},ensure_ascii=False))\n"
+      ],
+      "cwd": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy",
+      "exit": 0,
+      "duration_ms": 64,
+      "stdout_tail": "{\"python\": \"3.12.14\", \"package\": \"/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/src/bigfatfish/__init__.py\", \"schema_version\": 11, \"deps\": {\"aiosqlite\": \"0.22.1\", \"fastapi\": \"0.165.0\", \"uvicorn\": \"0.55.0\", \"httpx\": \"0.29.0\", \"pydantic\": \"2.14.4\", \"openai\": \"2.54.0\"}}\n",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-read-copy qq",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-read-copy-qq.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 530,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-read-copy ilink",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-read-copy-ilink.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 405,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect candidate-open qq",
+      "command": [
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-candidate-open-qq.json"
+      ],
+      "cwd": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy",
+      "exit": 0,
+      "duration_ms": 389,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect candidate-open ilink",
+      "command": [
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-candidate-open-ilink.json"
+      ],
+      "cwd": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy",
+      "exit": 0,
+      "duration_ms": 399,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-config qq",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-config-qq.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 435,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect candidate-config qq",
+      "command": [
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-candidate-config-qq.json"
+      ],
+      "cwd": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy",
+      "exit": 0,
+      "duration_ms": 418,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-config ilink",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-config-ilink.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 424,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect candidate-config ilink",
+      "command": [
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-candidate-config-ilink.json"
+      ],
+      "cwd": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy",
+      "exit": 0,
+      "duration_ms": 434,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-after-candidate qq",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-after-candidate-qq.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 434,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-after-candidate ilink",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-after-candidate-ilink.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 408,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-final qq",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/qq/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-final-qq.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 419,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect old-final ilink",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/scripts/s238_migration_rollback_drill.py",
+        "inspect",
+        "--db",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/ilink/bot.sqlite3",
+        "--roles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/roles",
+        "--profiles",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-profiles.json",
+        "--selection",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/model-selection.json",
+        "--deployment",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--json",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/probe-old-final-ilink.json"
+      ],
+      "cwd": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "exit": 0,
+      "duration_ms": 416,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    }
+  ],
+  "blockers": [],
+  "phases": [
+    {
+      "name": "preflight",
+      "backups": "/Users/Admin1/Library/Application Support/BigFatFishBot-D16/d1ad2364967d810234f0da02cf7356abb2ea26b6/backups/state-20261206"
+    },
+    {
+      "name": "identity",
+      "old_package": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/lib/python3.12/site-packages/bigfatfish/__init__.py",
+      "candidate_package": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/src/bigfatfish/__init__.py",
+      "candidate_head": "194145b30fe3b6f210a786bf8ecc01ae8074d866",
+      "candidate_branch": "dsh/d16-pi-runtime"
+    },
+    {
+      "name": "production_inventory",
+      "processes": 3,
+      "labels": 4
+    },
+    {
+      "name": "prepare_state",
+      "work": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z"
+    },
+    {
+      "name": "baseline",
+      "qq_tables": 50,
+      "ilink_tables": 49
+    },
+    {
+      "name": "old_read_copies"
+    },
+    {
+      "name": "candidate_migrate"
+    },
+    {
+      "name": "write_config"
+    },
+    {
+      "name": "config_personas"
+    },
+    {
+      "name": "candidate_http",
+      "records": {
+        "qq": {
+          "notice": {
+            "id": "3d8f8a1276674c37bf6530a7b8df56cb",
+            "state": "completed",
+            "parts": [
+              {
+                "id": "d95f2f572cae49f0a3ec431f9969ec91",
+                "index": 0,
+                "length": 348
+              }
+            ],
+            "part_count": 1
+          },
+          "consent": {
+            "id": "6630e1f8f62e4a6398c6f05fa6652d1a",
+            "state": "completed",
+            "parts": [
+              {
+                "id": "89e56e629fd24c3e857be7e347f01138",
+                "index": 0,
+                "length": 30
+              }
+            ],
+            "part_count": 1
+          },
+          "chat": {
+            "id": "a5cee4e874cb4147b0dab0256d76882a",
+            "state": "completed",
+            "parts": [
+              {
+                "id": "b629665684b74d4faf4e28d7666fa5cf",
+                "index": 0,
+                "length": 55
+              }
+            ],
+            "part_count": 1
+          },
+          "replay_status": 202,
+          "conflict_status": 409,
+          "user": "5ee83ca15535d037ee2c431b4237f49d"
+        },
+        "ilink": {
+          "notice": {
+            "id": "232f25c99da548bfa1d2cbd01d729c2a",
+            "state": "completed",
+            "parts": [
+              {
+                "id": "3aee56ee30bf48c9beac321123ccc788",
+                "index": 0,
+                "length": 348
+              }
+            ],
+            "part_count": 1
+          },
+          "consent": {
+            "id": "d9f6a30a246d48e3a47048d0a2e5b31b",
+            "state": "completed",
+            "parts": [
+              {
+                "id": "fc52e2d244db42f588dcf05fa2e8d25e",
+                "index": 0,
+                "length": 30
+              }
+            ],
+            "part_count": 1
+          },
+          "chat": {
+            "id": "7c9a8dc295ce4c2997c5a018552c4db1",
+            "state": "completed",
+            "parts": [
+              {
+                "id": "f7ff05e28893435a89a4200edc1f4302",
+                "index": 0,
+                "length": 55
+              }
+            ],
+            "part_count": 1
+          },
+          "replay_status": 202,
+          "conflict_status": 409,
+          "user": "026f13823962b92045e85b475941f7e8"
+        }
+      }
+    },
+    {
+      "name": "old_http",
+      "old_tasks": {
+        "qq": {
+          "id": "c40dfee5683e418094e6bbe394a97f5c",
+          "phase": "completed"
+        },
+        "ilink": {
+          "id": "a20968633dc445919b21edba5df06f2b",
+          "phase": "completed"
+        }
+      },
+      "reads": {
+        "qq": {
+          "old": {
+            "id": "c40dfee5683e418094e6bbe394a97f5c",
+            "status": 200,
+            "state": "completed"
+          },
+          "new": {
+            "notice": {
+              "id": "3d8f8a1276674c37bf6530a7b8df56cb",
+              "status": 200,
+              "state": "completed"
+            },
+            "consent": {
+              "id": "6630e1f8f62e4a6398c6f05fa6652d1a",
+              "status": 200,
+              "state": "completed"
+            },
+            "chat": {
+              "id": "a5cee4e874cb4147b0dab0256d76882a",
+              "status": 200,
+              "state": "completed"
+            }
+          }
+        },
+        "ilink": {
+          "old": {
+            "id": "a20968633dc445919b21edba5df06f2b",
+            "status": 200,
+            "state": "completed"
+          },
+          "new": {
+            "notice": {
+              "id": "232f25c99da548bfa1d2cbd01d729c2a",
+              "status": 200,
+              "state": "completed"
+            },
+            "consent": {
+              "id": "d9f6a30a246d48e3a47048d0a2e5b31b",
+              "status": 200,
+              "state": "completed"
+            },
+            "chat": {
+              "id": "7c9a8dc295ce4c2997c5a018552c4db1",
+              "status": 200,
+              "state": "completed"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "final_probes"
+    },
+    {
+      "name": "verify_rows"
+    },
+    {
+      "name": "verify_schema"
+    }
+  ],
+  "cores": [
+    {
+      "name": "candidate-core",
+      "command": [
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/.venv/bin/python",
+        "-m",
+        "bigfatfish.unified.cli",
+        "core",
+        "--dual-config",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--env-file",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/drill.env",
+        "--demo",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "64551",
+        "--admin-dist",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/web/dist"
+      ],
+      "cwd": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z",
+      "app": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy",
+      "port": 64551,
+      "log": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/logs/candidate-core.log"
+    },
+    {
+      "name": "old-core",
+      "command": [
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/.venv/bin/python",
+        "-m",
+        "bigfatfish.unified.cli",
+        "core",
+        "--dual-config",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/dual.json",
+        "--env-file",
+        "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/drill.env",
+        "--demo",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "64782",
+        "--admin-dist",
+        "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app/web/dist"
+      ],
+      "cwd": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z",
+      "app": "/Users/Admin1/Library/Application Support/BigFatFishBot-D14/3614b03/app",
+      "port": 64782,
+      "log": "/Users/Admin1/Projects/BigFatFishBot/.agents/worktrees/temporal-awareness-v1/.agents/worktrees/codex-d15-provider-deploy/data/s238-drill/20261206T133738Z/logs/old-core.log"
+    }
+  ],
+  "records": {
+    "qq": {
+      "notice": {
+        "id": "3d8f8a1276674c37bf6530a7b8df56cb",
+        "state": "completed",
+        "parts": [
+          {
+            "id": "d95f2f572cae49f0a3ec431f9969ec91",
+            "index": 0,
+            "length": 348
+          }
+        ],
+        "part_count": 1
+      },
+      "consent": {
+        "id": "6630e1f8f62e4a6398c6f05fa6652d1a",
+        "state": "completed",
+        "parts": [
+          {
+            "id": "89e56e629fd24c3e857be7e347f01138",
+            "index": 0,
+            "length": 30
+          }
+        ],
+        "part_count": 1
+      },
+      "chat": {
+        "id": "a5cee4e874cb4147b0dab0256d76882a",
+        "state": "completed",
+        "parts": [
+          {
+            "id": "b629665684b74d4faf4e28d7666fa5cf",
+            "index": 0,
+            "length": 55
+          }
+        ],
+        "part_count": 1
+      },
+      "replay_status": 202,
+      "conflict_status": 409,
+      "user": "5ee83ca15535d037ee2c431b4237f49d"
+    },
+    "ilink": {
+      "notice": {
+        "id": "232f25c99da548bfa1d2cbd01d729c2a",
+        "state": "completed",
+        "parts": [
+          {
+            "id": "3aee56ee30bf48c9beac321123ccc788",
+            "index": 0,
+            "length": 348
+          }
+        ],
+        "part_count": 1
+      },
+      "consent": {
+        "id": "d9f6a30a246d48e3a47048d0a2e5b31b",
+        "state": "completed",
+        "parts": [
+          {
+            "id": "fc52e2d244db42f588dcf05fa2e8d25e",
+            "index": 0,
+            "length": 30
+          }
+        ],
+        "part_count": 1
+      },
+      "chat": {
+        "id": "7c9a8dc295ce4c2997c5a018552c4db1",
+        "state": "completed",
+        "parts": [
+          {
+            "id": "f7ff05e28893435a89a4200edc1f4302",
+            "index": 0,
+            "length": 55
+          }
+        ],
+        "part_count": 1
+      },
+      "replay_status": 202,
+      "conflict_status": 409,
+      "user": "026f13823962b92045e85b475941f7e8"
+    }
+  },
+  "core_exits": [
+    {
+      "name": "candidate-core",
+      "exit": -15
+    },
+    {
+      "name": "old-core",
+      "exit": -15
+    }
+  ],
+  "rollback_reads": {
+    "qq": {
+      "old": {
+        "id": "c40dfee5683e418094e6bbe394a97f5c",
+        "status": 200,
+        "state": "completed"
+      },
+      "new": {
+        "notice": {
+          "id": "3d8f8a1276674c37bf6530a7b8df56cb",
+          "status": 200,
+          "state": "completed"
+        },
+        "consent": {
+          "id": "6630e1f8f62e4a6398c6f05fa6652d1a",
+          "status": 200,
+          "state": "completed"
+        },
+        "chat": {
+          "id": "a5cee4e874cb4147b0dab0256d76882a",
+          "status": 200,
+          "state": "completed"
+        }
+      }
+    },
+    "ilink": {
+      "old": {
+        "id": "a20968633dc445919b21edba5df06f2b",
+        "status": 200,
+        "state": "completed"
+      },
+      "new": {
+        "notice": {
+          "id": "232f25c99da548bfa1d2cbd01d729c2a",
+          "status": 200,
+          "state": "completed"
+        },
+        "consent": {
+          "id": "d9f6a30a246d48e3a47048d0a2e5b31b",
+          "status": 200,
+          "state": "completed"
+        },
+        "chat": {
+          "id": "7c9a8dc295ce4c2997c5a018552c4db1",
+          "status": 200,
+          "state": "completed"
+        }
+      }
+    }
+  },
+  "schema_compatible": true,
+  "inverse_migration_required": false,
+  "backup_restore_used_for_rollback": false
+}

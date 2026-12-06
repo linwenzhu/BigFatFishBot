@@ -84,7 +84,7 @@
 ## S226 发布前验收
 
 - 候选环境：已准备，未部署。
-- Python 全量：**521 passed, 2 skipped**。
+- Python 全量：**527 passed, 4 skipped**。
 - Pi Worker：20 passed；TypeScript 通过。
 - Pi Bridge：31 passed；RuntimeControl：20 passed；ProviderTranscript：20 passed；TurnExecutionBudget：14 passed。
 - Playwright：**11 passed**（6 mock admin + 1 real-backend + 4 mock Runtime）。

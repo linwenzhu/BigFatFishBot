@@ -459,8 +459,12 @@ class SillyTavernRuntime:
                         stage = "browser_navigation"
                         page = await isolated.new_page()
                         await page.goto(self.origin, wait_until="domcontentloaded")
+                        # The transient card below is pushed into an empty app. Never
+                        # require a real user's character to exist in an isolated runtime;
+                        # wait for first-load init (splash removed) instead.
                         await page.wait_for_function(
-                            "async () => (await import('/script.js')).characters.length > 0",
+                            "async () => Array.isArray((await import('/script.js')).characters)"
+                            " && !document.querySelector('.splash-screen')",
                             timeout=15000,
                         )
                         await page.locator("#main_api").select_option("openai", force=True)

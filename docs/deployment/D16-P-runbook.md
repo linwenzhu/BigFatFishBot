@@ -4,10 +4,10 @@
 
 ## 固定候选
 
-候选 commit：`b08fe212c9652392f735515ea7dc23e90baaea99`（本轮代码另见最终提交）。不得使用可变 worktree symlink 作为最终工件；应从该 commit 制作固定安装目录。
+S239 已验证候选：`~/Library/Application Support/BigFatFishBot-D16/194145b30fe3b6f210a786bf8ecc01ae8074d866`。真实目录、非 worktree symlink；代码工件 SHA `194145b...`，本轮后续 S237/S241 变更需重新固定后再用于生产。
 
 ```bash
-CAND="$HOME/Library/Application Support/BigFatFishBot-D16/<candidate-sha>"
+CAND="$HOME/Library/Application Support/BigFatFishBot-D16/194145b30fe3b6f210a786bf8ecc01ae8074d866"
 APP="$CAND/app"
 STATE="$CAND/state"
 NODE="/opt/homebrew/bin/node"
