@@ -18,7 +18,7 @@ from .contracts import (
 )
 from .skill import digest, instructions
 
-MAX_INPUT = 64_000
+MAX_INPUT = 128_000
 SECTIONS = ("visible_lore", "relationship_state", "visible_memories", "known_plot_state")
 CONFIRMED = {"user": "received", "assistant": "delivered"}
 
