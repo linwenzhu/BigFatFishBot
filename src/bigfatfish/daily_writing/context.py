@@ -106,7 +106,9 @@ def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT
             chat.append(
                 dict(
                     source_id=row.message_id,
-                    time=row.timestamp.astimezone(zone).isoformat(),
+                    # Target date is the packet day; keep exact time-of-day only
+                    # so large historical days fit the conservative input bound.
+                    time=row.timestamp.astimezone(zone).strftime("%H:%M:%S"),
                     speaker=row.role,
                     text=text,
                 )
