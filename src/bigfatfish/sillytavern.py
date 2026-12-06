@@ -398,7 +398,9 @@ class SillyTavernRuntime:
         if not context:
             raise ModelUnavailable("SillyTavern requires a Core context")
         card, note, packet, limit = _bundle(request, structured)
-        native_limit = limit - (size(packet.text) + 64 if packet.text else 0)
+        # Give SillyTavern the full native budget so mandatory persona fields
+        # survive; optional private data and history are trimmed afterwards.
+        native_limit = limit
         if native_limit <= request.max_tokens:
             if context.evidence:
                 raise EvidenceTooLarge()
