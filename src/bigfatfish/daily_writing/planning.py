@@ -109,7 +109,7 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         try:
             async with runtime.provider.open(config) as (profile, _):
                 profile_key = profile.key
-                amount = profile.rates.cost(24000, profile.output)
+                amount = profile.rates.cost(48000, profile.output)
                 quote = dict(
                     currency=profile.currency, native=amount, usd=profile.system_cost(amount)
                 )
