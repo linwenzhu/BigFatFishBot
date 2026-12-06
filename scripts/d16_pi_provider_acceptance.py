@@ -97,7 +97,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-requests", type=int, default=0)
     parser.add_argument("--result-file", type=Path)
     parser.add_argument("--ledger-file", type=Path, help="ignored; global ledger path is fixed")
-    parser.add_argument("--approval-id", default="kimi-r2")
+    parser.add_argument("--approval-id")
     parser.add_argument("--no-seed-history", action="store_true", help="rejected for paid mode")
     return parser.parse_args(argv)
 
@@ -186,6 +186,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
         from .d16_acceptance_ledger import AcceptanceLedger, LedgerModel
     except ImportError:
         from d16_acceptance_ledger import (
+            DEEPSEEK_APPROVAL,
             SEARCH_APPROVAL,
             AcceptanceLedger,
             LedgerModel,
@@ -206,11 +207,13 @@ async def _run_paid(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    if args.approval_id != FIXED_APPROVAL:
+    expected_approval = DEEPSEEK_APPROVAL if args.profile == "deepseek" else FIXED_APPROVAL
+    if args.approval_id and args.approval_id != expected_approval:
         print("paid_execution=refused: approval id is not pre-registered", file=sys.stderr)
         return 2
+    args.approval_id = expected_approval
     ledger = AcceptanceLedger(FIXED_LEDGER, seed_history=True)
-    summary = ledger.summary(FIXED_APPROVAL)
+    summary = ledger.summary(expected_approval)
     search_summary = ledger.summary(SEARCH_APPROVAL)
     if (
         args.max_paid_micros > summary.approval_remaining_micros
@@ -294,7 +297,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
         model = control.profiles[selected_profile]
         provider = getattr(getattr(model, "identity", None), "provider_id", None)
         ledger_model = LedgerModel(
-            model, ledger, FIXED_APPROVAL, "bootstrap", profile=selected_profile
+            model, ledger, args.approval_id, "bootstrap", profile=selected_profile
         )
         search_hook = None
         if any(name in {"D", "DF"} for name in (args.scenario or [])):

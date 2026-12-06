@@ -18,7 +18,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GLOBAL_LIMIT_MICROS = 1_000_000
-GLOBAL_LIMIT_REQUESTS = 48  # 20 Mistral-era + 20 kimi-r1 + 8 kimi-r2; money cap is the real control
+GLOBAL_LIMIT_REQUESTS = (
+    54  # 20 kimi-r1 + 8 kimi-r2 + 6 deepseek-r1 + 20 mistral-era; money cap is the real control
+)
 HISTORICAL = (
     ("historical-mistral", "historical", 12_265, 18, "Mistral A/B/C and exploratory attempts"),
     (
@@ -38,6 +40,11 @@ KIMI_MAX_REQUESTS = 20
 KIMI_R2_APPROVAL = "kimi-r2"
 KIMI_R2_MAX_MICROS = 300_000
 KIMI_R2_MAX_REQUESTS = 8
+# DeepSeek Flash sub-authorization approved by the user: 6 attempts / 0.05 USD.
+# Only the test profile uses it; the production model selection stays unchanged.
+DEEPSEEK_APPROVAL = "deepseek-r1"
+DEEPSEEK_MAX_MICROS = 50_000
+DEEPSEEK_MAX_REQUESTS = 6
 SEARCH_APPROVAL = "search-r1"
 SEARCH_MAX_MICROS = 100_000
 SEARCH_MAX_REQUESTS = 8
@@ -170,6 +177,11 @@ class AcceptanceLedger:
                 "INSERT OR IGNORE INTO approval(id,provider,profile,model,max_micros,max_requests,created_at)"
                 " VALUES(?,'kimi','kimi','kimi-k3.1-pro',?,?,?)",
                 (KIMI_R2_APPROVAL, KIMI_R2_MAX_MICROS, KIMI_R2_MAX_REQUESTS, int(time.time())),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO approval(id,provider,profile,model,max_micros,max_requests,created_at)"
+                " VALUES(?,'deepseek','deepseek','deepseek-flash',?,?,?)",
+                (DEEPSEEK_APPROVAL, DEEPSEEK_MAX_MICROS, DEEPSEEK_MAX_REQUESTS, int(time.time())),
             )
             # Independently verified search sub-authorization (0.10 USD cap).
             db.execute(
