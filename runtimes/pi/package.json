@@ -1,0 +1,25 @@
+{
+  "name": "@bigfatfish/pi-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NDJSON JSON-RPC worker hosting the real Pi agent loop while Python owns model and tool execution.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "main": "src/main.ts",
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "typescript": "5.9.3"
+  }
+}

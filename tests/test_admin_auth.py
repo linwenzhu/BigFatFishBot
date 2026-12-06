@@ -204,3 +204,34 @@ async def test_password_login_without_legacy_key(tmp_path):
             )
             assert response.status_code == 200
             assert (await http.get("/v2/admin/session")).status_code == 200
+
+
+async def test_runtime_status_and_switch_validation(tmp_path):
+    auth_file = credentials_file(tmp_path)
+    async with app_for(tmp_path, auth_file) as app, client(app) as http:
+        login = await http.post(
+            "/v2/admin/login",
+            headers={"Origin": "http://127.0.0.1:8810"},
+            json={"username": "admin", "password": PASSWORD},
+        )
+        assert login.status_code == 200
+        csrf = login.json()["csrf"]
+        headers = {"Origin": "http://127.0.0.1:8810", "X-CSRF-Token": csrf}
+        runtime = await http.get("/v2/admin/runtime")
+        assert runtime.status_code == 200
+        assert runtime.json()["active"] == "legacy"
+        body = {"action": "runtime_switch", "runtime": "legacy"}
+        nonce = await http.post("/v2/admin/confirmation", headers=headers, json=body)
+        assert nonce.status_code == 200
+        switched = await http.post(
+            "/v2/admin/operations", headers=headers, json=body | nonce.json()
+        )
+        assert switched.status_code == 200
+        assert switched.json()["active"] == "legacy"
+        body = {"action": "runtime_switch", "runtime": "pi"}
+        nonce = await http.post("/v2/admin/confirmation", headers=headers, json=body)
+        assert nonce.status_code == 200
+        rejected = await http.post(
+            "/v2/admin/operations", headers=headers, json=body | nonce.json()
+        )
+        assert rejected.status_code == 409

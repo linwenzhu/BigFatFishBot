@@ -663,3 +663,4 @@ class CoreService:
             await asyncio.gather(*pending, return_exceptions=True)
         if close_engine:
             await self.bot.engines.close()
+            await self.bot.agent.close()

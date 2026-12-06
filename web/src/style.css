@@ -64,3 +64,14 @@ small, .metric span { color: var(--muted); }
 
 .engine-version { font-size: 0.8rem; color: var(--el-text-color-secondary); }
 .engine-fields { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+
+.runtime-panel { display: grid; gap: 16px; }
+.runtime-head { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; }
+.runtime-head h2 { margin: 6px 0 8px; }
+.runtime-head p { margin: 0; max-width: 760px; color: var(--muted); }
+.runtime-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.runtime-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.runtime-card { display: grid; gap: 6px; }
+.runtime-card h3 { margin: 0 0 4px; }
+.runtime-card p { margin: 0; }
+.runtime-card .muted { color: var(--muted); }

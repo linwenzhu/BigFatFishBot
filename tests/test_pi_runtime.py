@@ -1,0 +1,256 @@
+import shutil
+from pathlib import Path
+
+import pytest
+
+from bigfatfish.agent.pi_runtime import PiRuntime, completion_payload, pi_messages_to_chat
+from bigfatfish.model import Completion, ToolCall
+from bigfatfish.settings import Settings
+
+SCRIPT = Path(__file__).resolve().parents[1] / "runtimes/pi/src/main.ts"
+pytestmark = pytest.mark.skipif(
+    not SCRIPT.is_file() or not shutil.which("node"), reason="Pi worker/Node not installed"
+)
+
+
+def settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        pi_runtime_enabled=True,
+        pi_worker_script=SCRIPT,
+        agent_timeout=15,
+        agent_model_loops=3,
+        agent_tool_calls=3,
+    )
+
+
+def test_pi_messages_drop_thinking_and_convert_tools():
+    messages = [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "question"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "never persist this"},
+                {"type": "text", "text": "checking"},
+                {
+                    "type": "toolCall",
+                    "id": "call-1",
+                    "name": "calculator",
+                    "arguments": {"expression": "2+2"},
+                },
+            ],
+        },
+        {
+            "role": "toolResult",
+            "toolCallId": "call-1",
+            "content": [{"type": "text", "text": "4"}],
+        },
+    ]
+    chat = pi_messages_to_chat(messages)
+    assert chat[2]["role"] == "assistant"
+    assert chat[2]["content"] == "checking"
+    assert chat[2]["tool_calls"][0]["id"] == "call-1"
+    assert chat[3] == {"role": "tool", "tool_call_id": "call-1", "content": "4"}
+    assert "never persist this" not in str(chat)
+
+
+def test_completion_payload_maps_usage_and_tools():
+    completion = Completion(
+        "",
+        21,
+        4,
+        (ToolCall("call-1", "calculator", '{"expression":"2+2"}'),),
+        model_version="actual-model",
+        finish_reason="tool_calls",
+    )
+    payload = completion_payload(completion, "configured-model")
+    assert payload["model"] == "actual-model"
+    assert payload["finish_reason"] == "tool_calls"
+    assert payload["tool_calls"] == [
+        {"id": "call-1", "name": "calculator", "arguments": '{"expression":"2+2"}'}
+    ]
+    assert payload["usage"] == {"input": 21, "output": 4}
+
+
+async def test_pi_runtime_executes_real_pi_loop_with_fake_model_and_tool():
+    runtime = PiRuntime(settings())
+    calls = []
+
+    async def model(messages, tools, max_tokens):
+        calls.append("model")
+        if len(calls) == 1:
+            return {
+                "text": "",
+                "tool_calls": [
+                    {"id": "call-1", "name": "calculator", "arguments": '{"expression":"2+2"}'}
+                ],
+                "usage": {"input": 20, "output": 5},
+                "model": "fake-model",
+                "finish_reason": "tool_calls",
+            }
+        return {
+            "text": "4",
+            "tool_calls": [],
+            "usage": {"input": 30, "output": 2},
+            "model": "fake-model",
+            "finish_reason": "stop",
+        }
+
+    async def tool(name, arguments):
+        calls.append("tool")
+        assert name == "calculator" and arguments == {"expression": "2+2"}
+        return {"content": "4", "details": {"value": 4}, "is_error": False}
+
+    try:
+        result = await runtime.plan(
+            run_id="test-run",
+            messages=[
+                {"role": "system", "content": "You are a test agent."},
+                {"role": "user", "content": "2+2"},
+            ],
+            tools=[
+                {
+                    "name": "calculator",
+                    "label": "Calculator",
+                    "description": "math",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"expression": {"type": "string"}},
+                        "required": ["expression"],
+                    },
+                }
+            ],
+            model_complete=model,
+            tool_execute=tool,
+            max_model_calls=3,
+            max_tool_calls=3,
+            max_tokens=32,
+        )
+    finally:
+        await runtime.close()
+
+    assert result.status == "completed"
+    assert result.model_calls == 2
+    assert result.tool_calls == 1
+    assert calls == ["model", "tool", "model"]
+    assert runtime.last_runs[-1].status == "completed"
+
+
+async def test_agent_runtime_pi_plan_routes_model_and_tools(monkeypatch):
+    from types import SimpleNamespace
+
+    from bigfatfish.agent.pi_runtime import PiRunResult
+    from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
+    from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
+    from bigfatfish.model import Completion, ToolCall
+    from bigfatfish.settings import Settings
+
+    agent = object.__new__(AgentRuntime)
+    agent.settings = Settings(
+        _env_file=None,
+        agent_model_loops=2,
+        agent_tool_calls=2,
+        agent_timeout=10,
+    )
+    agent.budget = SimpleNamespace(model=SimpleNamespace(name="test-model"))
+
+    async def fake_model(user, messages, authorized, revision, **options):
+        assert messages[-1]["role"] == "user"
+        assert options["tools"][0]["function"]["name"] == "calculator"
+        return Completion(
+            "",
+            10,
+            2,
+            (ToolCall("call-1", "calculator", '{"expression":"2+2"}'),),
+            model_version="test-model",
+            finish_reason="tool_calls",
+        )
+
+    agent.model_request = fake_model
+    calls = []
+
+    class FakePi:
+        available = True
+
+        async def plan(self, **kwargs):
+            calls.append("model")
+            await kwargs["model_complete"](
+                [{"role": "system", "content": "planner"}, {"role": "user", "content": "2+2"}],
+                kwargs["tools"],
+                32,
+            )
+            calls.append("tool")
+            result = await kwargs["tool_execute"]("calculator", {"expression": "2+2"})
+            assert result["is_error"] is False
+            return PiRunResult(status="completed", stop_reason="stop", model_calls=1, tool_calls=1)
+
+    agent.pi_runtime = FakePi()
+    registry = Registry(
+        Tool(
+            "calculator",
+            "math",
+            CalcArgs,
+            lambda args: __import__("asyncio").sleep(0, Result(str(calculate(args)))),
+            "numeric",
+        )
+    )
+    evidence = EvidenceContext()
+    ctx = Context("user", "persona", "request", frozenset({"calculator"}), "Asia/Shanghai", 2)
+
+    async def invoke(name, raw):
+        seen = Result("4", structure={"value": 4})
+        evidence.results.append((name, seen))
+        return seen
+
+    async def authorized():
+        return True
+
+    target = SimpleNamespace(kind="calculation_plan", raw="2+2")
+    outcome = await agent.pi_plan(
+        "user", target, ctx, registry, evidence, invoke, authorized, 1, {"calculator"}
+    )
+    assert outcome.tool_calls == 1
+    assert evidence.planned is True
+    assert evidence.model_calls == 1
+    assert evidence.results[0][0] == "calculator"
+    assert calls == ["model", "tool"]
+
+
+async def test_admin_can_switch_to_pi_and_back(tmp_path):
+    from test_d13_unified_fastapi import KEY, TOKENS, client, setup_core
+    from test_unified_core_v2 import SyntheticModel, provision
+
+    from bigfatfish.store import Store
+    from bigfatfish.unified.api import create_app
+
+    base = provision(tmp_path)
+    settings = base.model_copy(
+        update={
+            "pi_runtime_enabled": True,
+            "pi_worker_script": SCRIPT,
+            "agent_timeout": 10,
+        }
+    )
+    async with Store.open(tmp_path / "qq.sqlite3") as qq, Store.open(tmp_path / "wx.sqlite3") as wx:
+        directory = await setup_core(settings, qq, wx, SyntheticModel())
+        app = create_app(directory, TOKENS, admin_key=KEY)
+        async with client(app) as http:
+            login = await http.post(
+                "/v2/admin/login",
+                headers={"Origin": "http://127.0.0.1:8810"},
+                json={"credential": KEY},
+            )
+            assert login.status_code == 200
+            csrf = login.json()["csrf"]
+            headers = {"Origin": "http://127.0.0.1:8810", "X-CSRF-Token": csrf}
+            assert (await http.get("/v2/admin/runtime")).json()["active"] == "legacy"
+            for target in ("pi", "legacy"):
+                body = {"action": "runtime_switch", "runtime": target}
+                nonce = await http.post("/v2/admin/confirmation", headers=headers, json=body)
+                assert nonce.status_code == 200
+                response = await http.post(
+                    "/v2/admin/operations", headers=headers, json=body | nonce.json()
+                )
+                assert response.status_code == 200
+                assert response.json()["active"] == target

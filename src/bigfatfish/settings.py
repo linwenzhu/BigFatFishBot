@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     agent_tool_calls: int = Field(4, ge=1, le=8)
     agent_model_loops: int = Field(2, ge=0, le=3)
     agent_timeout: float = Field(25, gt=0, le=60)
+    agent_runtime: Literal["legacy", "pi"] = "legacy"
+    pi_runtime_enabled: bool = False
+    pi_worker_command: str = "node"
+    pi_worker_script: Path | None = None
+    pi_max_concurrent_runs: int = Field(2, ge=1, le=8)
     agent_user_web_daily: int = Field(8, ge=1, le=100)
     agent_global_web_daily: int = Field(100, ge=1, le=1000)
     agent_native_input_reserve: int = Field(64000, ge=8000, le=250000)

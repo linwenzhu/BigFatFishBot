@@ -6,10 +6,11 @@ import { ApiError, request } from './api'
 import type { EngineProfile, Event, Overview, Persona, ReplyDelivery, Task, Usage, User } from './api'
 const QualityPanel = defineAsyncComponent(() => import('./QualityPanel.vue'))
 const ModelPanel = defineAsyncComponent(() => import('./ModelPanel.vue'))
+const RuntimePanel = defineAsyncComponent(() => import('./RuntimePanel.vue'))
 
 const nav = [
   ['overview', '运行总览', '◫'], ['channels', '渠道管理', '⇄'], ['users', '用户管理', '◎'], ['personas', '人格管理', '◇'],
-  ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['models', '模型配置', '◇'], ['quality', '质量管理', '◎'], ['events', '操作日志', '☷'],
+  ['tasks', '消息任务', '≋'], ['usage', '费用与记忆', '▥'], ['models', '模型配置', '◇'], ['runtime', 'Agent Runtime', '◈'], ['quality', '质量管理', '◎'], ['events', '操作日志', '☷'],
 ]
 const titles: Record<string, string> = {
   overview: '运行总览', channels: '渠道管理', users: '用户管理', personas: '人格管理',
@@ -508,6 +509,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
         </el-table>
       </section>
       <ModelPanel v-if="page === 'models'" />
+      <RuntimePanel v-if="page === 'runtime'" />
       <QualityPanel v-if="page === 'quality'" />
       <section v-if="page === 'events'" class="sheet details">
         <el-table :data="events" empty-text="暂无管理事件">

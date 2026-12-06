@@ -17,3 +17,4 @@ dist/
 /outputs/
 admin-auth.json
 admin-sessions.json
+agent-runtime.json

@@ -32,6 +32,12 @@ uv run --locked pytest -q tests/test_unified_core_v2.py
 
 ### V2 发布候选与管理后台
 
+### D16 Pi Agent Runtime 候选
+
+Pi Agent Core 1.8.0 以常驻 Node Worker 接入，Python 保留模型预算、工具权限、记忆和人格。项目默认 `AGENT_RUNTIME=legacy`，Pi 未启用；需要 Node >=22.19、在 `runtimes/pi` 执行 `npm ci`，并通过管理台 Agent Runtime 页面显式切换。配置示例见 `deploy/d16-pi-runtime.env.example`，设计与验收见 [D16 设计](docs/design/D16-pi-agent-runtime.md) / [D16 验收](docs/validation/D16-pi-agent-runtime.md)。
+
+
+
 独立运行环境可通过 [QQ 后台管理](docs/design/D07-qq-integration.md) 生成 macOS LaunchAgent。Linux 使用[候选 systemd 服务](deploy/bigfatfishbot-v2@.service)。已有独立 V2 数据库可先按[迁移与回滚说明](docs/design/D09-unified-production.md)在副本上从 SQLite v9 升级至 v10。
 
 `npm --prefix web ci && npm --prefix web run build` 构建管理台。为 V2 Core 配置独立的 `BFF_V2_ADMIN_KEY`，追加 `--admin-dist /absolute/path/web/dist` 后访问 `http://127.0.0.1:8810/admin/`。管理台包含服务状态、脱敏用户、人格、任务、费用与审计。参见 [Web 验收](docs/validation/D10-admin-web.md) 和 [可靠性边界](docs/validation/D08-message-reliability.md)。
