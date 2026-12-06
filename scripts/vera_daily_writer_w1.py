@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Isolated W1 entry point for dry-run, Fake and explicitly approved synthetic pilot."""
+"""Run the selected VERA literary workflow in the isolated W1 environment."""
 
 import argparse
 import asyncio
 import hashlib
-import json
-import secrets
 import sqlite3
 import sys
 from pathlib import Path
@@ -14,7 +12,7 @@ import httpx
 
 from bigfatfish.daily_writing.context import MAX_INPUT, canonical, prepare
 from bigfatfish.daily_writing.contracts import Rejected
-from bigfatfish.daily_writing.experiment import GROUPS, PILOT, blind_pack, fixtures
+from bigfatfish.daily_writing.experiment import PILOT, fixtures
 from bigfatfish.daily_writing.paid import AttemptGate, build_paid_model, require_approval
 from bigfatfish.daily_writing.writer import VISIBLE_TOKENS, FakeModel, Ledger, write_once
 from bigfatfish.files import atomic_write, private_dir, read_private
@@ -38,7 +36,6 @@ def arguments():
     parser.add_argument("--approve-paid", action="store_true")
     parser.add_argument("--approve-synthetic-egress", action="store_true")
     parser.add_argument("--budget-micros", type=int)
-    parser.add_argument("--blind-seed-file", type=Path)
     return parser.parse_args()
 
 
@@ -62,14 +59,7 @@ def prepare_cases(args):
         rows = tuple(row for row in rows if row.case_id in {f"syn-{case}" for case in PILOT})
         if len(rows) != len(PILOT):
             raise Rejected("pilot_case_set")
-    prepared = []
-    for case in rows:
-        groups = [prepare(case, group) for group in GROUPS]
-        if all(item.skip is None for item in groups):
-            if len({item.messages[1]["content"] for item in groups}) != 1:
-                raise Rejected("unequal_group_material")
-        prepared.extend((case.case_id, item) for item in groups)
-    return prepared
+    return [(case.case_id, prepare(case, "D")) for case in rows]
 
 
 def diagnostics(prepared):
@@ -142,21 +132,6 @@ async def generate(args, prepared):
             atomic_write(out / "runs.json", canonical(reports) + "\n")
             if args.paid and (result.reason or gate.attempts != 1):
                 raise Rejected("paid_pilot_stopped")
-    secrets_dir = private_dir(out / "review-key")
-    seed_file = args.blind_seed_file or (secrets_dir / "seed.hex")
-    if args.blind_seed_file is None and not seed_file.exists():
-        atomic_write(seed_file, secrets.token_hex(32) + "\n")
-    seed = bytes.fromhex(read_private(seed_file, limit=130).strip())
-    pack, key = blind_pack(reports, seed)
-    # Preserve the exact material provided to the reviewers, without identifiers, settings or groups.
-    labels = {key[item["id"]]["case_id"]: item["case"] for item in pack}
-    cards = {}
-    for case, item in prepared:
-        if item.group == "A" and not item.skip:
-            packet = json.loads(item.messages[1]["content"].split("\n", 2)[1])
-            cards[labels[case]] = packet
-    atomic_write(out / "review-blind.json", canonical({"materials": cards, "entries": pack}) + "\n")
-    atomic_write(secrets_dir / "unblind.json", canonical(key) + "\n")
     return reports
 
 

@@ -12,7 +12,7 @@ from .context import Prepared
 from .contracts import CREDENTIAL, INTERNAL_MARKERS, Article, Rejected, clean
 
 VISIBLE_TOKENS = 1_800
-PILOT_ATTEMPTS = 8
+PILOT_ATTEMPTS = 2
 WORDING = re.compile(r"(?m)^\s*(?:创作分析|素材来源|自我评分|候选作品)\s*[:：]")
 CLOSED = {"reserved", "failed"}
 

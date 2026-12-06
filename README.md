@@ -281,25 +281,12 @@ D13 使用 `bigfatfish-v2 core --dual-config <d13-state.json>` 同时管理两�
 
 ## VERA Daily Writer W1
 
-隔离的文学创作原型用当前用户与沈见微之间的相处作为叙事中心。先以合成材料验证，默认使用 FakeModel。命令从仓库根目录运行。
+默认采用完整 VERA 创作 Skill。每份输入只编译一篇作品，主题、体裁、视角与虚构程度由模型一次决定。W1 仅接收合成素材，生成入口写入专用目录下的 `runs.json`。
 
 ```bash
-uv run python scripts/vera_daily_writer_w1.py --dry-run
-uv run pytest -q tests/test_vera_daily_writer_w1.py
-uv run python scripts/vera_daily_writer_w1.py --out /tmp/vera-w1-offline-review
+uv run python scripts/vera_daily_writer_w1.py --dry-run --input /path/to/synthetic-material.json
 ```
 
-预览编译 5 题×4 组，不读密钥。第三条命令生成合成盲评 JSON 和独立解盲映射。可用 `--input` 读同契约的本地合成 JSON 或 JSONL，`--blind-seed-file` 复用同一专用种子重现匿名和排序。输出目录需私有。用一个未运行过的输出目录重新演练 Fake，旧实验同一文章 ID 会拒绝重跑。
+预览同时支持 JSONL，输出编译信息。单次用户材料筛选、同日边界和拒绝原因见数据契约。
 
-真实试验只在批准费用及合成材料外发后运行，提供本机独立 0600 凭证环境文件和明确预算。以下命令展示本轮提出的待批参数。
-
-```bash
-uv run python scripts/vera_daily_writer_w1.py --paid \
-  --approve-paid --approve-synthetic-egress --budget-micros 589440 \
-  --profile-id kimi --model-id kimi-k3.1-pro \
-  --env-file /path/to/private/w1-kimi.env --out /path/to/private/w1-pilot-reports
-```
-
-付费试验使用锁定的两组素材、四种写作配置和固定专用账本。若某次失败，保留费用与状态以供审查。
-
-[方案和数据契约](docs/design/VERA-daily-writing-w1.md) · [源码研究](docs/research/VERA-W1-skill-source-review.md) · [验收、盲评和费用申请](docs/validation/VERA-W1-validation.md)
+[选型记录与数据契约](docs/design/VERA-daily-writing-w1.md) · [源码研究](docs/research/VERA-W1-skill-source-review.md) · [历史离线验收](docs/validation/VERA-W1-validation.md)
