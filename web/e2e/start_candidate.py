@@ -130,7 +130,10 @@ with TemporaryDirectory(prefix="bff-admin-e2e-") as directory:
     personas = root / "personas"
     personas.mkdir()
     copyfile(Path("../characters/taffy/ace_taffy.json"), personas / "ace_taffy.json")
-    copyfile(Path("../characters/vera/shen_jianwei.json"), personas / "shen_jianwei.json")
+    atomic_write(
+        personas / "shen_jianwei.json",
+        json.dumps({"id": "shen_jianwei", "version": 1, "name": "合成角色 VERA", "visibility": "private"}),
+    )
     os.environ["PERSONA_DIR"] = str(personas)
     os.environ["SILLYTAVERN_URL"] = "http://127.0.0.1:19997"
     os.environ["BFF_V2_QQ_TOKEN"] = "q" * 48
