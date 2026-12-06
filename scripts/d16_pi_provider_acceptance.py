@@ -36,7 +36,7 @@ FIXED_LEDGER = (
 )
 FIXED_APPROVAL = "kimi-r1"
 DEFAULT_WORKER_SCRIPT = Path(__file__).resolve().parents[1] / "runtimes/pi/src/main.ts"
-PAID_SCENARIOS = frozenset(SCENARIOS)
+PAID_SCENARIOS = frozenset({"A", "B", "C", "D", "F", "DF"})  # E is offline-only
 HTTP_SCENARIOS = (
     "A",
     "B",
@@ -47,6 +47,9 @@ HTTP_SCENARIOS = (
     "COST",
     "ERROR",
     "DUPLICATE",
+    "D",
+    "F",
+    "DF",
 )
 ALL_SCENARIOS = SCENARIOS + tuple(key for key in HTTP_SCENARIOS if key not in SCENARIOS)
 
@@ -182,7 +185,12 @@ async def _run_paid(args: argparse.Namespace) -> int:
     try:
         from .d16_acceptance_ledger import AcceptanceLedger, LedgerModel
     except ImportError:
-        from d16_acceptance_ledger import AcceptanceLedger, LedgerModel
+        from d16_acceptance_ledger import (
+            SEARCH_APPROVAL,
+            AcceptanceLedger,
+            LedgerModel,
+            LedgerSearchProvider,
+        )
 
     from bigfatfish.settings import Settings
     from bigfatfish.unified.model_control import ModelControl
@@ -203,6 +211,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
         return 2
     ledger = AcceptanceLedger(FIXED_LEDGER, seed_history=True)
     summary = ledger.summary(FIXED_APPROVAL)
+    search_summary = ledger.summary(SEARCH_APPROVAL)
     if (
         args.max_paid_micros > summary.approval_remaining_micros
         or args.max_requests > summary.approval_remaining_requests
@@ -217,11 +226,18 @@ async def _run_paid(args: argparse.Namespace) -> int:
     print("ledger_requests=", summary.global_requests)
     print("ledger_remaining_micros=", summary.global_remaining_micros)
     print("ledger_remaining_requests=", summary.global_remaining_requests)
-    expected_scenarios = args.scenario or list(SCENARIOS)
+    if not args.scenario:
+        ledger.close()
+        print(
+            "paid_execution=refused: paid runs require explicit --scenario; no default matrix",
+            file=sys.stderr,
+        )
+        return 2
+    expected_scenarios = tuple(args.scenario)
     if any(name not in PAID_SCENARIOS for name in expected_scenarios):
         ledger.close()
         print(
-            "paid_execution=refused: DUAL/REQUEST/TOKEN/COST/ERROR/DUPLICATE are offline only",
+            "paid_execution=refused: only A/B/C/D/F/DF may run paid; E and offline controls are excluded",
             file=sys.stderr,
         )
         return 2
@@ -248,7 +264,9 @@ async def _run_paid(args: argparse.Namespace) -> int:
             "conversation_turn_cost_micros": args.max_paid_micros,
             "conversation_turn_tokens": 1_000_000,
             "agent_model_loops": 3,
-            "agent_tool_calls": 4,
+            # Acceptance-only: production default is 4. A search task may need
+            # more read_url calls; this is reported, not treated as default.
+            "agent_tool_calls": 6,
             "global_daily_requests": args.max_requests,
             "user_daily_requests": args.max_requests,
             "global_daily_cost_micros": args.max_paid_micros,
@@ -278,6 +296,15 @@ async def _run_paid(args: argparse.Namespace) -> int:
         ledger_model = LedgerModel(
             model, ledger, FIXED_APPROVAL, "bootstrap", profile=selected_profile
         )
+        search_hook = None
+        if any(name in {"D", "DF"} for name in (args.scenario or [])):
+            if search_summary.approval_remaining_requests < 1:
+                print("paid_execution=refused: search sub-authorization exhausted", file=sys.stderr)
+                ledger.close()
+                return 2
+            search_hook = lambda inner, operation: LedgerSearchProvider(  # noqa: E731
+                inner, ledger, SEARCH_APPROVAL, "D", operation=operation
+            )
         print("active_profile=", control.active)
         print("acceptance_profile=", selected_profile)
         if args.expect_provider and provider != args.expect_provider:
@@ -303,7 +330,7 @@ async def _run_paid(args: argparse.Namespace) -> int:
         from d16_core_acceptance import run_http_acceptance
 
         http_scenarios = tuple(
-            name for name in expected_scenarios if name in {"A", "B", "C", "D", "F"}
+            name for name in expected_scenarios if name in {"A", "B", "C", "D", "F", "DF"}
         )
         report = await run_http_acceptance(
             root=isolated,
@@ -312,6 +339,8 @@ async def _run_paid(args: argparse.Namespace) -> int:
             node=args.node,
             model=ledger_model,
             base_settings=settings,
+            search_hook=search_hook,
+            required=http_scenarios,
         )
         print("http_acceptance=", "PASS" if report.ok else "FAIL")
         print("http_acceptance_json=", json.dumps(report.as_dict(), ensure_ascii=False))
@@ -323,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.core_http and args.dry_run:
         print("--core-http and --dry-run are mutually exclusive", file=sys.stderr)
+        return 2
+    if args.approve_paid and args.dry_run:
+        print("--dry-run and --approve-paid are mutually exclusive", file=sys.stderr)
         return 2
     if args.core_http or (not args.approve_paid and not args.dry_run):
         return _run_core_http(args)

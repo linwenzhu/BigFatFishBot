@@ -195,3 +195,20 @@ def test_acceptance_script_core_http_refuses_paid_mode():
     assert main(["--core-http", "--approve-paid"]) == 2
     assert main(["--core-http", "--dry-run"]) == 2
     assert main(["--dry-run"]) == 0
+
+
+async def test_skipping_a_required_scenario_cannot_pass(tmp_path):
+    report = await run_http_acceptance(root=tmp_path, scenarios=("A",), required=("A", "D"))
+    assert report.ok is False
+    assert report.exit_code == 1
+    assert report.missing_required == ("D",)
+    assert any(item.scenario == "D" and item.status == FAIL for item in report.failures)
+
+
+def test_paid_cli_refuses_offline_scenario_and_dry_run_combination(tmp_path):
+    from scripts.d16_pi_provider_acceptance import main
+
+    env = tmp_path / "core.env"
+    env.write_text("AGENT_RUNTIME=legacy\n")
+    assert main(["--approve-paid", "--dry-run"]) == 2
+    assert main(["--approve-paid", "--env-file", str(env), "--scenario", "E"]) == 2

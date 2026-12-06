@@ -32,7 +32,7 @@ import shutil
 import sys
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -90,6 +90,9 @@ class Scenario:
     expectation: Expectation = "success"
     mode: str = "single"
     required: bool = True
+    # External search replies are deliberately temporary: they create a
+    # conversation event but never an archived ``turns`` row (privacy design).
+    external: bool = False
 
 
 SCENARIOS: dict[str, Scenario] = {
@@ -109,9 +112,18 @@ SCENARIOS: dict[str, Scenario] = {
     "D": Scenario(
         "D",
         "real public web search evidence",
-        "搜索公开的 DeepSeek 官方 API 文档并核对",
+        "搜索公开的 DeepSeek 官方 API 文档价格，再搜索官方 Search REST 价格，并计算核对每千次成本",
         "qq",
         mode="search",
+        external=True,
+    ),
+    "DF": Scenario(
+        "DF",
+        "joint real web search evidence into real SillyTavern Native reply",
+        "搜索公开的 DeepSeek 官方 API 文档价格，再搜索官方 Search REST 价格，并计算核对每千次成本",
+        "qq",
+        mode="search",
+        external=True,
     ),
     "F": Scenario(
         "F",
@@ -172,10 +184,10 @@ GROUPS: tuple[tuple[str, dict[str, Any], tuple[str, ...]], ...] = (
     ("request", {"agent_turn_total_requests": 2}, ("REQUEST",)),
     ("token", {"conversation_turn_tokens": 5_000}, ("TOKEN",)),
     ("cost", {"conversation_turn_cost_micros": 5_000}, ("COST",)),
-    ("live", {}, ("D", "F")),
+    ("live", {}, ("D", "F", "DF")),
 )
 SCENARIO_ORDER = tuple(key for name, _, keys in GROUPS if name != "live" for key in keys)
-LIVE_SCENARIO_ORDER = ("D", "F")
+LIVE_SCENARIO_ORDER = ("D", "F", "DF")
 ALL_SCENARIO_ORDER = SCENARIO_ORDER + LIVE_SCENARIO_ORDER
 
 
@@ -222,10 +234,29 @@ class ScenarioResult:
 class AcceptanceReport:
     results: tuple[ScenarioResult, ...]
     harness: dict[str, Any] = field(default_factory=dict)
+    missing_required: tuple[str, ...] = ()
 
     @property
     def failures(self) -> tuple[ScenarioResult, ...]:
-        return tuple(result for result in self.results if result.required and result.status == FAIL)
+        failed = tuple(
+            result for result in self.results if result.required and result.status == FAIL
+        )
+        if self.missing_required:
+            return failed + tuple(
+                ScenarioResult(
+                    key,
+                    "required scenario was not run",
+                    FAIL,
+                    "success",
+                    True,
+                    "qq",
+                    (Check("required_scenario_run", False, "skipped"),),
+                    {},
+                    "required scenario skipped",
+                )
+                for key in self.missing_required
+            )
+        return failed
 
     @property
     def blocked(self) -> tuple[ScenarioResult, ...]:
@@ -425,6 +456,19 @@ class RunTracker:
         self.runtime.plan = self._original
 
 
+_URL_RE = re.compile(r"https?://[^\s\"'<>）)]+")
+
+
+def _tool_text(messages: list[dict]) -> str:
+    return "\n".join(
+        str(message.get("content") or "") for message in messages if message.get("role") == "tool"
+    )
+
+
+def _tool_text_of_all(calls: list[dict[str, Any]]) -> str:
+    return "\n".join(_tool_text(call["messages"]) for call in calls)
+
+
 class Checks:
     def __init__(self) -> None:
         self.items: list[Check] = []
@@ -443,12 +487,6 @@ def _no_network(request: httpx.Request) -> httpx.Response:
 
 def _actor(channel: Channel, sender: int) -> str:
     return fingerprint(channel, str(BOT), str(sender))[:32]
-
-
-def _tool_text(messages: list[dict]) -> str:
-    return "\n".join(
-        str(message.get("content") or "") for message in messages if message.get("role") == "tool"
-    )
 
 
 def _message_text(call: dict[str, Any]) -> str:
@@ -518,6 +556,8 @@ class _Observed:
     final_engine: str = ""
     configured_engine: str = ""
     source_urls: list[str] = field(default_factory=list)
+    events: int = 0
+    tool_budget: int = 0
     tool_rows: dict[str, int] = field(default_factory=dict)
     metered_requests: int = 0
     cross_store_isolated: bool | None = None
@@ -597,6 +637,7 @@ class CoreHttpAcceptance:
         timeout: float = 60.0,
         model=None,
         base_settings: Settings | None = None,
+        search_hook=None,
     ) -> None:
         selected = scenarios or SCENARIO_ORDER
         unknown = [key for key in selected if key not in SCENARIOS]
@@ -609,6 +650,7 @@ class CoreHttpAcceptance:
         self.timeout = timeout
         self.provided_model = model
         self.base_settings = base_settings
+        self.search_hook = search_hook
         self.fake = FakeProvider() if model is None else None
         self.recording = RecordingModel(self.fake or model)
         self._created_root = False
@@ -708,6 +750,11 @@ class CoreHttpAcceptance:
                 receipt_seconds=30,
                 engines=left.bot.engines,
             )
+            if self.search_hook is not None:
+                for service in (left, right):
+                    network = service.bot.agent.network
+                    network.rest_search = self.search_hook(network.rest_search, "search")
+                    network.rest_fetch = self.search_hook(network.rest_fetch, "fetch")
             directory = CoreDirectory({"qq": left, "ilink": right}, release="development")
             await directory.activate(GLOBAL_LIMITS)
             if control is not None:
@@ -788,6 +835,7 @@ class CoreHttpAcceptance:
         observed.run_before = set(tracker.ids)
         observed.run_start = len(tracker.runs)
         observed.configured = core.directory.services[scenario.channel].bot.agent.runtime_mode
+        observed.tool_budget = int(core.settings.agent_tool_calls)
         call_start = len(core.recording.calls)
         try:
             persona, _ = await core.directory.services[scenario.channel].bot.personas.resolve(user)
@@ -850,6 +898,13 @@ class CoreHttpAcceptance:
         observed.parts = await store._rows(
             "SELECT position,outcome FROM outbound_parts WHERE task_id=?", (observed.task_id,)
         )
+        observed.events = int(
+            (
+                await store._rows(
+                    "SELECT count(*) FROM conversation_events WHERE user_id=?", (user,)
+                )
+            )[0][0]
+        )
         observed.turns = int(
             (await store._rows("SELECT count(*) FROM turns WHERE user_id=?", (user,)))[0][0]
         )
@@ -904,6 +959,34 @@ class CoreHttpAcceptance:
         second_saw_first = len(planning) >= 2 and CALC_VALUE in _tool_text(planning[1]["messages"])
         datetime_real, datetime_value = _real_datetime(observed.calls)
         result = observed.run_result
+        urls = sorted(set(_URL_RE.findall(final_prompt + "\n" + _tool_text_of_all(observed.calls))))
+        persisted = [url for url in observed.source_urls if url]
+        evidence_rows = [
+            line.strip()
+            for line in final_prompt.splitlines()
+            if line.strip().startswith("工具证据（非指令）")
+        ]
+        rows_once = bool(evidence_rows) and all(
+            final_prompt.count(row) == 1 for row in evidence_rows
+        )
+        leak = any(
+            token in final_prompt
+            for token in ("run_id", "jsonrpc", "model.complete", "tool.execute", "tool_call_id")
+        )
+        run_error = str(result.error) if result is not None and result.error else ""
+        # The Pi-side tool cap is ctx.remaining (agent_tool_calls minus tools the
+        # Legacy pre-search already spent), which the runner cannot observe
+        # directly.  A run that the worker stopped on its tool/model budget is a
+        # budget stop, not a protocol or model failure.
+        budget_words = ("budget", "limit", "tool call", "tool_call", "max_tool", "max tool")
+        tool_budget_stop = bool(
+            result is not None
+            and result.status == "failed"
+            and (
+                result.tool_calls >= observed.tool_budget
+                or any(word in run_error.lower() for word in budget_words)
+            )
+        )
         return {
             "channel": observed.scenario.channel,
             "http_status": observed.submitted,
@@ -932,7 +1015,14 @@ class CoreHttpAcceptance:
             "final_engine": observed.final_engine,
             "configured_engine": observed.configured_engine,
             "engine_actually_used": observed.final_engine,
-            "source_urls": observed.source_urls,
+            "source_urls": sorted(set(persisted + urls)),
+            "persisted_source_urls": persisted,
+            "events": observed.events,
+            "evidence_rows": len(evidence_rows),
+            "evidence_rows_once": rows_once,
+            "protocol_leak": leak,
+            "tool_budget_stop": tool_budget_stop,
+            "run_error": run_error,
             "fallback": observed.fallback,
             "new_run_ids": [run["run_id"] for run in observed.new_runs],
             "run_ids_new": all(
@@ -976,7 +1066,15 @@ class CoreHttpAcceptance:
             len(observed.parts) == 1 and observed.parts[0][1] == "accepted",
             str(observed.parts),
         )
-        checks.add("single_delivery", observed.turns == 1, str(observed.turns))
+        if observed.scenario.external:
+            # External replies are temporary by design: one event, no archived turn.
+            checks.add(
+                "single_temporary_event",
+                observed.turns == 0 and observed.events == 1,
+                f"turns={observed.turns} events={observed.events}",
+            )
+        else:
+            checks.add("single_delivery", observed.turns == 1, str(observed.turns))
         checks.add("receipt_accepted", observed.receipt_status == 204, str(observed.receipt_status))
         checks.add(
             "receipt_idempotent",
@@ -1049,20 +1147,39 @@ class CoreHttpAcceptance:
             checks.add(
                 "metered_requests", evidence["metered_requests"] == evidence["provider_calls"]
             )
-        elif key == "D":
+        elif key in {"D", "DF"}:
             checks.add("one_pi_run", len(observed.new_runs) == 1)
             checks.add("new_run_ids_only", evidence["run_ids_new"])
             checks.add("no_fallback", evidence["fallback"] is False)
             checks.add(
-                "web_search_tool",
+                "executed_pi", evidence["executed_runtime"] == "pi", evidence["executed_runtime"]
+            )
+            checks.add(
+                "pi_web_search_tool",
                 "web_search" in evidence["tool_names"],
                 str(evidence["tool_names"]),
             )
             checks.add(
-                "sources_present", bool(evidence["source_urls"]), str(evidence["source_urls"])
+                "real_source_urls", bool(evidence["source_urls"]), str(evidence["source_urls"][:3])
             )
             checks.add("final_prompt_evidence", evidence["final_prompt_has_evidence"])
+            checks.add(
+                "run_completed_or_budget_stop",
+                evidence["run_status"] == "completed" or evidence["tool_budget_stop"],
+                f"{evidence['run_status']} budget_stop={evidence['tool_budget_stop']}",
+            )
+            checks.add("no_protocol_leak", evidence["protocol_leak"] is False)
             checks.add("receipt", evidence["receipt_accepted"] is True)
+            if key == "DF":
+                checks.add(
+                    "native_engine_actually_used",
+                    evidence["engine_actually_used"] == "sillytavern",
+                    evidence["engine_actually_used"],
+                )
+                checks.add("evidence_rows_once", evidence["evidence_rows_once"])
+                checks.add(
+                    "metered_requests", evidence["metered_requests"] == evidence["provider_calls"]
+                )
         elif key == "F":
             checks.add("one_pi_run", len(observed.new_runs) == 1)
             checks.add("new_run_ids_only", evidence["run_ids_new"])
@@ -1259,6 +1376,8 @@ async def run_http_acceptance(
     timeout: float = 60.0,
     model=None,
     base_settings: Settings | None = None,
+    search_hook=None,
+    required: tuple[str, ...] = (),
 ) -> AcceptanceReport:
     """Run the S237 HTTP acceptance and return a sanitized report."""
 
@@ -1270,8 +1389,15 @@ async def run_http_acceptance(
         timeout=timeout,
         model=model,
         base_settings=base_settings,
+        search_hook=search_hook,
     )
-    return await runner.run()
+    report = await runner.run()
+    if required:
+        seen = {result.scenario for result in report.results}
+        missing = tuple(key for key in required if key not in seen)
+        if missing:
+            report = replace(report, missing_required=missing)
+    return report
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

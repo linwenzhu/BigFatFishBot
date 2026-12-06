@@ -32,6 +32,12 @@ HISTORICAL = (
 KIMI_APPROVAL = "kimi-r1"
 KIMI_MAX_MICROS = 987_735
 KIMI_MAX_REQUESTS = 20
+# Independently verified search authorization: DeepSeek REST search/fetch is
+# billed per successful request (REST_PRICE_MICROS); the task caps it at 0.10 USD.
+SEARCH_APPROVAL = "search-r1"
+SEARCH_MAX_MICROS = 100_000
+SEARCH_MAX_REQUESTS = 8
+SEARCH_PRICE_MICROS = 750
 
 
 class LedgerError(RuntimeError):
@@ -150,6 +156,12 @@ class AcceptanceLedger:
                     KIMI_MAX_REQUESTS,
                 ),
             )
+            # Independently verified search sub-authorization (0.10 USD cap).
+            db.execute(
+                "INSERT OR IGNORE INTO approval(id,provider,profile,model,max_micros,max_requests,created_at)"
+                " VALUES(?,'deepseek_rest','deepseek_rest','deepseek_rest',?,?,?)",
+                (SEARCH_APPROVAL, SEARCH_MAX_MICROS, SEARCH_MAX_REQUESTS, int(time.time())),
+            )
 
     def _init(self) -> None:
         self._db.executescript(
@@ -225,7 +237,7 @@ class AcceptanceLedger:
         with self._transaction() as db:
             g = db.execute(
                 "SELECT coalesce(sum(coalesce(actual_micros,reserved_micros)),0),"
-                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') THEN requests ELSE 0 END),0)"
+                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') AND provider<>'deepseek_rest' THEN requests ELSE 0 END),0)"
                 " FROM attempt"
             ).fetchone()
             approval = db.execute(
@@ -282,7 +294,7 @@ class AcceptanceLedger:
             max_micros, max_requests = int(row[3]), int(row[4])
             g = db.execute(
                 "SELECT coalesce(sum(coalesce(actual_micros,reserved_micros)),0),"
-                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') THEN requests ELSE 0 END),0)"
+                " coalesce(sum(CASE WHEN status IN ('settled','failed','reserved','overrun','unknown','historical_aggregate') AND provider<>'deepseek_rest' THEN requests ELSE 0 END),0)"
                 " FROM attempt"
             ).fetchone()
             a = db.execute(
@@ -473,3 +485,54 @@ class LedgerModel:
             output_tokens=completion_tokens,
         )
         return result
+
+
+class LedgerSearchProvider:
+    """Wrap the real DeepSeek REST search/fetch boundary with a ledger reservation.
+
+    Every dispatched external search/fetch attempt reserves the fixed per-request
+    price before the network call and settles at that price afterwards (a failed
+    or unknown-billing response may still be charged).  An exception keeps the
+    full reservation.  Internal retries inside ``NetworkTurn`` each go through
+    this wrapper, so every actual external attempt is constrained.
+    """
+
+    def __init__(
+        self, inner, ledger: AcceptanceLedger, approval_id: str, scenario: str, *, operation: str
+    ) -> None:
+        self._inner = inner
+        self._ledger = ledger
+        self._approval_id = approval_id
+        self._scenario = scenario
+        self._operation = operation
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    async def _run(self, method: str, request):
+        attempt = self._ledger.reserve(
+            approval_id=self._approval_id,
+            scenario=f"{self._scenario}:{self._operation}",
+            provider="deepseek_rest",
+            profile="deepseek_rest",
+            model="deepseek_rest",
+            reserved_micros=SEARCH_PRICE_MICROS,
+        )
+        try:
+            response = await getattr(self._inner, method)(request)
+        except BaseException:
+            self._ledger.fail(attempt)
+            raise
+        self._ledger.settle(
+            attempt,
+            actual_micros=SEARCH_PRICE_MICROS,
+            input_tokens=0,
+            output_tokens=0,
+        )
+        return response
+
+    async def search(self, request):
+        return await self._run("search", request)
+
+    async def fetch(self, request):
+        return await self._run("fetch", request)

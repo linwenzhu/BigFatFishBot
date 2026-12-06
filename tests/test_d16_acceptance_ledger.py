@@ -1,5 +1,6 @@
 import asyncio
 import concurrent.futures
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -245,3 +246,87 @@ def test_old_historical_kimi_row_is_migrated_to_subauth_without_double_count(tmp
     assert summary.approval_spent_micros == 26_386
     assert summary.approval_requests == 10
     assert summary.approval_remaining_micros == 961_349
+
+
+def test_search_provider_reserves_before_network_and_keeps_failure(tmp_path):
+    from scripts.d16_acceptance_ledger import LedgerSearchProvider
+
+    class Inner:
+        def __init__(self):
+            self.calls = 0
+
+        async def search(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("upstream")
+            return {"hits": [1]}
+
+        async def fetch(self, request):
+            return {"content": "x"}
+
+    inner = Inner()
+    ledger = AcceptanceLedger(tmp_path / "ledger.sqlite3", seed_history=False)
+    provider = LedgerSearchProvider(inner, ledger, "search-r1", "D", operation="search")
+    with pytest.raises(RuntimeError):
+        asyncio.run(provider.search("q"))
+    assert inner.calls == 1
+    assert ledger.summary("search-r1").approval_spent_micros == 750
+    asyncio.run(provider.search("q"))
+    summary = ledger.summary("search-r1")
+    assert summary.approval_requests == 2
+    assert summary.approval_spent_micros == 1_500
+    assert summary.global_spent_micros == 1_500
+
+
+def test_search_provider_insufficient_budget_never_calls_network(tmp_path):
+    from scripts.d16_acceptance_ledger import LedgerSearchProvider
+
+    class Inner:
+        calls = 0
+
+        async def search(self, request):
+            Inner.calls += 1
+            return {}
+
+    ledger = AcceptanceLedger(tmp_path / "ledger.sqlite3", seed_history=False)
+    with ledger._transaction() as db:
+        db.execute("UPDATE approval SET max_requests=1 WHERE id='search-r1'")
+    provider = LedgerSearchProvider(Inner(), ledger, "search-r1", "D", operation="search")
+    asyncio.run(provider.search("q"))
+    with pytest.raises(LedgerBudget):
+        asyncio.run(provider.search("q"))
+    assert Inner.calls == 1
+    ledger.freeze()
+    frozen = LedgerSearchProvider(Inner(), ledger, "search-r1", "D", operation="fetch")
+    with pytest.raises(LedgerFrozen):
+        asyncio.run(frozen.fetch("q"))
+    assert Inner.calls == 1
+
+
+def test_search_concurrent_reservations_do_not_oversell(tmp_path):
+    from scripts.d16_acceptance_ledger import LedgerSearchProvider
+
+    path = tmp_path / "ledger.sqlite3"
+    AcceptanceLedger(path, seed_history=False).close()
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE approval SET max_requests=2 WHERE id='search-r1'")
+
+    class Inner:
+        async def search(self, request):
+            await asyncio.sleep(0.01)
+            return {}
+
+    def attempt():
+        ledger = AcceptanceLedger(path, seed_history=False)
+        provider = LedgerSearchProvider(Inner(), ledger, "search-r1", "D", operation="search")
+        try:
+            asyncio.run(provider.search("q"))
+            return True
+        except LedgerBudget:
+            return False
+        finally:
+            ledger.close()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda _: attempt(), range(6)))
+    assert sum(results) == 2
