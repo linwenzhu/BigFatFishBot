@@ -39,10 +39,13 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
     generation = await store.generation(scope)
     eligible_start = max(start, sub[4], sub[5])
     rows = await store._rows(
-        """SELECT source,stamp,version,side FROM dw_material
-           WHERE scope=? AND generation=? AND consent=? AND stamp>=? AND stamp<? AND expires>?
-           ORDER BY stamp,source LIMIT 1001""",
-        (scope, generation, sub[6], eligible_start, cutoff, now),
+        """SELECT m.source,m.stamp,m.version,m.side FROM dw_material m
+           WHERE m.scope=? AND m.generation=? AND m.consent=? AND m.stamp<? AND m.expires>?
+             AND (m.stamp>=? OR (m.history=1 AND EXISTS(
+                 SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
+                   AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))
+           ORDER BY m.stamp,m.source LIMIT 1001""",
+        (scope, generation, sub[6], cutoff, now, eligible_start, sub[3]),
     )
     gaps = await store._rows(
         "SELECT stamp FROM dw_gaps WHERE scope=? AND stamp>=? AND stamp<? ORDER BY stamp",
@@ -69,10 +72,12 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
     if policy != 4:
         raise Rejected("provider_consent_changed")
     version = await channel.permitted(scope)
+    history_rows = [item for item in rows if item[1] < eligible_start]
     partial = (
         (old[7] if old else False)
         or cutoff < end
         or eligible_start > start
+        or bool(history_rows)
         or bool(gaps)
         or not covered
     )
@@ -215,9 +220,11 @@ async def available_days(channel, scope, page):
         day = today - timedelta(days=offset)
         start, end = window(sub[7], day)
         records = await channel.bot.store._rows(
-            """SELECT count(*) FROM dw_material WHERE scope=? AND consent=? AND stamp>=? AND stamp<?
-               AND expires>?""",
-            (scope, sub[6], start, end, now),
+            """SELECT count(*) FROM dw_material m WHERE m.scope=? AND m.consent=? AND m.stamp>=?
+               AND m.stamp<? AND m.expires>? AND (m.stamp>=? OR (m.history=1 AND EXISTS(
+                   SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
+                     AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))""",
+            (scope, sub[6], start, end, now, sub[4], sub[3]),
         )
         if records[0][0]:
             result.append({"day": str(day), "count": records[0][0]})

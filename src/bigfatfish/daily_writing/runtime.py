@@ -616,6 +616,7 @@ class DailyRuntime:
         except (ValidationError, ModelUnavailable, ValueError) as error:
             await self.finish(channel, key, "failed", type(error).__name__)
         except Exception as error:
+            print("DW ERR", type(error).__name__, repr(error)[:400], flush=True)
             log.warning("daily_writing_failed", extra={"error_type": type(error).__name__})
             await self.finish(channel, key, "unknown", "internal_error")
 

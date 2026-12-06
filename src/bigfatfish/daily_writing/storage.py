@@ -83,7 +83,7 @@ async def capture_inbound(
             f"""INSERT OR IGNORE INTO dw_material
               SELECT 'u:'||t.id,t.user_scope,t.generation,s.revision,?,t.created,'user',t.payload,
                      t.created+min(?,CASE WHEN t.created>=s.extended_since
-                     THEN s.retention_hours*3600 ELSE min(s.retention_hours,72)*3600 END)
+                     THEN s.retention_hours*3600 ELSE min(s.retention_hours,72)*3600 END),0
               FROM inbound_tasks t JOIN dw_subscriptions s ON s.scope=t.user_scope
               JOIN users u ON u.id=s.scope
               WHERE t.id IN ({slots}) AND s.account=? AND s.peer=? AND s.channel=t.channel
@@ -121,7 +121,7 @@ async def capture_reply(db, part, now, retention, profile_key=None):
     async def save():
         await db.execute(
             """INSERT OR IGNORE INTO dw_material
-               SELECT 'v:'||p.id,c.scope,c.generation,c.consent,c.version,?,'assistant',p.body,?+min(?,CASE WHEN ?>=s.extended_since THEN s.retention_hours*3600 ELSE min(s.retention_hours,72)*3600 END)
+               SELECT 'v:'||p.id,c.scope,c.generation,c.consent,c.version,?,'assistant',p.body,?+min(?,CASE WHEN ?>=s.extended_since THEN s.retention_hours*3600 ELSE min(s.retention_hours,72)*3600 END),0
                FROM outbound_parts p JOIN dw_captures c ON c.anchor=p.task_id
                JOIN dw_subscriptions s ON s.scope=c.scope AND s.revision=c.consent
                JOIN users u ON u.id=c.scope
