@@ -100,3 +100,12 @@ iLink dates: 2026-12-06 · 2 条；12-06 preview count=2 partial=true reason=nul
 - 结果：QQ 12-06 preview `count=324 reason=null`、12-07 `count=50 reason=null`；iLink 12-06 `count=2 reason=null`；报价 CNY 798,624 微单位（约 0.80 元）< 1 元。
 - 生产 release `releases/c1e1346b`；源码 `c1e1346b9a6d219598eaa992f23132d6b90fdc63`；manifest 520 项，SHA-256 `ecfc76ad1999d73ff551555665df42ee0cae170d716f0fd021fe4aa06afa288e`。
 - 未生成文章、未调用创作模型、未发送；`dw_jobs=0`、`dw_usage=0`、自动任务关闭。
+
+## 上下文预算二次修复（2026-12-07 02:35）
+
+- 64k 上限下实测 324 条 bound=**68,515**，仍超限；保守预算约 1.065 CNY，超过 1 元。
+- 将提示内每条消息的时间由完整 ISO 时间戳压缩为 `HH:MM:SS`（日期由目标日确定；DB 仍保留完整原始时间/来源/版本）。
+- 重新实测：bound=**63,007**，预计费用 **993,715 microCNY（0.994 元）**，低于 1 元且未放宽预算。
+- 生产 release `releases/f4bc0c4d`；源码 `f4bc0c4d297563c9a8cc0449258f965e30558da4`；manifest 520 项，SHA-256 `a5c85dd22f70d041e2718780037be9717de89388393e5d8a780a313f920eb832`。
+- 删除 1 条未调用模型的 `skipped/context_over_budget` 任务；QQ 12-06 preview `count=324 reason=null`、12-07 `count=50 reason=null`。12-07 已存在你手动生成的文章，未删除、未重生成。
+- 本次未调用创作模型、未发送、未开启自动任务。
