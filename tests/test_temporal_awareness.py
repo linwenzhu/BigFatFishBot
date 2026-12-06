@@ -1,5 +1,5 @@
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -83,6 +83,16 @@ def test_t06_user_timezone_changes_local_day_and_label():
     assert "2026-12-05 16:30 星期六（America/Los_Angeles）" in los_angeles
     assert "1. 2026-12-06 07:30（今天）" in shanghai
     assert "1. 2026-12-05 15:30（今天）" in los_angeles
+
+
+def test_t06b_dst_transition_uses_the_configured_zone():
+    def utc(hour: int, minute: int) -> int:
+        return int(datetime(2026, 3, 8, hour, minute, tzinfo=timezone.utc).timestamp())
+
+    before = context(utc(9, 59), [], "America/Los_Angeles").block()
+    after = context(utc(10, 1), [], "America/Los_Angeles").block()
+    assert "2026-03-08 01:59 星期日（America/Los_Angeles）" in before
+    assert "2026-03-08 03:01 星期日（America/Los_Angeles）" in after
 
 
 def test_t07_month_boundary():

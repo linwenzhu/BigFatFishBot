@@ -87,6 +87,7 @@ TemporalContext(now, zone, zone_name, turns, last_at, last_source, gap, day_delt
 5. 时间块占用约 0.4–1 KB 字符预算；已从人格上下文中预留。
 6. “上一次对话”是会话记录层信息；若本轮裁剪没有包含最新轮次，仍会显示上次时间，但历史列表只列实际传入轮次。
 7. Linux 部署镜像若缺少系统 tzdata，非默认时区会回退到 UTC+8；macOS 生产不受影响。
+8. `input_limit` 对 SillyTavern 路径也扣除了时间块预留；通常 `max_input_chars` 更小，影响可忽略，但极端大角色的输入上限会比 ST 实际可组装能力更保守。
 6. 真实模型对“跨日接续计划”的自然度仍需作者授权的合成 A/B 或真机观察。
 
 ## 部署方案（未执行）
