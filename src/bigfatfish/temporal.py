@@ -47,11 +47,11 @@ class TemporalContext:
     gap: timedelta | None
     day_delta: int | None
 
-    def reserve_chars(self) -> int:
-        return len(self.block()) + 32
+    def reserve_chars(self, turn_ids: Sequence[int] | None = None) -> int:
+        return len(self.block(turn_ids)) + 32
 
-    def reserve_bytes(self) -> int:
-        return len(self.block().encode("utf-8")) + 64
+    def reserve_bytes(self, turn_ids: Sequence[int] | None = None) -> int:
+        return len(self.block(turn_ids).encode("utf-8")) + 64
 
     def block(self, turn_ids: Sequence[int] | None = None) -> str:
         allowed = None if turn_ids is None else set(turn_ids)
@@ -61,7 +61,7 @@ class TemporalContext:
             f"当前时间：{_stamp(self.now)} {WEEKDAYS[self.now.weekday()]}（{self.zone_name}）"
         )
         if not self.turns:
-            lines.append("上一次对话：无（本次是首次对话）")
+            lines.append("上一次对话：无可用历史（可能是首次对话）")
             lines.append("自然日：无历史可比")
         elif self.last_at is None:
             lines.append("上一次对话：时间未知（不推测日期）")
@@ -87,8 +87,8 @@ class TemporalContext:
                 at = datetime.fromtimestamp(turn.epoch, self.zone)
                 lines.append(f"{index}. {_stamp(at)}（{relative_day(at.date(), self.now.date())}）")
         lines.append(
-            "说明：历史消息里的「今天/明天/后天」等相对日期，以该条消息的本地日期为准；"
-            "现实日期变化不自动推进虚构剧情中的时间、地点或人物位置；"
+            "说明：历史消息里的「今天/明天/后天」等相对日期，以该条消息发生时的日期为准"
+            "（按当前时区设置换算）；现实日期变化不自动推进虚构剧情中的时间、地点或人物位置；"
             "尚未确认结果的计划不当作已经发生。"
         )
         return "\n".join(lines)

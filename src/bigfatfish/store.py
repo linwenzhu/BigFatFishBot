@@ -549,7 +549,7 @@ class Store:
         """
         rows = await self._rows(
             "SELECT t.id,t.question,t.answer,e.created,e.origin_hash "
-            "FROM turns t JOIN conversation_events e ON e.id=t.event_id "
+            "FROM turns t LEFT JOIN conversation_events e ON e.id=t.event_id "
             "WHERE t.user_id=? AND t.persona_id=? ORDER BY t.id DESC LIMIT ?",
             (user, persona_id, limit),
         )
@@ -559,14 +559,15 @@ class Store:
         known = [row[3] for row in rows if row[3] and row[3] > 0]
         if known and any(row[4] for row in rows):
             low = min(known) - 2 * 86400
-            high = max(known) + 120
+            high = max(known) + 2 * 86400
             try:
                 tasks = await self._rows(
                     "SELECT message_key,created FROM inbound_tasks "
                     "WHERE user_scope=? AND created BETWEEN ? AND ?",
                     (user, low, high),
                 )
-            except aiosqlite.Error:
+            except aiosqlite.Error as error:
+                log.debug("history_times_unavailable", extra={"error_type": type(error).__name__})
                 tasks = []
             for key, created in tasks:
                 received[fingerprint(key)] = created

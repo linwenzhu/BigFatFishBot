@@ -5,14 +5,14 @@ from zoneinfo import ZoneInfo
 
 from bigfatfish.bot import Bot
 from bigfatfish.conversation import GenerationRequest, TurnLimits
-from bigfatfish.conversation_budget import used_history
+from bigfatfish.conversation_budget import prepared_data, used_history, within_limit
 from bigfatfish.conversation_context import ConversationContext, snapshot
 from bigfatfish.messages import Message
 from bigfatfish.model import Completion
 from bigfatfish.persona.config import Persona
 from bigfatfish.persona.prompt import PromptBuilder
 from bigfatfish.settings import Settings
-from bigfatfish.sillytavern import skill_legacy
+from bigfatfish.sillytavern import finalize_native, skill_legacy
 from bigfatfish.store import Store, fingerprint
 from bigfatfish.temporal import TurnTime, build_temporal, inject_time_context
 
@@ -54,7 +54,7 @@ def test_t03_yesterday_tomorrow_plan_has_both_message_and_current_date():
     block = context(now, [TurnTime(1, at(2026, 12, 5, 20, 0))]).block([1])
     assert "1. 2026-12-05 20:00（昨天）" in block
     assert "当前时间：2026-12-06 09:00" in block
-    assert "以该条消息的本地日期为准" in block
+    assert "以该条消息发生时的日期为准" in block
 
 
 def test_t04_day_before_yesterday_and_day_after_tomorrow():
@@ -368,7 +368,7 @@ async def test_bot_final_prompt_carries_time_context(tmp_path):
         first = model.calls[-1]
         first_blocks = [row["content"] for row in first if "时间上下文" in row["content"]]
         assert len(first_blocks) == 1
-        assert "本次是首次对话" in first_blocks[0]
+        assert "无可用历史" in first_blocks[0]
 
         await store.db.execute(
             "UPDATE conversation_events SET created=? WHERE user_id=?",
@@ -394,3 +394,98 @@ async def test_bot_final_prompt_carries_time_context(tmp_path):
         assert "上一次对话" in blocks[0]
         assert "昨天" in blocks[0]
         assert final[-1] == {"role": "user", "content": "第二轮"}
+
+
+def native_request(context_rows, *, max_tokens=400):
+    return GenerationRequest(
+        user="u",
+        persona="trim",
+        version=1,
+        turn_id="t",
+        text="当前",
+        events=frozenset(),
+        make_prompt=lambda structured: [],
+        max_tokens=max_tokens,
+        model_options={},
+        narrative=False,
+        plot=False,
+        director=False,
+        purpose="chat",
+        context=context_rows,
+        limits=TurnLimits(2, 80_000, 50_000),
+    )
+
+
+def test_st_effective_limit_reserves_the_final_block():
+    persona = trim_persona()
+    history = [(index, f"问题{index}", f"回答{index}") for index in range(1, 4)]
+    times = [at(2026, 12, 5, 20, 0), at(2026, 12, 6, 9, 0), at(2026, 12, 6, 10, 0)]
+    temporal = context(
+        at(2026, 12, 6, 11, 0),
+        [TurnTime(turn, at) for (turn, _, _), at in zip(history, times, strict=True)],
+    )
+    shaped = snapshot(persona, "当前", history, lambda _: False)
+    base = ConversationContext(
+        persona=shaped,
+        history=tuple(history),
+        memory=(),
+        evidence=(),
+        state_json="{}",
+        prior_tool_dialogue=(),
+        rules="规则",
+        state_instructions="",
+        tool_followup=False,
+        context_tokens=4_000,
+    )
+    with_time = ConversationContext(**{**base.__dict__, "temporal": temporal})
+    request_base = native_request(base)
+    request_time = native_request(with_time)
+    limit_base, _ = prepared_data(request_base, ["卡片"])
+    limit_time, _ = prepared_data(request_time, ["卡片"])
+    assert limit_base - limit_time == temporal.reserve_bytes([1, 2, 3])
+
+    native = [{"role": "system", "content": "卡片"}]
+    for _, question, answer in history:
+        native.extend(
+            [
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": answer},
+            ]
+        )
+    native.append({"role": "user", "content": "当前"})
+    used = used_history(with_time, native, False)
+    final = finalize_native(native, used, with_time, request_time, limit_time)
+    assert any("时间上下文" in row["content"] for row in final)
+    assert final[-1] == {"role": "user", "content": "当前"}
+    assert within_limit(final, request_time, limit_time)
+
+
+def test_skill_fallback_fits_near_budget_with_temporal_block():
+    persona = trim_persona()
+    history = [(index, "问题" * 50, "回答" * 50) for index in range(1, 41)]
+    times = [at(2026, 12, 5, 8, 0) + index * 3600 for index in range(1, 41)]
+    temporal = context(
+        at(2026, 12, 6, 12, 0),
+        [TurnTime(turn, at) for (turn, _, _), at in zip(history, times, strict=True)],
+    )
+    shaped = snapshot(persona, "当前", history, lambda _: False)
+    context_rows = ConversationContext(
+        persona=shaped,
+        history=tuple(history),
+        memory=(),
+        evidence=(),
+        state_json="{}",
+        prior_tool_dialogue=(),
+        rules="规则",
+        state_instructions="",
+        tool_followup=False,
+        temporal=temporal,
+        context_tokens=20_000,
+    )
+    request = native_request(context_rows, max_tokens=1_600)
+    messages, used = skill_legacy(request, False)
+    assert 0 < len(used.history) < len(history)
+    block = temporal.block(used.history)
+    assert any(row["role"] == "system" and row["content"] == block for row in messages)
+    limit, _ = prepared_data(request, [])
+    assert within_limit(messages, request, limit)

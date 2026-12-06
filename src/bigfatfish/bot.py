@@ -693,12 +693,6 @@ class Bot:
             persona_id=persona.id,
         )
         history = [(turn, question, answer) for turn, question, answer, _, _ in records]
-        temporal = build_temporal(
-            time.time(),
-            (await self.store.tool_preferences(user))[1],
-            [TurnTime(turn, at, source) for turn, _, _, at, source in records],
-        )
-        temporal_reserve = temporal.reserve_chars()
         if vault:
             history = [
                 (turn, self.plot.safe(vault, q, committed), self.plot.safe(vault, a, committed))
@@ -849,6 +843,13 @@ class Bot:
             )
         if clues:
             instruction = "\n".join(part for part in (instruction, PLOT_JSON) if part)
+
+        temporal = build_temporal(
+            time.time(),
+            (await self.store.tool_preferences(user))[1],
+            [TurnTime(turn, at, source) for turn, _, _, at, source in records],
+        )
+        temporal_reserve = temporal.reserve_chars([turn for turn, _, _ in history[-keep:]])
 
         combined = "\n".join(part for part in (fixed_instruction, instruction, style_note) if part)
         limit = min(

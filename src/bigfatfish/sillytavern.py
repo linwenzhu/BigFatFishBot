@@ -202,14 +202,31 @@ def skill_legacy(request, structured):
             break
         latest = pair + latest
         ids.append(ident)
-    used_ids = tuple(reversed(ids))
+    while True:
+        used_ids = tuple(reversed(ids))
+        block = context.temporal.block(used_ids) if context.temporal else ""
+        messages = inject_time_context([*base, *latest, *tail], block)
+        if not block or within_limit(messages, request, limit):
+            break
+        if not latest:
+            if context.evidence:
+                raise EvidenceTooLarge()
+            raise ModelUnavailable("Skill fixed context exceeds the turn budget")
+        # Drop the oldest retained pair when the final block still does not fit.
+        latest = latest[2:]
+        ids.pop()
+    return messages, PromptUse(packet.memory, used_ids, packet.tool_expiry)
+
+
+def finalize_native(messages, used_ids, context, request, limit):
+    """Add the temporal system block after native compilation and re-check the budget."""
     block = context.temporal.block(used_ids) if context.temporal else ""
-    messages = inject_time_context([*base, *latest, *tail], block)
-    if block and not within_limit(messages, request, limit):
+    messages = inject_time_context(messages, block)
+    if not within_limit(messages, request, limit):
         if context.evidence:
             raise EvidenceTooLarge()
-        raise ModelUnavailable("Skill fixed context exceeds the turn budget")
-    return messages, PromptUse(packet.memory, used_ids, packet.tool_expiry)
+        raise ModelUnavailable("Final native prompt exceeds the turn budget")
+    return messages
 
 
 class NativeComposeError(ModelUnavailable):
@@ -450,12 +467,7 @@ class SillyTavernRuntime:
             self.failed("mandatory_fields", "MissingPromptFields", request)
             raise NativeComposeError("Native composition dropped a required role field or example")
         used_ids = used_history(context, messages, structured)
-        block = context.temporal.block(used_ids) if context.temporal else ""
-        messages = inject_time_context(messages, block)
-        if not within_limit(messages, request, limit):
-            if context.evidence:
-                raise EvidenceTooLarge()
-            raise ModelUnavailable("Final native prompt exceeds the turn budget")
+        messages = finalize_native(messages, used_ids, context, request, limit)
         self.compose_failures = 0
         self.open_until = 0
         self.last_stage = ""

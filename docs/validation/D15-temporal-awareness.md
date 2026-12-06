@@ -17,7 +17,7 @@ env -i HOME="$HOME" PATH="$PATH" .venv/bin/python -m pytest -q
 
 - Ruff lint：通过。
 - Ruff format：通过。
-- 全量 pytest：**326 passed**（新增 17 项，原有回归全部通过）。
+- 全量 pytest：**328 passed**（新增 19 项，原有回归全部通过）。
 - 本机 shell 设置了 `ALL_PROXY/http_proxy/NO_PROXY`，会让 httpx 在三个与本次无关的测试里解析代理 URL 失败；`env -i` 清除代理后全部通过，基线代码同样受该环境变量影响。
 
 ## 二、T01–T15 对照
@@ -97,7 +97,7 @@ QQ 全部可匹配；微信较早的 19 轮因任务清理/批次差异回退到
 
 ## 六、VERA 提示词候选（未发布）
 
-位置：`maintenance/tasks/vera-temporal/`
+位置：私有工作目录 `maintenance/tasks/vera-temporal/`（未纳入本分支）
 
 - 基线：生产 v12，voice 1219 字。
 - 候选：v13，voice 1415 字；只改 `version` 与 `voice`，其他字段一致，成人段逐字节保留。
@@ -123,7 +123,16 @@ QQ 全部可匹配；微信较早的 19 轮因任务清理/批次差异回退到
 - LaunchAgent 切回 `3614b03` 目录并重启即可；本功能无数据库迁移，不需要回滚数据库。
 - 若已发布 VERA v13，人格回滚 `/persona-admin rollback shen_jianwei 12`。
 
-## 八、未完成 / 风险
+## 八、独立审查后的修复
+
+审查发现 SillyTavern 两条路径只把时间块预算从私有 packet 的 `free` 扣除，没有缩小 `native_limit` / `limit`，长历史时可能在最终注入后抛 `ModelUnavailable`。已修复并补测：
+
+- `prepared_data()` 返回的有效 `limit` 直接减去时间块字节数（按 `context.history` 的实际轮次计算）；Native `maxContext`、fallback 历史试算和最终 `within_limit` 共用该上限。
+- `skill_legacy()` 在极端情况下会从最旧一轮开始丢弃历史并重试，而不是直接失败。
+- 新增 `finalize_native()`，把“编译后注入 + 最终预算复查”变成可测函数；新增 `test_st_effective_limit_reserves_the_final_block` 与 `test_skill_fallback_fits_near_budget_with_temporal_block`，断言有效上限、最终 messages、注入位置、`used.history` 对齐与近预算成功。
+- 同时修正：`inbound_tasks` 窗口改为前后各两天、`history_with_times` 改 `LEFT JOIN`（事件缺失不丢轮次）、`created<=0` 保留“时间未知”、批次时间锚点按实际 origin 写入设计文档、无历史文案改为“无可用历史”。
+
+## 九、未完成 / 风险
 
 - 真实模型逐轮自然度（跨日接续、不机械追问）尚未做付费 A/B；需单独授权。
 - 历史时间按当前用户时区渲染；没有逐消息时区（无迁移）。

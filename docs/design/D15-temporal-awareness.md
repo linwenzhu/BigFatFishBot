@@ -23,7 +23,7 @@
 | 事件记录时间 | `conversation_events.created` | 回合提交、写入 `turns` 的时间（通常在一次生成之后） | 无匹配任务、任务已清理或非统一渠道 |
 | 无 | `None` | 不可信 | `created <= 0`（例如旧库迁移写入 0） |
 
-匹配在 `Store.history_with_times()` 内完成：先取最近 `limit` 个 `turns` 及其 `event_id`，再在事件时间前后两天窗口内查询该用户的 `inbound_tasks`，用 Python 的 `fingerprint(message_key)` 与 `origin_hash` 对齐。批量合并消息使用批次首条消息的接收时间；这仍是可信的“本批到达时间”。
+匹配在 `Store.history_with_times()` 内完成：先取最近 `limit` 个 `turns` 及其 `event_id`，再在事件时间前后两天窗口内查询该用户的 `inbound_tasks`，用 Python 的 `fingerprint(message_key)` 与 `origin_hash` 对齐。批次合并消息使用批次实际 origin 对应任务的接收时间；`bot.py` 取批次最后一条，受 `merge_seconds` 限制（默认 0.65 秒，最大 3 秒），仍是可信的“本批到达时间”。
 
 不修改 `Store.history()` 的三元组接口；新方法只供时间上下文使用。
 
@@ -31,14 +31,13 @@
 
 复用 `tool_preferences.timezone`（`/timezone` 命令维护），默认 `Asia/Shanghai`。使用 `zoneinfo.ZoneInfo` 和带时区的 `datetime`，不读取服务器本地时区。用户配置无效或 tzdata 缺失时回退到 `Asia/Shanghai`（再退到固定 UTC+8），不阻断对话。
 
-历史时间按**当前**用户时区渲染。当前没有逐消息时区字段；用户跨时区修改设置后，旧消息在午夜附近可能显示为另一天。这是已知限制，不在本版新增迁移。
+历史时间按**当前**用户时区渲染。当前没有逐消息时区字段；用户跨时区修改设置后，旧消息在午夜附近可能显示为另一天。因此说明文案写“按当前时区设置换算”，这是已知限制，不在本版新增迁移。
 
 ## 数据结构
 
 ```python
-TurnTime(turn_id, epoch, source)          # source = inbound | event | 无
-TemporalContext(now, zone, zone_name, turns,
-                last_at, last_source, gap, day_delta)
+TurnTime(turn_id, epoch, source)  # source = inbound | event | 无
+TemporalContext(now, zone, zone_name, turns, last_at, last_source, gap, day_delta)
 ```
 
 `TemporalContext.block(turn_ids)` 生成一段纯文本，包含：
@@ -59,9 +58,10 @@ TemporalContext(now, zone, zone_name, turns,
 | SillyTavern Native | `prepared_data` 扣 `reserve_bytes()` | `used_history(context, messages, structured)`（编译后真实保留的轮次） | 编译完成后、最终 system/user 之前 |
 | SillyTavern fallback（`skill_legacy`） | 同上 | 逐轮试算得到并返回的 `used_ids` | 最终 user 之前 |
 
-- 预算预留取**全部已取回历史**的块长度上界（字符/字节分别计算），因此在裁剪后不会溢出。
+- 预算预留取本次**实际可能传入窗口**的块长度上界（Legacy 用 `history[-keep:]`，ST 用 `context.history`，字符/字节分别计算），因此在裁剪后不会溢出。
+- ST 的 `prepared_data()` 直接把有效 `limit` 减去时间块字节数；Native 的 `native_limit`、fallback 的历史试算和最终 `within_limit` 都使用这个有效上限，而不是只在私有 packet 上扣减。
 - `history_inputs` 仍按原逻辑记录，时间块不进入历史、记忆、质量或剧情。
-- ST Native 的 `system` 必填字段检查在注入前完成；注入后重新做 `within_limit` 检查。
+- ST Native 的 `system` 必填字段检查在注入前完成；编译后由 `finalize_native()` 注入并重新做 `within_limit` 检查。
 - 无 `context.temporal` 的旧调用保持原行为（默认 `None`，预留 0）。
 
 ## 为什么能保证“最终消息”正确
@@ -85,6 +85,8 @@ TemporalContext(now, zone, zone_name, turns,
 3. 旧库迁移事件的 `created=0`，显示“时间未知”，不伪造日期。
 4. 批量消息使用首条到达时间。
 5. 时间块占用约 0.4–1 KB 字符预算；已从人格上下文中预留。
+6. “上一次对话”是会话记录层信息；若本轮裁剪没有包含最新轮次，仍会显示上次时间，但历史列表只列实际传入轮次。
+7. Linux 部署镜像若缺少系统 tzdata，非默认时区会回退到 UTC+8；macOS 生产不受影响。
 6. 真实模型对“跨日接续计划”的自然度仍需作者授权的合成 A/B 或真机观察。
 
 ## 部署方案（未执行）

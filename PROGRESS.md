@@ -5,7 +5,7 @@
 - 新增程序生成的时区感知时间上下文：当前时间/星期、用户时区、上一次对话时间与间隔、跨自然日数量、实际传入模型的历史时间。历史相对日期按该条消息的本地日期解释；现实跨日不自动推进虚构剧情，未确认计划不当作已发生。
 - 历史时间优先使用 `inbound_tasks.created`（接收时间），无法匹配时回退 `conversation_events.created`（回合提交时间）；无可靠时间显示“时间未知”。未新增数据库迁移。
 - Legacy、SillyTavern Native、SillyTavern fallback 三条路径均注入最终消息；时间块作为运行时 system 数据，不进入聊天正文、历史、记忆或质量记录，不新增模型调用。
-- 本地 326 项测试通过（新增 T01–T15 共 17 项）；真实 SillyTavern Native 合成编译捕获 36 条最终消息。未部署、未发布 VERA v13。 [设计](docs/design/D15-temporal-awareness.md) · [验证](docs/validation/D15-temporal-awareness.md)
+- 本地 328 项测试通过（新增 T01–T15 共 19 项）；真实 SillyTavern Native 合成编译捕获 36 条最终消息。未部署、未发布 VERA v13。 [设计](docs/design/D15-temporal-awareness.md) · [验证](docs/validation/D15-temporal-awareness.md)
 
 ## D13 收尾与 D14 质量管理（2026-12-03）
 
