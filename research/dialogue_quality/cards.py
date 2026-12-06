@@ -9,7 +9,7 @@ from .cases import Role
 
 ROOT = Path(__file__).resolve().parents[2]
 CARD_FILES = {
-    "vera": ROOT / "characters/vera/shen_jianwei.json",
+    "vera": ROOT / "characters/vera/versions/v6/shen_jianwei.json",
     "taffy": ROOT / "characters/taffy/ace_taffy.json",
 }
 VERA_PEER_MARKERS = re.compile(r"林照晚|照晚|LUMI|晚晚|妹妹|见微姐|姐姐", re.IGNORECASE)

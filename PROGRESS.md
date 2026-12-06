@@ -1,5 +1,30 @@
 # 项目进度
 
+## VERA v11
+
+- 将生产中的 v11 按原字节同步到角色卡。作者仅修改了角色版本号和成年虚构亲密场景的 `voice` 段落。上版 v10 按原文件归档，热加载脚本支持核对两版。
+
+## VERA v10 亲密场景文风
+
+- 调研两个上游并固定源码版本。改写原 `voice` 的成人场景末段和相关动态示例，将明确的场景输入与普通情话、撒娇区分开。
+- 北京时间 2026-12-06 01:05，生产热加载 v10，保留 v9 回退。[调研](docs/research/R12-vera-intimate-scene-style.md) · [差异](docs/design/VERA-v10-scene-style.md) · [对照](docs/validation/VERA-v10-scene-style.md)
+
+## VERA v9 亲密场景表达
+
+- 合并角色卡中重复的边界说明，保留成年虚构场景中的自愿参与和暂停规则。增加沈见微在亲密场景中的主动表达和连续接话示例。
+- 北京时间 2026-12-06 00:35，生产 Core 热加载 v9，保留 v8 归档。QQ 已观察到 v9 生成并获平台受理。[验收](docs/validation/VERA-v9-intimate-voice.md)
+
+## VERA v8 感情与欲望
+
+- 在 v7 私聊口吻上调整恋爱节奏。VERA 可以直接表达好感和主动邀约，对成年 Omega 有明确的性吸引，也会表达发生性关系的意愿。
+- 更新当前角色卡和场景示例，保留 v7 归档。[设计](docs/design/VERA-v8-direct-attraction.md) · [验收](docs/validation/VERA-v8-direct-attraction.md)
+- 北京时间 2026-12-06 00:17，生产 Core 从 v6 热加载 v8。微信与 QQ 均有 v8 生成和平台受理记录，生产保留 v6 回退文件。
+
+## VERA v7 私聊表达
+
+- 照晚撒娇、讨夸和寻求陪伴时，沈见微可以自然地自称「姐姐」，接梗、直接夸或顺口哄一句。固定示例演示简短回应和连续两轮接住讨夸。完整 v6 归档供热回退。
+- 微信与 QQ 共用 v7 候选。发布采用既有 Core 的人格热加载。[设计](docs/design/VERA-v7-warm-voice.md) · [验收](docs/validation/VERA-v7-warm-voice.md)
+
 ## D14-M Kimi K3.1 Pro（2026-12-05）
 
 - 以 `1903297` 为基线，完成官方标准版和第三方显式兼容配置、统一模型管理、预计费用、双端设置持久化及 DeepSeek 回退。角色及原生 Prompt Manager 沿用 D14。

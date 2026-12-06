@@ -19,7 +19,7 @@ FOUND = "星沙七号是隔离测试中已经揭晓的答案"
 
 @pytest.fixture
 def vera():
-    return load_persona((ROOT / NAME).read_bytes(), NAME)
+    return load_persona((ROOT / "versions/v6" / NAME).read_bytes(), NAME)
 
 
 def test_v6_keeps_core_whole_and_sheds_optional_context_first(vera):
@@ -163,7 +163,7 @@ async def test_reload_roundtrip_preserves_plot_memory_and_scope(directories, ver
             director_updates=[("story", "daily", "ongoing", "合成专有剧情进行中")],
         )
         remembered = await bot.memories.rows("a", prior.id)
-        path.write_bytes((ROOT / NAME).read_bytes())
+        path.write_bytes((ROOT / "versions/v6" / NAME).read_bytes())
         assert "重新加载" in await bot.personas.admin_command("reload")
         new = bot.personas.registry.get(vera.id)
         assert new.version == 6 and bot.personas.registry.get("default") == default
@@ -228,6 +228,6 @@ async def test_layout_rejects_hidden_fact_and_invalid_budget(directories, vera):
     async with Store.open(":memory:") as store:
         with pytest.raises(ValueError, match="公开角色配置与作者剧情库冲突"):
             Bot(settings, store, ReplyBackend())
-        path.write_bytes((ROOT / NAME).read_bytes())
+        path.write_bytes((ROOT / "versions/v6" / NAME).read_bytes())
         with pytest.raises(ValueError, match="超出 CONTEXT_CHARS"):
             Bot(settings, store, ReplyBackend())
