@@ -24,6 +24,7 @@ from .pi_runtime import (
     completion_payload,
     pi_messages_to_chat,
 )
+from .provider_transcript import ProviderTranscriptState
 from .providers import FetchRequest, SearchRequest
 from .search_context import (
     FOLLOWUP,
@@ -202,6 +203,12 @@ class EvidenceContext:
     extra_output: int = 0
     model_calls: int = 0
     loop_count: int = 0
+    model_attempted: bool = False
+    tool_attempted: bool = False
+    model_attempt_count: int = 0
+    tool_attempt_count: int = 0
+    authorization_revoked: bool = False
+    fallback: bool = False
     memory_inputs: tuple[int, ...] = ()
     public_query: str = ""
     verified: bool = False
@@ -353,8 +360,10 @@ class AgentRuntime:
         if self.pi_runtime is not None:
             await self.pi_runtime.close()
 
-    async def model_request(self, user, messages, authorized, revision, *, model=None, **options):
-        snapshot = self.budget.snapshot(model)
+    async def model_request(
+        self, user, messages, authorized, revision, *, model=None, snapshot=None, **options
+    ):
+        snapshot = snapshot or self.budget.snapshot(model)
         async with self.model_slots:
             if not await authorized():
                 raise ModelUnavailable("authorization_changed")
@@ -592,7 +601,10 @@ class AgentRuntime:
         )
 
         async def invoke(name, raw):
+            result.tool_attempted = True
+            result.tool_attempt_count += 1
             if not await authorized():
+                result.authorization_revoked = True
                 return Result(error="denied")
             seen = await self.executor.call(registry, ctx, name, raw)
             content_blocked = (
@@ -729,6 +741,10 @@ class AgentRuntime:
             for name in sorted(options)
         ]
         openai_tools = [registry.tools[name].specification() for name in sorted(options)]
+        snapshot = self.budget.snapshot()
+        identity = getattr(snapshot.model, "identity", None)
+        profile_id = getattr(identity, "profile_id", None) or self.settings.model_provider
+        transcript = ProviderTranscriptState(snapshot, profile_id)
         messages = [
             {
                 "role": "system",
@@ -743,28 +759,37 @@ class AgentRuntime:
         ]
 
         async def model_complete(pi_messages, requested_tools, max_tokens):
+            evidence.model_attempted = True
+            evidence.model_attempt_count += 1
             if evidence.model_calls >= self.settings.agent_model_loops:
                 raise PiLimitError("model_calls_limit")
             if not await authorized():
+                evidence.authorization_revoked = True
                 raise PiUnavailable("authorization_changed")
+            wire_messages = transcript.apply(pi_messages_to_chat(pi_messages))
             response = await self.model_request(
                 user,
-                pi_messages_to_chat(pi_messages),
+                wire_messages,
                 authorized,
                 revision,
                 max_tokens=384,
                 purpose="tool_plan",
                 tools=openai_tools,
+                snapshot=snapshot,
             )
+            transcript.record(response)
             evidence.model_calls += 1
             evidence.extra_input += response.prompt_tokens
             evidence.extra_output += response.completion_tokens
             return completion_payload(response, model_name)
 
         async def tool_execute(name: str, arguments: Mapping) -> dict:
+            evidence.tool_attempted = True
+            evidence.tool_attempt_count += 1
             if name not in options:
                 return {"error": "denied"}
             if not await authorized():
+                evidence.authorization_revoked = True
                 return {"error": "authorization_changed"}
             seen = await invoke(name, json.dumps(dict(arguments), ensure_ascii=False))
             return {
@@ -774,16 +799,19 @@ class AgentRuntime:
             }
 
         evidence.planned = True
-        outcome = await self.pi_runtime.plan(
-            run_id=ctx.request_id,
-            messages=messages,
-            tools=tools,
-            model_complete=model_complete,
-            tool_execute=tool_execute,
-            max_model_calls=max(1, self.settings.agent_model_loops),
-            max_tool_calls=max(1, ctx.remaining),
-            max_tokens=384,
-        )
+        try:
+            outcome = await self.pi_runtime.plan(
+                run_id=ctx.request_id,
+                messages=messages,
+                tools=tools,
+                model_complete=model_complete,
+                tool_execute=tool_execute,
+                max_model_calls=max(1, self.settings.agent_model_loops),
+                max_tool_calls=max(1, ctx.remaining),
+                max_tokens=384,
+            )
+        finally:
+            transcript.close()
         evidence.loop_count += outcome.tool_calls
         log.info(
             "pi_plan_complete",
@@ -805,7 +833,6 @@ class AgentRuntime:
         if not options:
             return
         if self.runtime_mode == "pi" and self.pi_runtime is not None and self.pi_runtime.available:
-            before_calls, before_results = evidence.model_calls, len(evidence.results)
             try:
                 outcome = await self.pi_plan(
                     user,
@@ -818,13 +845,33 @@ class AgentRuntime:
                     revision,
                     options,
                 )
-            except (PiUnavailable, PiLimitError) as error:
+            except PiUnavailable as error:
                 log.warning("pi_plan_unavailable", extra={"error_type": type(error).__name__})
-            else:
-                if outcome.status not in {"error", "timeout"} or (
-                    evidence.model_calls > before_calls or len(evidence.results) > before_results
+                if (
+                    evidence.model_attempted
+                    or evidence.tool_attempted
+                    or evidence.authorization_revoked
+                    or not await authorized()
+                    or ctx.remaining <= 0
                 ):
                     return
+                evidence.fallback = True
+                log.info("pi_plan_fallback")
+            except PiLimitError:
+                return
+            else:
+                safe_fallback = (
+                    outcome.status in {"failed", "timeout", "cancelled"}
+                    and not evidence.model_attempted
+                    and not evidence.tool_attempted
+                    and not evidence.results
+                    and not evidence.authorization_revoked
+                    and await authorized()
+                    and ctx.remaining > 0
+                )
+                if not safe_fallback:
+                    return
+                evidence.fallback = True
                 log.info("pi_plan_fallback")
         messages = [
             {
@@ -843,6 +890,8 @@ class AgentRuntime:
             if not ctx.remaining or not await authorized():
                 break
             try:
+                evidence.model_attempted = True
+                evidence.model_attempt_count += 1
                 evidence.model_calls += 1
                 evidence.loop_count += 1
                 response = await self.model_request(

@@ -143,7 +143,8 @@ async def test_agent_runtime_pi_plan_routes_model_and_tools(monkeypatch):
     from bigfatfish.agent.pi_runtime import PiRunResult
     from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
     from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
-    from bigfatfish.model import Completion, ToolCall
+    from bigfatfish.budget import ModelSnapshot
+    from bigfatfish.model import Completion, ModelRates, ToolCall
     from bigfatfish.settings import Settings
 
     agent = object.__new__(AgentRuntime)
@@ -153,7 +154,13 @@ async def test_agent_runtime_pi_plan_routes_model_and_tools(monkeypatch):
         agent_tool_calls=2,
         agent_timeout=10,
     )
-    agent.budget = SimpleNamespace(model=SimpleNamespace(name="test-model"))
+    provider_model = SimpleNamespace(
+        name="test-model", capabilities=SimpleNamespace(function_calling=True)
+    )
+    agent.budget = SimpleNamespace(
+        model=provider_model,
+        snapshot=lambda: ModelSnapshot(provider_model, ModelRates(1, 1)),
+    )
 
     async def fake_model(user, messages, authorized, revision, **options):
         assert messages[-1]["role"] == "user"
@@ -261,7 +268,8 @@ async def test_legacy_and_pi_plan_same_fake_task(tmp_path):
 
     from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
     from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
-    from bigfatfish.model import Completion, ToolCall
+    from bigfatfish.budget import ModelSnapshot
+    from bigfatfish.model import Completion, ModelRates, ToolCall
     from bigfatfish.settings import Settings
 
     settings = Settings(
@@ -274,11 +282,13 @@ async def test_legacy_and_pi_plan_same_fake_task(tmp_path):
     )
     agent = object.__new__(AgentRuntime)
     agent.settings = settings
+    provider_model = SimpleNamespace(
+        name="test-model",
+        capabilities=SimpleNamespace(function_calling=True),
+    )
     agent.budget = SimpleNamespace(
-        model=SimpleNamespace(
-            name="test-model",
-            capabilities=SimpleNamespace(function_calling=True),
-        )
+        model=provider_model,
+        snapshot=lambda: ModelSnapshot(provider_model, ModelRates(1, 1)),
     )
     agent.pi_runtime = PiRuntime(settings)
     agent.runtime_mode = "legacy"
@@ -341,3 +351,127 @@ async def test_legacy_and_pi_plan_same_fake_task(tmp_path):
     assert legacy_results == pi.results.__len__() == 1
     assert outcome.tool_calls == 1
     assert model_calls_legacy == counter["model"] == 2
+
+
+async def test_failed_pi_after_model_attempt_does_not_fallback(tmp_path):
+    from types import SimpleNamespace
+
+    from bigfatfish.agent.pi_runtime import PiRunResult
+    from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
+    from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
+    from bigfatfish.budget import ModelSnapshot
+    from bigfatfish.model import Completion, ModelRates
+    from bigfatfish.settings import Settings
+
+    settings = Settings(_env_file=None, agent_model_loops=2, agent_tool_calls=2, agent_timeout=5)
+    agent = object.__new__(AgentRuntime)
+    agent.settings = settings
+    provider = SimpleNamespace(name="m", capabilities=SimpleNamespace(function_calling=True))
+    agent.budget = SimpleNamespace(
+        model=provider, snapshot=lambda: ModelSnapshot(provider, ModelRates(1, 1))
+    )
+    calls = {"model": 0}
+
+    async def fake_model(user, messages, authorized, revision, **options):
+        calls["model"] += 1
+        return Completion("", 10, 2, model_version="m", finish_reason="stop")
+
+    class FakePi:
+        available = True
+
+        async def plan(self, **kwargs):
+            await kwargs["model_complete"](
+                [{"role": "system", "content": "plan"}, {"role": "user", "content": "2+2"}],
+                kwargs["tools"],
+                32,
+            )
+            return PiRunResult(status="failed", model_attempts=1, tool_attempts=0)
+
+    agent.model_request = fake_model
+    agent.pi_runtime = FakePi()
+    agent.runtime_mode = "pi"
+    evidence = EvidenceContext()
+    registry = Registry(Tool("calculator", "math", CalcArgs, calculate, "numeric"))
+    ctx = Context("u", "p", "r", frozenset({"calculator"}), "Asia/Shanghai", 2)
+    target = SimpleNamespace(kind="calculation_plan", raw="2+2")
+
+    async def invoke(name, raw):
+        seen = Result("4")
+        evidence.results.append((name, seen))
+        return seen
+
+    async def authorized():
+        return True
+
+    await agent.plan("u", target, ctx, registry, evidence, invoke, authorized, 1)
+    assert calls["model"] == 1
+    assert evidence.model_attempted is True
+    assert evidence.fallback is False
+
+
+async def test_pi_unavailable_before_attempt_falls_back(tmp_path):
+    from types import SimpleNamespace
+
+    from bigfatfish.agent.pi_runtime import PiUnavailable
+    from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
+    from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
+    from bigfatfish.budget import ModelSnapshot
+    from bigfatfish.model import Completion, ModelRates
+    from bigfatfish.settings import Settings
+
+    settings = Settings(_env_file=None, agent_model_loops=2, agent_tool_calls=2, agent_timeout=5)
+    agent = object.__new__(AgentRuntime)
+    agent.settings = settings
+    provider = SimpleNamespace(name="m", capabilities=SimpleNamespace(function_calling=True))
+    agent.budget = SimpleNamespace(
+        model=provider, snapshot=lambda: ModelSnapshot(provider, ModelRates(1, 1))
+    )
+    calls = {"model": 0}
+
+    async def fake_model(user, messages, authorized, revision, **options):
+        calls["model"] += 1
+        return Completion("done", 10, 2, model_version="m", finish_reason="stop")
+
+    class FakePi:
+        available = True
+
+        async def plan(self, **kwargs):
+            raise PiUnavailable("startup failed")
+
+    agent.model_request = fake_model
+    agent.pi_runtime = FakePi()
+    agent.runtime_mode = "pi"
+    evidence = EvidenceContext()
+    registry = Registry(Tool("calculator", "math", CalcArgs, calculate, "numeric"))
+    ctx = Context("u", "p", "r", frozenset({"calculator"}), "Asia/Shanghai", 2)
+    target = SimpleNamespace(kind="calculation_plan", raw="2+2")
+
+    async def invoke(name, raw):
+        return Result("4")
+
+    async def authorized():
+        return True
+
+    await agent.plan("u", target, ctx, registry, evidence, invoke, authorized, 1)
+    assert calls["model"] == 1
+    assert evidence.fallback is True
+    assert evidence.model_attempted is True
+
+
+async def test_pi_worker_health_and_cleanup():
+    runtime = PiRuntime(settings())
+    try:
+        info = await runtime.validate()
+        assert info["pi_agent_core_version"] == "1.8.0"
+        status = runtime.status()
+        assert status["initialized"] is True
+        assert status["running"] is True
+        assert status["pid"]
+        assert status["sdk_version"] == "1.8.0"
+        assert status["protocol_version"] == "1.0"
+        assert status["max_concurrent_runs"] == 2
+    finally:
+        await runtime.close()
+    status = runtime.status()
+    assert status["running"] is False
+    assert status["pid"] is None

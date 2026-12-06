@@ -15,6 +15,7 @@ from bigfatfish.agent.bridge import (
     BridgeTimeout,
     PiBridge,
     WorkerExited,
+    _RunContext,
 )
 
 WORKER = Path(__file__).with_name("pi_worker_fixture.py")
@@ -342,3 +343,205 @@ async def test_worker_exit_before_response_is_clear():
             await instance.request("worker.crash", timeout=3)
     finally:
         await instance.close()
+
+
+class BlockedModelHandler:
+    """Model callback that blocks until the run terminates it."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.cancelled = asyncio.Event()
+        self.calls = 0
+        self.run_ids: list[str] = []
+
+    async def __call__(self, params):
+        self.calls += 1
+        self.run_ids.append(str(params["run_id"]))
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+        return {"text": "unreachable"}
+
+
+async def start_blocked_model_run(
+    bridge: PiBridge, run_id: str, timeout: float = 10.0
+) -> tuple[asyncio.Task, BlockedModelHandler, _RunContext]:
+    model = BlockedModelHandler()
+    task = asyncio.create_task(
+        bridge.run_agent(
+            {"run_id": run_id, "mode": "model_tool"},
+            {"model.complete": model, "tool.execute": lambda params: {"ok": True}},
+            timeout=timeout,
+        )
+    )
+    await asyncio.wait_for(model.started.wait(), 3)
+    context = bridge._runs[run_id]
+    assert context.state == "active"
+    assert context.callback_tasks
+    return task, model, context
+
+
+async def assert_late_callbacks_rejected(bridge: PiBridge, run_id: str) -> None:
+    """A late model/tool callback for a dead run is rejected, not executed."""
+
+    late = await bridge.request("agent.run", {"run_id": run_id, "mode": "model_tool"}, timeout=3)
+    errors = [item["error"] for item in late["results"]]
+    assert len(errors) == 2
+    for error in errors:
+        assert error is not None
+        assert error["code"] == -32602
+        assert "not active" in error["message"]
+
+
+async def test_user_cancel_terminates_run_and_rejects_late_callbacks(bridge: PiBridge):
+    run_id = "run-cancel-lifecycle"
+    task, model, context = await start_blocked_model_run(bridge, run_id)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert model.cancelled.is_set()
+    assert model.calls == 1
+    assert context.state == "closed"
+    assert context.callback_tasks == set()
+    assert run_id not in bridge._runs
+
+    await assert_late_callbacks_rejected(bridge, run_id)
+    assert model.calls == 1
+    assert bridge.running is True
+
+    # A concurrent run keeps its own callbacks and completes normally.
+    other_calls: list[str] = []
+
+    async def other_model(params):
+        other_calls.append(str(params["run_id"]))
+        return {"text": "other"}
+
+    other = await bridge.run_agent(
+        {"run_id": "run-cancel-other", "mode": "model_tool"},
+        {"model.complete": other_model, "tool.execute": lambda params: {"ok": True}},
+        timeout=3,
+    )
+    assert other["run_id"] == "run-cancel-other"
+    assert other["text"] == "done"
+    assert other_calls == ["run-cancel-other"]
+
+
+async def test_python_request_timeout_terminates_run(bridge: PiBridge):
+    run_id = "run-python-timeout"
+    task, model, context = await start_blocked_model_run(bridge, run_id, timeout=0.5)
+
+    with pytest.raises(BridgeTimeout):
+        await task
+
+    assert model.cancelled.is_set()
+    assert model.calls == 1
+    assert context.state == "closed"
+    assert context.callback_tasks == set()
+    assert run_id not in bridge._runs
+    assert bridge.running is True
+    assert bridge.status().pending == 0
+
+    await assert_late_callbacks_rejected(bridge, run_id)
+    assert model.calls == 1
+    assert (await bridge.request("echo", {"value": "after-timeout"}))["value"] == ("after-timeout")
+
+
+async def test_worker_side_cancel_settles_run_and_rejects_late_callbacks(bridge: PiBridge):
+    run_id = "run-worker-cancel"
+    started = asyncio.Event()
+
+    def on_event(event):
+        if event.get("event") == "started":
+            started.set()
+
+    task = asyncio.create_task(
+        bridge.run_agent(
+            {"run_id": run_id, "mode": "wait_cancel"}, {}, timeout=5, on_event=on_event
+        )
+    )
+    await asyncio.wait_for(started.wait(), 3)
+    context = bridge._runs[run_id]
+    assert context.state == "active"
+
+    # Model a worker-originated timeout/cancel decision: the worker is told to
+    # stop and settles agent.run as cancelled (the fake worker's wait_cancel
+    # behaviour), while the bridge closes the local run.
+    await bridge._terminate_run(run_id, "worker timeout")
+    result = await task
+
+    assert result["run_id"] == run_id
+    assert result["cancelled"] is True
+    assert context.state == "closed"
+    assert context.callback_tasks == set()
+    assert run_id not in bridge._runs
+    assert bridge.running is True
+
+    await assert_late_callbacks_rejected(bridge, run_id)
+    assert (await bridge.request("echo", {"value": "after-cancel"}))["value"] == ("after-cancel")
+
+
+async def test_worker_crash_terminates_run_and_cancels_callbacks():
+    instance = make_bridge()
+    await instance.start()
+    try:
+        run_id = "run-worker-crash"
+        task, model, context = await start_blocked_model_run(instance, run_id)
+
+        with pytest.raises(BridgeError):
+            await instance.request("worker.crash", timeout=3)
+        with pytest.raises(WorkerExited):
+            await task
+
+        assert model.cancelled.is_set()
+        assert context.state == "closed"
+        assert context.callback_tasks == set()
+        assert run_id not in instance._runs
+        await wait_until(lambda: not instance.status().running)
+
+        # The crash is not retried; a later request lazily restarts the worker.
+        assert (await instance.request("echo", {"value": "after-crash"}))["value"] == (
+            "after-crash"
+        )
+        assert instance.status().restarts == 1
+    finally:
+        await instance.close()
+
+
+async def test_close_terminates_all_runs_and_cancels_callbacks():
+    instance = make_bridge()
+    await instance.start()
+    run_id = "run-bridge-close"
+    task, model, context = await start_blocked_model_run(instance, run_id)
+
+    await instance.close()
+    with pytest.raises(BridgeError):
+        await task
+
+    assert model.cancelled.is_set()
+    assert context.state == "closed"
+    assert context.callback_tasks == set()
+    assert run_id not in instance._runs
+    assert instance.running is False
+    assert instance.status().closed is True
+    with pytest.raises(BridgeError):
+        await instance.request("echo", {"value": "closed"})
+
+
+async def test_callback_rejection_checks_run_state_and_deadline():
+    bridge = make_bridge()
+    loop = asyncio.get_running_loop()
+    active = _RunContext()
+    assert bridge._callback_rejection("model.complete", "run-a", active) is None
+    assert "requires a run_id" in bridge._callback_rejection("model.complete", None, active)
+
+    active.state = "cancelling"
+    assert "not active" in bridge._callback_rejection("model.complete", "run-a", active)
+    assert "not active" in bridge._callback_rejection("model.complete", "run-a", None)
+
+    expired = _RunContext(deadline=loop.time() - 1)
+    assert "deadline exceeded" in bridge._callback_rejection("model.complete", "run-a", expired)

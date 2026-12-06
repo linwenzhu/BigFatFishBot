@@ -20,9 +20,10 @@ Host -> worker requests
                            ``run_id``, the conversation input, and model or
                            tool configuration.  Only the matching
                            ``agent.run`` response carries the final result.
-    ``agent.cancel``       *notification*, not a request, sent when the
-                           caller cancels ``run_agent``.  Params include the
-                           ``run_id``.
+    ``agent.cancel``       *notification*, not a request, sent when a run is
+                           terminated (caller cancellation, timeout, worker
+                           timeout/cancel, worker crash, or bridge close).
+                           Params include the ``run_id``.
 
 Worker -> host requests (answered concurrently by the bridge)
     ``model.complete``     params include ``run_id`` and the model request.
@@ -30,11 +31,28 @@ Worker -> host requests (answered concurrently by the bridge)
     ``tool.execute``       params include ``run_id`` and the tool request.
                            The caller's handler returns the tool result.
 
+    Both methods are run-scoped: they are answered with JSON-RPC ``-32602``
+    when the ``run_id`` is unknown, the run is no longer active, or the run's
+    deadline (a monotonic instant derived from its timeout) has passed.  A
+    rejected callback never invokes the caller's handler.
+
 Worker -> host notifications
     ``agent.event``        progress/log/stream item for ``agent.run``.  Params
                            include ``run_id`` and worker-defined event data.
                            Events are informational; they never terminate the
                            run.
+
+Run lifecycle
+    Each ``run_agent`` call owns a private context: its handler map, event
+    hook, state (``active``/``cancelling``/``closed``), in-flight callback
+    tasks and absolute monotonic deadline.  Callback requests are refused once
+    the run leaves the ``active`` state.  User cancellation, Python request
+    timeout, worker-reported timeout/cancel, worker errors and crashes, and
+    ``close()`` all converge on one internal ``_terminate_run`` helper that
+    stops admission, best-effort notifies the worker, cancels every registered
+    in-flight callback task, and drops the context.  Runs are isolated:
+    terminating one run never cancels another run's callbacks.  Once a run is
+    terminated the bridge neither retries it nor refunds any model budget.
 
 IDs are bridge-generated integers for host requests and worker-generated
 integers or strings for worker requests.  A response resolves exactly one
@@ -102,6 +120,8 @@ MAX_STDERR_BYTES = 8192
 DEFAULT_TIMEOUT = 60.0
 _METHOD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _ALLOWED_ENV = ("PATH", "HOME", "LANG", "TMPDIR")
+_RUN_CALLBACK_METHODS = frozenset({"model.complete", "tool.execute"})
+_WORKER_TERMINAL_STATUSES = frozenset({"timeout", "cancelled"})
 
 StrPath = str | os.PathLike[str]
 WorkerHandler = Callable[[Mapping[str, Any]], Any]
@@ -158,10 +178,34 @@ class BridgeStatus:
     stderr_tail: str = ""
 
 
+RunState = Literal["active", "cancelling", "closed"]
+
+
 @dataclass(slots=True)
 class _RunContext:
     handlers: Mapping[str, WorkerHandler] = field(default_factory=dict)
     on_event: EventHandler | None = None
+    state: RunState = "active"
+    callback_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    deadline: float | None = None
+
+
+def _worker_terminal_reason(result: object) -> str | None:
+    """Return the worker-reported terminal state of a settled run, if any.
+
+    The Pi worker reports its own run timeout/cancellation as a normal
+    ``agent.run`` result (``status`` = ``timeout``/``cancelled``).  The test
+    fixture settles a worker-cancelled run with ``{"cancelled": true}``.
+    Either shape means the worker no longer needs callbacks for that run.
+    """
+    if not isinstance(result, Mapping):
+        return None
+    status = result.get("status")
+    if isinstance(status, str) and status in _WORKER_TERMINAL_STATUSES:
+        return status
+    if result.get("cancelled") is True:
+        return "cancelled"
+    return None
 
 
 def _validate_method(method: object) -> str:
@@ -362,6 +406,9 @@ class PiBridge:
         self._expected_exit = True
         self._fail_pending("worker restarting")
         await self._shutdown(graceful=True)
+        # No worker is alive now, so this only cancels and drops leftover run
+        # callbacks; it never sends agent.cancel to the replacement worker.
+        await self._terminate_all_runs("worker restarting")
         self._closed = False
         await self._spawn()
         self._restarts += 1
@@ -370,6 +417,7 @@ class PiBridge:
         """Stop the worker and fail all pending requests.  Idempotent."""
         self._closed = True
         self._expected_exit = True
+        await self._terminate_all_runs("bridge closed")
         self._fail_pending("bridge closed")
         current = asyncio.current_task()
         tasks = [task for task in self._tasks if task is not current]
@@ -643,6 +691,7 @@ class PiBridge:
                     code = process.returncode
                     message = f"worker exited unexpectedly (code {code})"
                     self._last_error = message
+                    await self._terminate_all_runs(message)
                     self._fail_pending(message, exc_type=WorkerExited)
 
     async def _dispatch_line(self, raw: bytes) -> bool:
@@ -774,10 +823,22 @@ class PiBridge:
         if params is None:
             await self._reply_error(request_id, -32602, "params must be an object")
             return
+        run_id = params.get("run_id")
+        context = self._runs.get(run_id) if isinstance(run_id, str) else None
+        is_callback = method in _RUN_CALLBACK_METHODS
+        if is_callback:
+            rejection = self._callback_rejection(method, run_id, context)
+            if rejection is not None:
+                await self._reply_error(request_id, -32602, rejection)
+                return
         handler = self._resolve_handler(method, params)
         if handler is None:
             await self._reply_error(request_id, -32601, f"method not found: {method}")
             return
+        task = asyncio.current_task() if is_callback else None
+        tracked = context if task is not None else None
+        if tracked is not None:
+            tracked.callback_tasks.add(task)
         try:
             result = handler(method, params)
             if inspect.isawaitable(result):
@@ -791,7 +852,26 @@ class PiBridge:
                 f"handler failed for {method!r}: {type(exc).__name__}: {exc}",
             )
             return
+        finally:
+            if tracked is not None and task is not None:
+                tracked.callback_tasks.discard(task)
         await self._reply_result(request_id, result)
+
+    def _callback_rejection(
+        self,
+        method: str,
+        run_id: object,
+        context: _RunContext | None,
+    ) -> str | None:
+        """Why a run-scoped callback request must not execute, or ``None``."""
+        if not isinstance(run_id, str) or not run_id:
+            return f"{method} requires a run_id"
+        if context is None or context.state != "active":
+            return f"run is not active: {run_id!r}"
+        deadline = context.deadline
+        if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+            return f"run deadline exceeded: {run_id!r}"
+        return None
 
     def _resolve_handler(
         self, method: str, params: Mapping[str, Any]
@@ -835,6 +915,7 @@ class PiBridge:
     async def _protocol_failure(self, message: str) -> None:
         self._last_error = message
         self._expected_exit = True
+        await self._terminate_all_runs(message)
         self._fail_pending(message, exc_type=BridgeProtocolError)
         process = self._process
         if process is not None:
@@ -867,8 +948,11 @@ class PiBridge:
         ``tool.execute``) to callables that receive the params mapping.  A
         handler sees the ``run_id`` the bridge assigned.  ``on_event`` is
         called for each ``agent.event`` notification carrying that run id.
-        Cancelling the returned coroutine sends an ``agent.cancel``
-        notification and cancels the local wait.
+        Cancelling the returned coroutine, a request timeout, a worker error or
+        crash, and a worker-reported timeout/cancel all terminate the run:
+        ``agent.cancel`` is sent best-effort, in-flight model/tool handler
+        tasks are cancelled, and the run context is closed.  No retry is
+        attempted and an already rejected run never executes a handler.
         """
         run_params = _validate_params(params)
         run_id_value = run_params.get("run_id")
@@ -887,27 +971,74 @@ class PiBridge:
             _validate_method(method)
             if not callable(handler):
                 raise BridgeError(f"handler for {method!r} is not callable")
-        self._runs[run_id] = _RunContext(dict(handlers or {}), on_event)
+        effective_timeout = self._timeout if timeout is None else _validate_timeout(timeout)
+        loop = asyncio.get_running_loop()
+        self._runs[run_id] = _RunContext(
+            handlers=dict(handlers or {}),
+            on_event=on_event,
+            deadline=None if effective_timeout is None else loop.time() + effective_timeout,
+        )
         try:
-            return await self.request("agent.run", run_params, timeout=timeout)
+            result = await self.request("agent.run", run_params, timeout=timeout)
         except asyncio.CancelledError:
-            await self._cancel_run(run_id)
+            await self._terminate_run(run_id, "cancelled")
             raise
+        except BridgeTimeout:
+            await self._terminate_run(run_id, "timeout")
+            raise
+        except BridgeError:
+            await self._terminate_run(run_id, "worker failure")
+            raise
+        else:
+            settled = _worker_terminal_reason(result)
+            if settled is not None:
+                # The worker already gave up on this run; make sure no local
+                # model/tool callback keeps running for it.
+                await self._terminate_run(run_id, settled)
+            return result
         finally:
             self._runs.pop(run_id, None)
 
-    async def _cancel_run(self, run_id: str) -> None:
-        if not self.running:
+    async def _terminate_run(self, run_id: str, reason: str) -> None:
+        """Close one run: reject callbacks, notify the worker, cancel handlers.
+
+        ``reason`` describes the trigger for callers/readers; it does not
+        change the wire payload of ``agent.cancel``.  Safe to call more than
+        once and from a callback task of another run.
+        """
+        context = self._runs.get(run_id)
+        if context is None or context.state == "closed":
             return
-        cancel = asyncio.create_task(
-            self.notify("agent.cancel", {"run_id": run_id}),
-            name=f"pi-bridge-cancel-{run_id}",
-        )
+        if context.state == "active":
+            context.state = "cancelling"
+            if self.running:
+                # Fire-and-forget: a dead or slow worker must never block
+                # termination, and the notification is best-effort only.
+                self._track(self._cancel_notification(run_id))
+        current = asyncio.current_task()
+        pending = [
+            task for task in context.callback_tasks if task is not current and not task.done()
+        ]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        context.callback_tasks.clear()
+        context.state = "closed"
+        self._runs.pop(run_id, None)
+
+    async def _terminate_all_runs(self, reason: str) -> None:
+        for run_id in list(self._runs):
+            await self._terminate_run(run_id, reason)
+
+    async def _cancel_notification(self, run_id: str) -> None:
         try:
-            await asyncio.shield(cancel)
-        except (BridgeError, asyncio.CancelledError):
-            cancel.cancel()
-            await asyncio.gather(cancel, return_exceptions=True)
+            await self.notify("agent.cancel", {"run_id": run_id})
+        except asyncio.CancelledError:
+            raise
+        except BridgeError:
+            # The worker may already be gone; cancellation is best-effort.
+            return
 
     # ------------------------------------------------------------------
     # Background task bookkeeping

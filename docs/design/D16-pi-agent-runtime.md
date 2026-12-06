@@ -98,3 +98,13 @@ web/src/RuntimePanel.vue     # 管理台
 - Pi 代码/依赖默认不启用；生产配置需显式 `PI_RUNTIME_ENABLED`/脚本路径。
 - 回退：管理台切回 Legacy，或恢复 `agent-runtime.json`；无需改数据库。
 - 不自动发布、不自动启用 Pi。
+
+## R1–R7 落地补充
+
+- **生命周期**：`_RunContext` 持有 run 状态、回调任务和单调 deadline；统一 `_terminate_run` 处理用户取消、Python/Worker 超时、Worker 崩溃和 Bridge/Core 关闭。终止后迟到回调拒绝，不重试、不退款。
+- **状态**：Python 与 Worker 统一 `completed|failed|timeout|cancelled`；模型/工具 attempt 在调用前计数。Legacy fallback 只在未 attempt、无证据、授权有效且仍有剩余额度时允许。
+- **Provider transcript**：每轮冻结 ModelSnapshot/profile/adapter/capabilities/rates；仅从可信 Completion 捕获 Kimi `tool_reasoning`，按已验证 tool_call_id 恢复为 `reasoning_content`；不持久化、不进入日志/UI。
+- **RuntimeControl**：两渠道共享 `agent-runtime.json`，稳定排序获取 gate，检查空闲，Pi 先完成 initialize/health/版本/能力校验，写文件成功后再更新内存；admin 复用现有确认/审计。
+- **Worker 资源**：健康状态暴露 SDK/协议/PID/active/max/restarts/error；`PI_MAX_CONCURRENT_RUNS` 通过受限环境变量传至每个 Worker；Core 关闭两个 Worker。
+- **管理台**：configured vs effective、fallback、Worker 健康、指标、费用（仅可信来源）、事件轨迹、刷新和重新登录；只渲染安全元数据。
+- **真实链路**：新增真实 Node Worker + Fake Provider + Core Bot/Executor/Engine 的集成测试；普通闲聊和确定性工具不启动 Worker。

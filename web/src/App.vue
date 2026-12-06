@@ -14,7 +14,8 @@ const nav = [
 ]
 const titles: Record<string, string> = {
   overview: '运行总览', channels: '渠道管理', users: '用户管理', personas: '人格管理',
-  tasks: '消息任务', usage: '费用与记忆', models: '模型配置', quality: '质量管理', events: '操作日志',
+  tasks: '消息任务', usage: '费用与记忆', models: '模型配置', runtime: 'Agent Runtime',
+  quality: '质量管理', events: '操作日志',
 }
 const channels: Record<string, string> = { qq: 'QQ', ilink: '微信 iLink', unknown: '未标记' }
 const states: Record<string, string> = {
@@ -125,6 +126,13 @@ async function logout() {
   try { await request('logout', {}) } catch { /* local logout still hides the dashboard */ }
   ready.value = false
   await router.replace('/login')
+}
+
+function unauthorized() {
+  ready.value = false
+  error.value = ''
+  password.value = ''
+  void router.replace('/login')
 }
 
 async function operation(action: string, user = '', persona = '', version?: number, task = '', channel?: string) {
@@ -292,7 +300,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
       <button class="exit" @click="logout">退出登录</button>
     </aside>
     <main class="workspace" v-loading="loading">
-      <header><div><h1>{{ titles[page] }}</h1></div><el-button @click="load">刷新</el-button></header>
+      <header><div><h1>{{ titles[page] }}</h1></div><el-button v-if="page !== 'runtime'" @click="load">刷新</el-button></header>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <template v-if="page === 'overview' && overview">
         <section class="status-grid">
@@ -509,7 +517,7 @@ watch([channelFilter, stateFilter], () => { userOffset.value = 0; void load() })
         </el-table>
       </section>
       <ModelPanel v-if="page === 'models'" />
-      <RuntimePanel v-if="page === 'runtime'" />
+      <RuntimePanel v-if="page === 'runtime'" @unauthorized="unauthorized" />
       <QualityPanel v-if="page === 'quality'" />
       <section v-if="page === 'events'" class="sheet details">
         <el-table :data="events" empty-text="暂无管理事件">

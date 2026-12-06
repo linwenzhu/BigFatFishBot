@@ -75,3 +75,52 @@ small, .metric span { color: var(--muted); }
 .runtime-card h3 { margin: 0 0 4px; }
 .runtime-card p { margin: 0; }
 .runtime-card .muted { color: var(--muted); }
+
+.runtime-head-main { min-width: 0; }
+.runtime-pairs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; color: var(--muted); font-size: .85rem; }
+.runtime-pairs strong { color: var(--ink); margin-left: 6px; font-weight: 650; }
+.runtime-pairs-inline { margin-top: 12px; }
+.runtime-refreshed { color: var(--muted); font-size: 11px; align-self: center; }
+.runtime-loading { padding: 26px; text-align: center; color: var(--muted); }
+.runtime-tag { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: #f6f9fc; color: var(--muted); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.runtime-tag.pi { border-color: #9ed5c8; background: #e8f7f2; color: #186b5b; }
+.runtime-tag.legacy { border-color: #c9d6e2; background: #eef3f8; color: #3f566d; }
+.runtime-tag.warn { border-color: #e8c98d; background: #fdf6e6; color: #8a5a0a; }
+.runtime-tag.ok { border-color: #a6d8c5; background: #eaf7f0; color: #1d6b4f; }
+.runtime-tag.bad { border-color: #e8b4b4; background: #fdeeee; color: #9a2f2f; }
+.runtime-tag.warn + .runtime-tag { margin-left: 5px; }
+.runtime-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.runtime-card-head h3 { margin: 0; }
+.runtime-fallback { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 2px 0 0; padding: 9px 11px; border-radius: 8px; background: #fdf7e8; color: #7a5a1d; font-size: 12px; }
+.runtime-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px 18px; margin: 2px 0 0; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.runtime-facts div { display: grid; gap: 3px; min-width: 0; }
+.runtime-facts dt { color: var(--muted); font-size: 11px; }
+.runtime-facts dd { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.runtime-note { margin: 0; color: var(--muted); font-size: 12px; }
+.runtime-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; }
+.runtime-stat { padding: 10px 12px; border-radius: 9px; background: #f6f9fc; border: 1px solid #edf2f7; display: grid; gap: 5px; }
+.runtime-stat small { font-size: 11px; }
+.runtime-stat strong { font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.runtime-runs { display: grid; gap: 9px; }
+.runtime-runs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.runtime-runs-head h4 { margin: 0; font-size: 14px; }
+.runtime-run-list { display: grid; gap: 8px; }
+.runtime-run { border: 1px solid var(--border); border-radius: 9px; background: #fff; }
+.runtime-run[open] { border-color: #c8d9e8; }
+.runtime-run summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 7px 9px; padding: 10px 12px; }
+.runtime-run summary::-webkit-details-marker { display: none; }
+.runtime-run summary::after { content: '▸'; margin-left: auto; color: var(--muted); font-size: 12px; }
+.runtime-run[open] summary::after { content: '▾'; }
+.runtime-run-title { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.runtime-run-meta { display: flex; flex-wrap: wrap; gap: 3px 12px; width: 100%; color: var(--muted); font-size: 11px; }
+.trace-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 5px; }
+.trace-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 9px; border-radius: 7px; background: #f4f8fb; color: var(--muted); font-size: 11px; }
+.trace-type { color: var(--ink); font-weight: 650; }
+.trace-error { color: #9a2f2f; }
+.runtime-empty { margin: 0; color: var(--muted); font-size: 12px; padding: 6px 0 2px; }
+.trace { padding: 9px 12px 11px; background: #fbfcfe; }
+.trace-note { margin: 0; color: var(--muted); font-size: 11px; }
+@media (max-width: 760px) {
+  .runtime-head { flex-direction: column; }
+  .runtime-actions { width: 100%; }
+}

@@ -33,8 +33,8 @@
 
 | 项 | 结果 |
 |---|---|
-| Python 全量 | **404 passed, 2 skipped** |
-| Pi Bridge 专项 | **22 passed** |
+| Python 全量 | **453 passed, 2 skipped** |
+| Pi Bridge 专项 | **28 passed** |
 | Pi Worker 专项 | **20 passed** |
 | Worker TypeScript | `tsc --noEmit` 通过 |
 | Web | Vite build 通过（RuntimePanel 2.98 kB） |
@@ -44,6 +44,53 @@
 Pi Worker 覆盖：单次文本、一次工具、连续两次工具、工具结果回传、工具错误/未知工具、模型错误、length、初始 toolResult、并发 run、超时、取消、模型/工具次数上限、无 API Key 启动/健康、非法方法/参数、重复 run_id/shutdown。
 
 Bridge 覆盖：并发 model/tool 请求、事件、超时/迟到响应、Worker 崩溃/重启、取消、非法/超大/非对象消息、环境变量隔离、stderr、启动失败。
+
+## R1–R7 修复验收
+
+### R1 运行生命周期
+
+- Bridge `_RunContext` 增加 active/cancelling/closed、callback_tasks、monotonic deadline；Worker 请求先验 run/状态/deadline，回调登记并在 finally 移除。
+- 统一 `_terminate_run`：取消回调、通知 Worker、等待退出、关闭并从 run 表删除；用户取消、Python/Worker 超时、Worker 崩溃、Bridge/Core close 均走同一路径。
+- 新增 6 项 lifecycle 测试（blocked handler 取消、迟到回调拒绝、并发 run 隔离、超时、Worker 崩溃、close），Bridge 共 28 passed。
+- 不返还 ModelBudget 预留、不重发模型请求。
+
+### R2 状态与防重复
+
+- Python/TS 统一 `completed|failed|timeout|cancelled`；Python `PiRunStatus` 和 `PiRunResult` 记录 model/tool attempts、tokens、stop reason。
+- 模型/工具 attempt 在调用前更新；Legacy fallback 仅在未 attempt、无证据、授权有效、仍有剩余时间/工具额度且 Worker 不可用/启动失败时发生。
+- 已发生模型/工具调用后不重跑 Legacy；不重复获得完整额度。新增 fallback 与 attempt 测试。
+- 原有成功次数和 Token 统计保留。
+
+### R3 供应商工具消息
+
+- 新增 `ProviderTranscriptState`：每轮冻结 ModelSnapshot/profile/adapter/capabilities/rates；只从可信 Completion 记录 tool_reasoning；按已验证 tool_call_id 恢复；Kimi 的 `reasoning_content` 仅在下一轮 assistant tool call 中恢复。
+- 不在 SQLite、质量语料、日志、管理台或 Pi 状态中保存 reasoning；任务结束/失败/超时/取消关闭清理。
+- 校验 tool call id/name/arguments/重复 ID/model identity/capability；不静默替换。
+- 20 项 MockTransport/fake 测试覆盖 DeepSeek、Kimi、Mistral、AIHubMix-compatible、非法 ID/参数/能力/模型身份/清理。
+
+### R4 Runtime 切换
+
+- 新增 `RuntimeControl`：两渠道统一文件、稳定排序获取 gate、检查 accepting/jobs/inflight/workers、Pi 全渠道 `validate()`/health/协议/SDK/能力、先原子写文件后更新内存、失败保持旧状态。
+- admin 已改为调用 RuntimeControl；GET `/runtime` 返回 configured/effective/fallback 与每渠道状态；保留 CSRF/确认/审计。
+- 19 项控制测试 + admin 切换/拒绝测试；Core 重启读取统一文件；Legacy 回退。
+
+### R5 Worker 健康与资源
+
+- `PiRuntime.status()` 暴露 SDK/协议/PID/initialized/health/active runs/max concurrency/restarts/last error；`validate()` 完成 initialize+health。
+- `PI_MAX_CONCURRENT_RUNS` 通过受限 `PI_WORKER_MAX_ACTIVE_RUNS` 传给每个 Worker；QQ/微信各一个 Worker；Core 模型信号量和预算仍限制总资源。
+- Core close 调用 AgentRuntime.close，关闭两个 Worker；测试验证 close 后无 PID。
+
+### R6 管理台
+
+- RuntimePanel 展示 configured/effective、fallback、SDK/Worker 健康、活跃/上限、模型/工具次数、输入/输出 Token、可信可用费用、耗时、stop reason、逐运行事件轨迹；手动刷新；401 重新登录。
+- 事件轨迹仅安全元数据；Playwright `runtime.spec.ts` **4 passed**（切换确认/取消、失败 409、回退、401、脱敏字段、刷新）。
+- 真实后端字段为 `services.<channel>.pi/worker/recent`；UI 做兼容归一化。浏览器测试使用 mock API，未做真实登录后点击。
+
+### R7 真实集成链路
+
+- 新增 `tests/test_pi_integration.py`：真实 Node Pi Worker + `CoreService→Bot→AgentRuntime→ModelBudget→Fake Model→Executor→EvidenceContext→Legacy ConversationEngine`；普通闲聊和确定性时间工具不启动 Worker，复杂 calculation_plan 启动 Pi 并完成最终回复。
+- 现有全量继续覆盖双渠道、授权、预算、SillyTavern Native/fallback、三人格、无重复发送。
+- 未逐一执行任务书 13 项真实 Provider/网页/手机场景；真实付费对照需另行批准。
 
 ## 30 项验收映射
 

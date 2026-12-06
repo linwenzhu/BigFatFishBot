@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import hmac
-import json
 import math
 import secrets
 import time
@@ -17,7 +16,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
 from ..conversation import EngineProfile
-from ..files import atomic_write
 from ..persona.config import DeliveryStyle
 from ..persona.registry import MAX_CONFIG_BYTES, load_persona
 from ..persona.style import delivery_overrides, save_delivery_override
@@ -33,6 +31,7 @@ from .admin_auth import (
 )
 from .admin_quality import AdminQuality
 from .directory import CoreDirectory
+from .runtime_control import RuntimeControl, RuntimeControlError
 
 COOKIE = "bff_admin"
 Action = Literal[
@@ -112,6 +111,14 @@ def install_admin(
         credentials = None
     key_bytes = key.encode() or (credentials.secret if credentials else b"bff-admin")
     sessions = AdminSessions(sessions_path(auth_file))
+    runtime_control = RuntimeControl(
+        directory,
+        bot.settings.data_dir / "agent-runtime.json",
+        legacy_paths=[
+            item.bot.settings.data_dir / "agent-runtime.json"
+            for item in directory.services.values()
+        ],
+    )
     challenges: dict[str, tuple[float, str, str]] = {}
     attempts: deque[float] = deque()
     sources: dict[str, deque[float]] = {}
@@ -206,14 +213,8 @@ def install_admin(
     @route.get("/runtime", dependencies=[Depends(session)])
     async def runtime(response: Response):
         response.headers["Cache-Control"] = "no-store"
-        primary = directory.primary.bot.agent
-        return {
-            "active": primary.runtime_mode,
-            "legacy": True,
-            "services": {
-                name: item.bot.agent.runtime_status() for name, item in directory.services.items()
-            },
-        }
+        snapshot = runtime_control.describe()
+        return {**snapshot, "active": snapshot["effective_runtime"], "legacy": True}
 
     @route.get("/models", dependencies=[Depends(session)])
     async def models(response: Response):
@@ -549,25 +550,22 @@ def install_admin(
             return await quality.operation(body)
         if body.action == "runtime_switch":
             target = body.runtime
-            services = tuple(item for _, item in directory.services.items())
             if target not in {"legacy", "pi"}:
                 raise HTTPException(422, "请选择 legacy 或 pi")
-            if any(item.inflight or item.workers for item in services):
-                raise HTTPException(409, "请等待当前任务结束")
-            if target == "pi" and any(
-                item.bot.agent.pi_runtime is None or not item.bot.agent.pi_runtime.available
-                for item in services
-            ):
-                raise HTTPException(409, "Pi Runtime 不可用")
-            for item in services:
-                item.bot.agent.runtime_mode = target
-                path = item.bot.settings.data_dir / "agent-runtime.json"
-                atomic_write(path, json.dumps({"active": target}, separators=(",", ":")))
+            try:
+                snapshot = await runtime_control.switch(target)
+            except RuntimeControlError as error:
+                raise HTTPException(409, str(error)) from None
             await store._write(
                 "INSERT INTO admin_audit (action,target,ok,created) VALUES (?,?,?,?)",
                 ("runtime_switch", target, 1, int(time.time())),
             )
-            return {"ok": True, "active": target}
+            return {
+                "ok": True,
+                "active": snapshot["effective_runtime"],
+                "configured": snapshot["configured_runtime"],
+                "effective": snapshot["effective_runtime"],
+            }
         if body.action in {"model_probe", "model_switch", "model_rollback"}:
             control = directory.model_control
             name = body.model_profile or body.model_provider
