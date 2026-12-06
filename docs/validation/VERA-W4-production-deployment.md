@@ -47,7 +47,7 @@ Pi Worker：20 passed、tsc passed
    `~/Library/Application Support/BigFatFishBot-D16/backups/65fc27b2/final-20261207-012407/`
    QQ schema 11 users2/turns48/inbound309/outbound752；iLink users3/turns37/inbound41/outbound92；integrity ok。
 4. 安装 W4 release，复制 D16 staging 的 core/qq/ilink env、D11 权威 dual、账号绑定与模型/Runtime 选择；新增关闭态写作配置。
-5. 启动 W4 Core：health 200（PID 41457）；启动适配器：QQ 41610、iLink 41614；`ilink_poll_connected` owner/friend1/friend2。
+5. 启动 W4 Core：health 200（PID 41457）；启动适配器：QQ 41610、iLink 41614；`ilink_poll_connected` owner/friend1/friend2。触发 runtime 校验后 Pi Worker ready（QQ 42802 / iLink 42801，SDK 1.8.0，validated=true）。
 6. 管理端：`daily-writing approved=false`，enabled/capture/auto/delivery=false，profile kimi-cn/CNY，usage 0。
 7. `/v2/admin/overview`：QQ online=true/accounts=1，iLink online=true/accounts=3，backlog=0，version=65fc27b2。
 
