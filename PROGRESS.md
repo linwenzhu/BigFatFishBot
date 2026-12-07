@@ -383,3 +383,4 @@
 - 一个 Core 为微信与 QQ 提供统一接口及管理台，两端 SQLite 独立。新增分片均衡、脱敏计量、QQ 已受理任务恢复、原微信游标续接和受控 Adapter 恢复。
 - 两个生产 v11 的只读演练各 41 张旧表与候选相同，3 份绑定和游标已核对。旧运行程序成功打开回退副本。待作者批准正式切换和真人验收。 [迁移演练](docs/validation/D13-migration-rehearsal.md)
 - 2026-12-07：W5-P 生产上线 0acc0542：写作 Skill 1.1.0，管理台可选 Kimi 中国区/Mistral Large 4；5 元预算、自动关闭、投递开启；iLink online，QQ 因 LLBot 登录签名失效 offline；未生成/发送。
+- 2026-12-07：W8 接管 core 3b88cdb，创建 dsh/vera-w8-release；W806 素材模式/提炼/费用 UI 完成；独立 DeepSeek Key 缺失，真实三模式盲评 0 请求/¥0，未生成作品；未部署。
