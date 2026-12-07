@@ -25,14 +25,18 @@ def test_narration_modes_share_material_and_keep_w5_replay():
     for mode, result in prepared.items():
         prompt = result.messages[0]["content"]
         assert NARRATION[mode][1] in prompt
-        for rule in (
+        rules = [
             "人物对白仍可使用",
             "明确确认的姓名",
             "不猜测性别",
-            "体裁自由",
             "原创对白",
-            "逐条复盘",
-        ):
+        ]
+        # 1.3 fiction-first intentionally replaces the 1.2 genre/replay wording.
+        if WRITING_VERSION == "1.3.0":
+            rules += ["默认写短篇小说", "按题材选体裁", "从复述转向小说"]
+        else:
+            rules += ["体裁自由", "逐条复盘"]
+        for rule in rules:
             assert rule in prompt
     legacy = instructions("D", version=W5_VERSION)
     assert "没有称呼或性别依据时，用「你」" in legacy
