@@ -1,0 +1,52 @@
+[
+  {
+    "arm": "A",
+    "gross_output_cap": 1024,
+    "input_bound": 11766,
+    "model": "kimi-k3.1-pro",
+    "prompt_hash": "e6dca305344eb101145049c395a3bd8ceb799f63aee161586217aba147109629",
+    "reserved_usd_micros": 33772,
+    "version": "1.0.0",
+    "visible_cap": 256
+  },
+  {
+    "arm": "B",
+    "gross_output_cap": 1024,
+    "input_bound": 7565,
+    "model": "kimi-k3.1-pro",
+    "prompt_hash": "e49c5212e7017c2d8a90725e0073f7cabe4032e82073d7bc267ed819edeb34df",
+    "reserved_usd_micros": 25370,
+    "version": "1.1.0",
+    "visible_cap": 256
+  },
+  {
+    "arm": "C",
+    "gross_output_cap": 1024,
+    "input_bound": 7565,
+    "model": "mistral-large-4-0",
+    "prompt_hash": "e49c5212e7017c2d8a90725e0073f7cabe4032e82073d7bc267ed819edeb34df",
+    "reserved_usd_micros": 14569,
+    "version": "1.1.0",
+    "visible_cap": 256
+  },
+  {
+    "arm": "D",
+    "gross_output_cap": 1024,
+    "input_bound": 2082,
+    "model": "kimi-k3.1-pro",
+    "prompt_hash": "dab6fd3a2816a3731c480e100fbbeded6107f45f7ff560e4b5746147279908d2",
+    "reserved_usd_micros": 14404,
+    "version": null,
+    "visible_cap": 256
+  },
+  {
+    "arm": "E",
+    "gross_output_cap": 1024,
+    "input_bound": 2082,
+    "model": "mistral-large-4-0",
+    "prompt_hash": "dab6fd3a2816a3731c480e100fbbeded6107f45f7ff560e4b5746147279908d2",
+    "reserved_usd_micros": 7112,
+    "version": null,
+    "visible_cap": 256
+  }
+]

@@ -1,6 +1,6 @@
 import json
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -38,7 +38,7 @@ class Prepared:
     scope_ids: frozenset[str]
     counts: dict[str, int]
     skip: str | None = None
-    source_chat: tuple[str, ...] = ()
+    source_chat: tuple[str, ...] = field(default=(), repr=False)
 
 
 def prepare(

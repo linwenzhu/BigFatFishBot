@@ -808,6 +808,9 @@ class DailyRuntime:
         article = parse_article(result.text, prepared)
         if vault and vault.protects(f"{article.title}\n{article.genre}\n{article.body}"):
             raise Rejected("protected_output")
+        flags = await asyncio.to_thread(
+            diagnose, article.body, prepared.source_chat, title=article.title
+        )
         async with store.transaction():
             db = store.db
             if not await guard(db, scope, generation, consent):
@@ -816,7 +819,7 @@ class DailyRuntime:
                 """UPDATE dw_jobs SET status='generated',flags=?,updated=?,article_created=?,delivery_until=CASE
                    WHEN intent IS NULL THEN NULL ELSE ? END WHERE id=? AND attempt=? AND status='generating'""",
                 (
-                    ",".join(diagnose(article.body, prepared.source_chat, title=article.title)),
+                    ",".join(flags),
                     self.clock(),
                     self.clock(),
                     self.clock() + config.delivery_hours * 3600,

@@ -1,0 +1,83 @@
+{
+  "channel": "qq",
+  "synthetic_user_id": "syn-w5-person",
+  "persona_id": "shen_jianwei",
+  "persona_version": 1,
+  "data_class": "synthetic",
+  "case_id": "syn-w5-rain",
+  "target_date": "2026-01-15",
+  "timezone": "Asia/Shanghai",
+  "messages": [
+    {
+      "channel": "qq",
+      "synthetic_user_id": "syn-w5-person",
+      "persona_id": "shen_jianwei",
+      "persona_version": 1,
+      "message_id": "line-1",
+      "timestamp": "2026-01-15T21:01:00+08:00",
+      "order": 1,
+      "role": "user",
+      "status": "received",
+      "text": "末班电车还有七分钟，门口那把蓝伞你先拿去吧。"
+    },
+    {
+      "channel": "qq",
+      "synthetic_user_id": "syn-w5-person",
+      "persona_id": "shen_jianwei",
+      "persona_version": 1,
+      "message_id": "line-2",
+      "timestamp": "2026-01-15T21:02:00+08:00",
+      "order": 2,
+      "role": "assistant",
+      "status": "delivered",
+      "text": "我记得你那把伞开合不太顺。你回去碰见下雨怎么办？"
+    },
+    {
+      "channel": "qq",
+      "synthetic_user_id": "syn-w5-person",
+      "persona_id": "shen_jianwei",
+      "persona_version": 1,
+      "message_id": "line-3",
+      "timestamp": "2026-01-15T21:03:00+08:00",
+      "order": 3,
+      "role": "user",
+      "status": "received",
+      "text": "它碰到风就会翻过来。我在车站屋檐下面，多站一会儿也没关系。"
+    },
+    {
+      "channel": "qq",
+      "synthetic_user_id": "syn-w5-person",
+      "persona_id": "shen_jianwei",
+      "persona_version": 1,
+      "message_id": "line-4",
+      "timestamp": "2026-01-15T21:04:00+08:00",
+      "order": 4,
+      "role": "assistant",
+      "status": "delivered",
+      "text": "你把左边那只手套落在琴房窗台了。我先替你放进抽屉。"
+    },
+    {
+      "channel": "qq",
+      "synthetic_user_id": "syn-w5-person",
+      "persona_id": "shen_jianwei",
+      "persona_version": 1,
+      "message_id": "line-5",
+      "timestamp": "2026-01-15T21:05:00+08:00",
+      "order": 5,
+      "role": "user",
+      "status": "received",
+      "text": "那就让它留在抽屉里，明天我还要来。"
+    }
+  ],
+  "character_visible_profile": {
+    "channel": "qq",
+    "synthetic_user_id": "syn-w5-person",
+    "persona_id": "shen_jianwei",
+    "persona_version": 1,
+    "source_id": "role",
+    "observed_at": "2026-01-15T00:00:00+08:00",
+    "knowledge": "known",
+    "visibility": "vera",
+    "text": "合成角色沈见微在小乐团排练。她不习惯郑重道谢，常借细小的实事表达关心。两人是熟悉的搭档。"
+  }
+}
