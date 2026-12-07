@@ -13,6 +13,8 @@ class OpenAIChat:
     def __init__(
         self, key: str, base_url: str, name: str, timeout: float, *, http: httpx.AsyncClient
     ) -> None:
+        if http.follow_redirects:
+            raise ValueError("provider_transport_redirects_enabled")
         self.name = name
         self.timeout = timeout
         self.client = AsyncOpenAI(

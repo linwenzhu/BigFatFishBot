@@ -51,6 +51,12 @@ MODEL_METER_SCHEMA = (
        )""",
     "CREATE INDEX IF NOT EXISTS d15_meter_profile ON d15_model_usage(profile_id)",
     "CREATE INDEX IF NOT EXISTS d14_model_by_profile ON d14_model_labels(provider,model,started)",
+    """CREATE TABLE IF NOT EXISTS d17_model_attempts (
+        id TEXT PRIMARY KEY REFERENCES d13_model_meter(id) ON DELETE CASCADE,
+        day TEXT NOT NULL, purpose TEXT NOT NULL, currency TEXT NOT NULL,
+        state TEXT NOT NULL, reason TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS d17_model_attempts_day ON d17_model_attempts(day,state)",
 )
 
 MODEL_CONSENT = """CREATE TABLE IF NOT EXISTS model_consent (

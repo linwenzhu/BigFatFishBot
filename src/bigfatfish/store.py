@@ -994,9 +994,15 @@ class Store:
         user_limits: tuple[int, int],
         discard_before: str,
         *,
-        meter: tuple[str, str] | None = None,
+        meter: tuple[str, ...] | None = None,
     ) -> bool:
         async with self.transaction():
+            async with self.db.execute(
+                "SELECT 1 FROM d17_model_attempts WHERE day=? AND state='overrun' LIMIT 1",
+                (day,),
+            ) as attempts:
+                if await attempts.fetchone():
+                    return False
             for scope, limits in (
                 ("global", global_limits),
                 (f"user:{user}", (*user_limits, 0)),
@@ -1021,7 +1027,8 @@ class Store:
             )
             await self.db.execute("DELETE FROM model_daily WHERE day < ?", (discard_before,))
             if meter:
-                identifier, persona, provider, model, profile = meter
+                identifier, persona, provider, model, profile, *policy = meter
+                purpose, currency = policy or (provider, "USD")
                 await self.db.execute(
                     "INSERT INTO d13_model_meter (id,persona,day,reserved) VALUES (?,?,?,?)",
                     (identifier, persona, day, cost),
@@ -1032,6 +1039,10 @@ class Store:
                 )
                 await self.db.execute(
                     "INSERT INTO d15_model_usage(id,profile_id) VALUES (?,?)", (identifier, profile)
+                )
+                await self.db.execute(
+                    "INSERT INTO d17_model_attempts VALUES(?,?,?,?,'reserved',NULL)",
+                    (identifier, day, purpose, currency),
                 )
                 await self.db.execute(
                     "DELETE FROM d13_model_meter WHERE day < ?", (discard_before,)
@@ -1045,9 +1056,17 @@ class Store:
         return rows[0] if rows else (0, 0, 0)
 
     async def settle_model(
-        self, day: str, user: str, token_delta: int, cost_delta: int, *, meter=None
-    ) -> None:
+        self, day: str, user: str, token_delta: int, cost_delta: int, *, meter=None, overrun=False
+    ) -> bool:
         async with self.transaction():
+            if meter:
+                cursor = await self.db.execute(
+                    """UPDATE d13_model_meter SET input=?,output=?,estimated=?
+                       WHERE id=? AND day=? AND estimated IS NULL""",
+                    (*meter[1:4], meter[0], day),
+                )
+                if not cursor.rowcount:
+                    return False
             await self.db.execute(
                 "UPDATE model_daily SET tokens=max(0,tokens+?), cost=max(0,cost+?) "
                 "WHERE day=? AND scope IN ('global',?)",
@@ -1065,8 +1084,8 @@ class Store:
                     reasoning,
                 ) = meter
                 await self.db.execute(
-                    "UPDATE d13_model_meter SET input=?,output=?,estimated=? WHERE id=?",
-                    (prompt, completion, estimated, identifier),
+                    """UPDATE d17_model_attempts SET state=?,reason=NULL WHERE id=?""",
+                    ("overrun" if overrun else "settled", identifier),
                 )
                 await self.db.execute(
                     "UPDATE d15_model_usage SET cached=?,cache_write=?,reasoning=? WHERE id=?",
@@ -1077,6 +1096,20 @@ class Store:
                         "UPDATE d14_model_labels SET actual_model=? WHERE id=?",
                         (actual_model, identifier),
                     )
+            return True
+
+    async def model_attempt_state(self, identifier, previous, state, reason=None):
+        return await self._write(
+            "UPDATE d17_model_attempts SET state=?,reason=? WHERE id=? AND state=?",
+            (state, reason, identifier, previous),
+        )
+
+    async def model_budget_frozen(self, day):
+        return bool(
+            await self._rows(
+                "SELECT 1 FROM d17_model_attempts WHERE day=? AND state='overrun' LIMIT 1", (day,)
+            )
+        )
 
     async def add_usage(self, user: str, model: str, prompt: int, output: int) -> None:
         await self._write(

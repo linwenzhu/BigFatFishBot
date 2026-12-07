@@ -103,7 +103,9 @@ class CompatibleProvider:
         return parameters
 
     async def request(self, method, path, **options):
-        for attempt in range(2):
+        attempts = 2 if method == "GET" else 1
+        for attempt in range(attempts):
+            status = None
             try:
                 async with asyncio.timeout(self.timeout):
                     response = await self.http.request(
@@ -114,55 +116,36 @@ class CompatibleProvider:
                         timeout=self.timeout,
                         **options,
                     )
-                if response.status_code == 429:
+                status = response.status_code
+                if status == 429:
                     raise ModelRateLimited("rate_limited")
                 response.raise_for_status()
-                return response.json()
-            except httpx.HTTPStatusError as error:
-                if error.response.status_code >= 500 and attempt == 0:
-                    await asyncio.sleep(0.6)
-                    continue
-                detail = {}
-                try:
-                    payload = error.response.json()
-                    detail = payload.get("error") if isinstance(payload, dict) else {}
-                except (ValueError, TypeError):
-                    pass
-                log.warning(
-                    "provider_http_error",
-                    extra={
-                        "error_type": str(detail.get("type") or "upstream_http")[:80],
-                        "http_status": error.response.status_code,
-                        "platform_code": str(detail.get("code", ""))[:80],
-                        "platform_error_code": str(
-                            detail.get("message") or error.response.headers.get("content-type", "")
-                        )[:160],
-                    },
+                result = response.json()
+                if not isinstance(result, dict):
+                    raise ValueError("invalid_provider_json")
+                return result
+            except httpx.HTTPStatusError:
+                code = (
+                    "provider_rejected"
+                    if status is not None and 400 <= status < 500
+                    else "upstream_request_failed"
                 )
-                raise ModelUnavailable("upstream_request_failed") from None
+                retryable = status is not None and status >= 500
             except (httpx.TimeoutException, TimeoutError):
-                if attempt == 0:
-                    await asyncio.sleep(0.6)
-                    continue
-                raise ModelTimeout("request_timeout") from None
-            except httpx.HTTPError as error:
-                if attempt == 0:
-                    await asyncio.sleep(0.6)
-                    continue
-                log.warning(
-                    "provider_transport_error",
-                    extra={
-                        "provider": getattr(self, "provider", ""),
-                        "error_type": type(error).__name__,
-                    },
-                )
-                raise ModelUnavailable("upstream_request_failed") from None
+                code, retryable = "request_timeout", True
+            except httpx.HTTPError:
+                code, retryable = "upstream_request_failed", True
             except ValueError:
-                if attempt == 0:
-                    await asyncio.sleep(0.6)
-                    continue
-                raise ModelUnavailable("upstream_request_failed") from None
-        raise ModelUnavailable("upstream_request_failed")
+                code, retryable = "invalid_provider_json", True
+            if retryable and attempt + 1 < attempts:
+                await asyncio.sleep(0.6)
+                continue
+            log.warning(
+                "provider_request_failed", extra={"http_status": status, "error_type": code}
+            )
+            error = ModelTimeout if code == "request_timeout" else ModelUnavailable
+            raise error(code) from None
+        raise AssertionError("request attempt loop exhausted")
 
     async def catalog(self):
         if not self.capabilities.model_catalog:
@@ -233,7 +216,7 @@ class CompatibleProvider:
         if model_id not in self.allowed_ids:
             log.warning(
                 "provider_model_identity",
-                extra={"provider": getattr(self, "provider", ""), "actual": str(model_id)[:80]},
+                extra={"error_type": "unexpected_model_identity"},
             )
             raise ModelUnavailable("unexpected_model_identity")
         self.last_model_id = model_id

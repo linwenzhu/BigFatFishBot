@@ -32,6 +32,7 @@ class TurnReservation:
     tokens: int
     cost_micros: int
     final_reply: bool
+    identifier: str = field(default_factory=lambda: uuid4().hex)
 
 
 @dataclass
@@ -58,6 +59,7 @@ class TurnExecutionBudget:
     final_reply_hold: bool = False
     final_reply_hold_consumed: bool = False
     planning_disabled: bool = False
+    settled_attempts: set[str] = field(default_factory=set, init=False, repr=False)
 
     def __post_init__(self):
         if min(self.request_limit, self.token_limit, self.cost_limit_micros) < 0:
@@ -135,6 +137,9 @@ class TurnExecutionBudget:
 
     def settle(self, reservation: TurnReservation, tokens: int, cost_micros: int) -> None:
         """Replace a successful reservation with the provider-reported actuals."""
+        if reservation.identifier in self.settled_attempts:
+            return
+        self.settled_attempts.add(reservation.identifier)
         self.reserved_tokens = max(0, self.reserved_tokens - reservation.tokens + max(0, tokens))
         self.reserved_cost_micros = max(
             0, self.reserved_cost_micros - reservation.cost_micros + max(0, cost_micros)
@@ -152,6 +157,9 @@ class GlobalModelBudget:
     async def reserve(self, store: Store, *args, meter=None) -> bool:
         day, _, tokens, cost, *_ = args
         async with self.lock:
+            for item in self.stores:
+                if await item.model_budget_frozen(day):
+                    return False
             rows = [await item.model_budget_totals(day) for item in self.stores]
             if any(
                 limit and sum(used) + amount > limit
@@ -260,16 +268,15 @@ class ModelBudget:
         cost = snapshot.rates.cost(input_bound, output_bound)
         # The shared turn budget reserves before the daily ledgers and the provider.
         turn_reservation = turn.reserve(purpose, tokens, cost) if turn is not None else None
+        attempt = turn_reservation.identifier if turn_reservation else uuid4().hex
         meter = (
-            (
-                uuid4().hex,
-                usage_persona.get(),
-                getattr(model, "provider", "unknown"),
-                model.name,
-                getattr(model, "profile_id", getattr(model, "provider", "unknown")),
-            )
-            if self.global_budget or hasattr(model, "identity")
-            else None
+            attempt,
+            usage_persona.get(),
+            getattr(model, "provider", "unknown"),
+            model.name,
+            getattr(model, "profile_id", getattr(model, "provider", "unknown")),
+            purpose,
+            "USD",
         )
         reservation = (
             day,
@@ -292,86 +299,100 @@ class ModelBudget:
         if not accepted:
             log.info("model_budget_denied", extra={"purpose": purpose})
             raise BudgetExceeded()
-        # A failed or cancelled request may already have cost money. Keep its reservation.
+        if not await self.store.model_attempt_state(attempt, "reserved", "egress_started"):
+            raise ModelUnavailable("model_attempt_unavailable")
         start = perf_counter()
+        error = None
         try:
             result = await model.complete(messages, max_tokens=max_tokens, **options)
-        except BaseException as error:
+        except EmptyCompletion as exc:
+            result, error = exc, exc
+        except BaseException as exc:
+            definite = isinstance(exc, ModelUnavailable) and str(exc) in {
+                "provider_rejected",
+                "rate_limited",
+            }
+            await self.store.model_attempt_state(
+                attempt,
+                "egress_started",
+                "failed" if definite else "unknown",
+                "provider_rejected" if definite else "request_outcome_unknown",
+            )
             log.warning(
                 "model_request_failed",
                 extra={
+                    "attempt_id": attempt,
                     "purpose": purpose,
                     "elapsed_ms": round((perf_counter() - start) * 1_000),
-                    "error_type": type(error).__name__,
+                    "error_type": "provider_rejected" if definite else "request_outcome_unknown",
                 },
             )
-            if isinstance(error, EmptyCompletion) and error.prompt_tokens > 0:
-                actual_cost = snapshot.measured_cost(error)
-                error.estimated_micros = actual_cost
-                if turn is not None and turn_reservation is not None:
-                    turn.settle(
-                        turn_reservation,
-                        error.prompt_tokens + error.completion_tokens,
-                        actual_cost,
-                    )
-                await self.store.settle_model(
-                    day,
-                    user,
-                    error.prompt_tokens + error.completion_tokens - tokens,
-                    actual_cost - cost,
-                    **(
-                        {
-                            "meter": (
-                                meter[0],
-                                error.prompt_tokens,
-                                error.completion_tokens,
-                                actual_cost,
-                                None,
-                                error.cached_input_tokens,
-                                error.cache_write_tokens,
-                                error.reasoning_tokens,
-                            )
-                        }
-                        if meter
-                        else {}
-                    ),
-                )
-            elif isinstance(error, EmptyCompletion):
-                error.estimated_micros = cost
             raise
         elapsed = round((perf_counter() - start) * 1_000)
         self.latencies_ms.append(elapsed)
-        log.info(
-            "model_request",
-            extra={
-                "purpose": purpose,
-                "elapsed_ms": elapsed,
-                "input_tokens": result.prompt_tokens,
-                "output_tokens": result.completion_tokens,
-            },
-        )
-        if result.prompt_tokens > 0:
+        actual_cost = cost
+        if trusted_usage(result):
             actual_tokens = result.prompt_tokens + result.completion_tokens
             actual_cost = snapshot.measured_cost(result)
+            overrun = (
+                result.prompt_tokens > input_bound
+                or result.completion_tokens > output_bound
+                or actual_cost > cost
+            )
+            settled = await self.store.settle_model(
+                day,
+                user,
+                actual_tokens - tokens,
+                actual_cost - cost,
+                meter=(
+                    attempt,
+                    result.prompt_tokens,
+                    result.completion_tokens,
+                    actual_cost,
+                    getattr(result, "model_version", None),
+                    result.cached_input_tokens,
+                    result.cache_write_tokens,
+                    result.reasoning_tokens,
+                ),
+                overrun=overrun,
+            )
+            if not settled or overrun:
+                code = "model_usage_overrun" if overrun else "model_attempt_already_settled"
+                log.warning(code, extra={"attempt_id": attempt, "purpose": purpose})
+                raise ModelUnavailable(code)
             if turn is not None and turn_reservation is not None:
                 turn.settle(turn_reservation, actual_tokens, actual_cost)
-            if meter:
-                await self.store.settle_model(
-                    day,
-                    user,
-                    actual_tokens - tokens,
-                    actual_cost - cost,
-                    meter=(
-                        meter[0],
-                        result.prompt_tokens,
-                        result.completion_tokens,
-                        actual_cost,
-                        result.model_version,
-                        result.cached_input_tokens,
-                        result.cache_write_tokens,
-                        result.reasoning_tokens,
-                    ),
-                )
-            else:
-                await self.store.settle_model(day, user, actual_tokens - tokens, actual_cost - cost)
-        return replace(result, estimated_micros=actual_cost if result.prompt_tokens > 0 else cost)
+        else:
+            await self.store.model_attempt_state(
+                attempt, "egress_started", "unknown", "unverified_usage"
+            )
+            log.warning("model_usage_unverified", extra={"attempt_id": attempt, "purpose": purpose})
+        log.info(
+            "model_request",
+            extra={"attempt_id": attempt, "purpose": purpose, "elapsed_ms": elapsed},
+        )
+        if error:
+            error.estimated_micros = actual_cost
+            raise error
+        return replace(result, estimated_micros=actual_cost)
+
+
+def trusted_usage(result):
+    prompt, output = result.prompt_tokens, result.completion_tokens
+    cached, written, reasoning = (
+        result.cached_input_tokens,
+        result.cache_write_tokens,
+        result.reasoning_tokens,
+    )
+    return (
+        type(prompt) is int
+        and prompt > 0
+        and type(output) is int
+        and output >= 0
+        and all(
+            value is None or (type(value) is int and value >= 0)
+            for value in (cached, written, reasoning)
+        )
+        and (cached or 0) + (written or 0) <= prompt
+        and (reasoning or 0) <= output
+    )
