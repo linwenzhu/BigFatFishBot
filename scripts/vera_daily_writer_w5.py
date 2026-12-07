@@ -49,6 +49,13 @@ KIMI = Endpoint(
     "max_completion_tokens",
     STANDARD_RATES,
 )
+KIMI_CHINA = Endpoint(
+    "https://api.moonshot.cn/v1/chat/completions",
+    KIMI_STANDARD,
+    "W5_KIMI_API_KEY",
+    "max_tokens",
+    ModelRates(2_080_000, 10_880_000, 208_000, 2_080_000),
+)
 MISTRAL = Endpoint(
     "https://aihubmix.com/v1/chat/completions",
     "mistral-large-4-0",
@@ -70,17 +77,17 @@ class Arm:
         return self.endpoint.rates.cost(self.prepared.input_bound, GROSS_OUTPUT)
 
 
-def make_arms():
+def make_arms(kimi=KIMI):
     raw = MATERIAL.read_bytes()
     if digest(raw) != MATERIAL_HASH:
         raise Rejected("fixture_digest_mismatch")
     fixture = Fixture.model_validate_json(raw)
     arms = []
     for code, endpoint, version in (
-        ("A", KIMI, LEGACY_VERSION),
-        ("B", KIMI, WRITING_VERSION),
+        ("A", kimi, LEGACY_VERSION),
+        ("B", kimi, WRITING_VERSION),
         ("C", MISTRAL, WRITING_VERSION),
-        ("D", KIMI, None),
+        ("D", kimi, None),
         ("E", MISTRAL, None),
     ):
         prepared = prepare(
@@ -145,7 +152,11 @@ def parse_response(response, endpoint):
     if response.headers.get("x-aihubmix-model", endpoint.model) != endpoint.model:
         raise Rejected("unexpected_billed_model")
     result = response.json()
-    if result.get("model") != endpoint.model:
+    model = result.get("model")
+    allowed = {endpoint.model}
+    if endpoint == MISTRAL:
+        allowed.add(f"mistralai/{endpoint.model}")
+    if model not in allowed:
         raise Rejected("unexpected_model_identity")
     choices = result.get("choices")
     if not isinstance(choices, list) or len(choices) != 1:
@@ -184,7 +195,7 @@ def parse_response(response, endpoint):
     )
 
 
-async def fetch_once(arm, key, *, transport=None):
+async def fetch_once(arm, key, *, transport=None, proxy=None):
     endpoint = arm.endpoint
     body = {
         "model": endpoint.model,
@@ -206,6 +217,7 @@ async def fetch_once(arm, key, *, transport=None):
 
     async with httpx.AsyncClient(
         transport=transport if transport is not None else httpx.AsyncHTTPTransport(retries=0),
+        proxy=proxy if transport is None else None,
         follow_redirects=False,
         trust_env=False,
         timeout=90,
@@ -249,7 +261,10 @@ def verified_credentials(arms, args):
         or sum(arm.reserved for arm in arms) > args.budget_micros
     ):
         raise Rejected("batch_budget_exceeded")
-    keys = {endpoint: os.environ.get(endpoint.key_var, "").strip() for endpoint in (KIMI, MISTRAL)}
+    keys = {
+        endpoint: os.environ.get(endpoint.key_var, "").strip()
+        for endpoint in (arms[0].endpoint, MISTRAL)
+    }
     if not all(keys.values()):
         raise Rejected("missing_dedicated_credentials")
     return keys
@@ -342,7 +357,9 @@ def blind_summary(works, *, mock):
 
 async def execute(arms, args):
     real = args.live
-    if real and arms != make_arms():
+    kimi = next((arm.endpoint for arm in arms if arm.endpoint != MISTRAL), arms[0].endpoint)
+    expected_arms = make_arms(kimi)
+    if real and list(arms) != [arm for arm in expected_arms if arm.code in {a.code for a in arms}]:
         raise Rejected("unverified_fixture_or_plan")
     keys = verified_credentials(arms, args) if real else {}
     folder = args.output
@@ -372,6 +389,11 @@ async def execute(arms, args):
                 arm,
                 keys[arm.endpoint] if real else "synthetic",
                 transport=None if real else mock_transport(arm),
+                proxy=(
+                    os.environ.get("W5_MISTRAL_PROXY")
+                    if real and arm.endpoint == MISTRAL
+                    else None
+                ),
             )
             actual = arm.endpoint.rates.cost(
                 result.prompt_tokens,
@@ -441,9 +463,18 @@ def main():
     parser.add_argument("--approve-paid", action="store_true")
     parser.add_argument("--confirm-rates-and-gateway", action="store_true")
     parser.add_argument("--budget-micros", type=int, default=0)
+    parser.add_argument(
+        "--kimi-china",
+        action="store_true",
+        help="use api.moonshot.cn instead of api.moonshot.ai",
+    )
+    parser.add_argument("--arms", help="comma-separated subset, e.g. C,D,E")
     args = parser.parse_args()
     try:
-        arms = make_arms()
+        arms = make_arms(KIMI_CHINA if args.kimi_china else KIMI)
+        if args.arms:
+            selected = {item.strip().upper() for item in args.arms.split(",") if item.strip()}
+            arms = tuple(arm for arm in arms if arm.code in selected)
         if not (args.mock or args.live):
             print(json.dumps(report_plan(arms), indent=2))
             return 0
