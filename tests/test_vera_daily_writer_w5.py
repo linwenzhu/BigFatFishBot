@@ -8,7 +8,14 @@ import pytest
 from bigfatfish.daily_writing.context import prepare
 from bigfatfish.daily_writing.contracts import Fixture, Rejected
 from bigfatfish.daily_writing.overlap import copy_indicators
-from bigfatfish.daily_writing.skill import FILES, RAW, WRITING_VERSION, instructions, load_bundle
+from bigfatfish.daily_writing.skill import (
+    FILES,
+    RAW,
+    W5_VERSION,
+    WRITING_VERSION,
+    instructions,
+    load_bundle,
+)
 from bigfatfish.daily_writing.writer import diagnose, parse_article
 from scripts import vera_daily_writer_w5 as pilot
 
@@ -28,9 +35,9 @@ def test_all_arms_share_the_same_fixture_and_stay_under_limits():
 
 
 def test_new_full_bundle_preserves_versioned_reference_integrity():
-    old, new = load_bundle(), load_bundle(version=WRITING_VERSION)
+    old, new = load_bundle(), load_bundle(version=W5_VERSION)
     assert set(old) == set(new)
-    assert all(new[path] in instructions("D", version=WRITING_VERSION) for path in FILES)
+    assert all(new[path] in instructions("D", version=W5_VERSION) for path in FILES)
     assert "三个合成例子" in new["references/literary-craft.md"]
     assert "真实用户" in old["references/fiction-boundary.md"]
     assert "原创对白" in new["references/fiction-boundary.md"]

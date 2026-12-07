@@ -16,7 +16,7 @@ from .contracts import (
     eligible_material,
     scoped,
 )
-from .skill import DEFAULT_NARRATION, LEGACY_VERSION, RAW, WRITING_VERSION, digest, instructions
+from .skill import DEFAULT_NARRATION, LEGACY_VERSION, NARRATION_VERSIONS, RAW, digest, instructions
 
 MAX_INPUT = 128_000
 SECTIONS = ("visible_lore", "relationship_state", "visible_memories", "known_plot_state")
@@ -65,7 +65,7 @@ def prepare(
     )
     if skill_version != LEGACY_VERSION:
         uid = digest(canonical([uid, skill_version]).encode())
-    if skill_version == WRITING_VERSION:
+    if skill_version in NARRATION_VERSIONS:
         narration = DEFAULT_NARRATION if narration is None else narration
         uid = digest(canonical([uid, narration]).encode())
     scope_ids = frozenset((fixture.synthetic_user_id, fixture.case_id))
