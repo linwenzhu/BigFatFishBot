@@ -408,3 +408,4 @@ HTTP 模拟、本地回调和真实二维码生成已有记录。手机扫码成
 - 全量 Python 回归 317 项通过，失败 0，跳过 0。TypeScript、Vite、Ruff 及格式检查通过。Chromium 后台 4 项通过。
 - 本机 Uvicorn 单进程配合真实回环 OneBot WebSocket 和 iLink SDK 模拟 HTTP，验证双端收发、单端 Adapter 停启、Core 重启、微信游标、重复键及已受理和 UNKNOWN。模型为本地替身。 [统一 Core 验收](docs/validation/D13-unified-core.md)
 - 生产 v11 的两份只读副本分别通过 41 张原表双向对比，三个绑定和游标按字节核对。旧版运行程序能打开两份回退副本，离线隔离回执及遗留去重检查通过。三个 plist 校验通过，独立 Core LaunchAgent 强制终止后自动恢复。未切换正式服务，未调用真实模型或发送真人测试消息。 [Mac 演练与回退](docs/validation/D13-migration-rehearsal.md)
+- W5-P 候选 0acc0542：写作专项/模型选择 34 passed，Ruff 通过，manifest 546 项；全量 605 passed/8 skipped/21 环境失败（Pi node 依赖/本机端口）。未执行真实生产生成。
