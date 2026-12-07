@@ -816,7 +816,7 @@ class DailyRuntime:
                 """UPDATE dw_jobs SET status='generated',flags=?,updated=?,article_created=?,delivery_until=CASE
                    WHEN intent IS NULL THEN NULL ELSE ? END WHERE id=? AND attempt=? AND status='generating'""",
                 (
-                    ",".join(diagnose(article.body)),
+                    ",".join(diagnose(article.body, prepared.source_chat, title=article.title)),
                     self.clock(),
                     self.clock(),
                     self.clock() + config.delivery_hours * 3600,

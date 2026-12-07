@@ -16,7 +16,7 @@ from .contracts import (
     eligible_material,
     scoped,
 )
-from .skill import digest, instructions
+from .skill import LEGACY_VERSION, RAW, digest, instructions
 
 MAX_INPUT = 128_000
 SECTIONS = ("visible_lore", "relationship_state", "visible_memories", "known_plot_state")
@@ -38,9 +38,16 @@ class Prepared:
     scope_ids: frozenset[str]
     counts: dict[str, int]
     skip: str | None = None
+    source_chat: tuple[str, ...] = ()
 
 
-def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT) -> Prepared:
+def prepare(
+    fixture: WritingInput,
+    group: Group,
+    *,
+    input_limit: int = MAX_INPUT,
+    skill_version: str | None = LEGACY_VERSION,
+) -> Prepared:
     try:
         zone = ZoneInfo(fixture.timezone)
     except (ValueError, ZoneInfoNotFoundError) as exc:
@@ -55,6 +62,8 @@ def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT
             [fixture.case_id, scoped(fixture), fixture.target_date.isoformat(), group]
         ).encode()
     )
+    if skill_version != LEGACY_VERSION:
+        uid = digest(canonical([uid, skill_version]).encode())
     scope_ids = frozenset((fixture.synthetic_user_id, fixture.case_id))
 
     def skipped(reason, bound=0):
@@ -170,7 +179,7 @@ def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT
             )
         )
     counts["history_excluded"] = len(fixture.recent_articles) - len(history)
-    system = instructions(group)
+    system = instructions(group, version=skill_version) if skill_version else RAW
     while True:
         packet["prior_fiction_non_evidence"] = history
         # Escaping angle brackets makes quoted delimiter text inert inside the JSON frame.
@@ -190,6 +199,7 @@ def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT
                 frozenset(evidence_ids),
                 scope_ids,
                 dict(counts),
+                source_chat=tuple(row["text"] for row in chat),
             )
         if not history:
             counts["omitted_due_to_budget"] = len(chat)
