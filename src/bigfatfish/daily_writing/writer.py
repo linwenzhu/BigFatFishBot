@@ -46,7 +46,15 @@ def parse_article(raw: str, prepared: Prepared) -> Article:
     ):
         raise Rejected("obvious_leak_or_analysis")
     if not set(article.evidence_ids) <= prepared.evidence_ids:
-        raise Rejected("unknown_evidence_id")
+        if not prepared.tolerant_evidence:
+            raise Rejected("unknown_evidence_id")
+        article = article.model_copy(
+            update={
+                "evidence_ids": tuple(
+                    item for item in article.evidence_ids if item in prepared.evidence_ids
+                )
+            }
+        )
     return article
 
 

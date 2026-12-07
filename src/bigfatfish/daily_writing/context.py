@@ -39,6 +39,7 @@ class Prepared:
     counts: dict[str, int]
     skip: str | None = None
     source_chat: tuple[str, ...] = field(default=(), repr=False)
+    tolerant_evidence: bool = False
 
 
 def prepare(
@@ -222,6 +223,7 @@ def prepare(
                 scope_ids,
                 dict(counts),
                 source_chat=tuple(row["text"] for row in chat),
+                tolerant_evidence=bool(evidence is not None and evidence[0] == "literary"),
             )
         if not history:
             counts["omitted_due_to_budget"] = len(chat)
