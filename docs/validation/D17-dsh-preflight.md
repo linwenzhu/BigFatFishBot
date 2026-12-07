@@ -9,6 +9,8 @@
 | 集成分支 | `c9511feb8157a0568dacadee6c3bd5e5c2c5f194` | `origin/dsh/vera-daily-writing-integration` @ `f1330bd` |
 | D17 任务书 | `9286c1b13ac17e3db31c124299444db7c8f2398b` | 同 |
 | 实际生产 release | 报告为 `547e440a` | **`450ed00b`**（`450ed00b69deb935bbc55888e919be9224a9dbb6`） |
+| main | `39f388bb3c297e35e3b15c5b0f5eee61f6b23055` | `c99c895`（本地 main；需审查远端一致性） |
+| D16 | `1e1104d2337bbc4d3c2d8af2e9df6962dfb8329b` | `1e1104d2` |
 | 生产 manifest SHA-256 | 未给出 | `12af04b37491b6c53527bab0b938413cbfdec3353531ebc3ffbe983f16c42e39` |
 | W5 写作 Skill | D17 要求 W5 保持隔离 | 生产已包含 **1.1.0**，且管理台可选 Kimi/Mistral |
 | Mistral | D17 要求实验隔离 | 生产已有 manual-only `mistral-large-4` profile |
