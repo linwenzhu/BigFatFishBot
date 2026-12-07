@@ -1,0 +1,41 @@
+{
+  "budget_cap_micros": 1200000,
+  "actual_total_micros": 344606,
+  "attempts": [
+    {
+      "arm": "A",
+      "skill": "none",
+      "prompt_tokens": 794,
+      "completion_tokens": 1237,
+      "cached_tokens": 0,
+      "actual_micros": 94438,
+      "model": "kimi-k3.1-pro",
+      "finish_reason": "stop",
+      "status": "settled"
+    },
+    {
+      "arm": "B",
+      "skill": "1.4.0",
+      "prompt_tokens": 2864,
+      "completion_tokens": 1190,
+      "cached_tokens": 0,
+      "actual_micros": 118152,
+      "model": "kimi-k3.1-pro",
+      "finish_reason": "stop",
+      "status": "settled"
+    },
+    {
+      "arm": "C",
+      "skill": "1.5.0",
+      "prompt_tokens": 2492,
+      "completion_tokens": 1465,
+      "cached_tokens": 0,
+      "actual_micros": 132016,
+      "model": "kimi-k3.1-pro",
+      "finish_reason": "stop",
+      "status": "settled"
+    }
+  ],
+  "material_sha256": "ca8744615a9c3cc77b52fa157a19ce0101156f4e67420d043457c83fa2689318",
+  "note": "Private anonymous mapping is local-only; A/B/C IDs are experiment arms, not anonymous labels."
+}
