@@ -11,7 +11,12 @@ from openilink.errors import APIError
 from test_daily_writing_runtime import FakeProvider, authorize, capture, message, run
 
 from bigfatfish.channels.ilink_context import ContextCache
-from bigfatfish.daily_writing.mistral import MISTRAL_MODEL, MISTRAL_PROFILE, MistralWriting
+from bigfatfish.daily_writing.mistral import (
+    MISTRAL_MODEL,
+    MISTRAL_PROFILE,
+    MISTRAL_RESERVE,
+    MistralWriting,
+)
 from bigfatfish.daily_writing.planning import auto_control, available_days, preflight, queue_manual
 from bigfatfish.daily_writing.provider import WritingProvider
 from bigfatfish.daily_writing.settings import DailySettings
@@ -185,7 +190,7 @@ async def test_mistral_wire_uses_low_and_verified_model_header_without_retries()
         )
     (request,) = requests
     body = json.loads(request.content)
-    assert body["reasoning_effort"] == "low" and body["max_tokens"] == 4096
+    assert body["reasoning_effort"] == "low" and body["max_tokens"] == 1800 + MISTRAL_RESERVE
     assert result.model_version == MISTRAL_MODEL and result.reasoning_tokens == 1600
     assert result.text == "{}" and "private" not in repr(result)
 

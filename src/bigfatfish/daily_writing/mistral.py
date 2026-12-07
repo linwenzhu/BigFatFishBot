@@ -11,7 +11,7 @@ MISTRAL_PROFILE = "mistral-large-4"
 MISTRAL_MODEL = "mistral-large-4-0"
 MISTRAL_ENDPOINT = "https://aihubmix.com/v1"
 MISTRAL_RATES = ModelRates(1_360_000, 4_180_000, 139_900, 1_360_000)
-MISTRAL_RESERVE = 2296
+MISTRAL_RESERVE = 8192
 # Conservative bookkeeping conversion for a CNY budget. AIHubMix invoices in USD.
 CNY_PER_USD = 8
 
