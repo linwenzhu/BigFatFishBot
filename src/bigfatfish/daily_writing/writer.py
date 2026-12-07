@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from ..model import ChatModel, Completion, ModelRates
 from .context import Prepared
 from .contracts import CREDENTIAL, INTERNAL_MARKERS, Article, Rejected, clean
+from .overlap import copy_indicators
 
 VISIBLE_TOKENS = 1_800
 PILOT_ATTEMPTS = 2
@@ -17,14 +18,14 @@ WORDING = re.compile(r"(?m)^\s*(?:创作分析|素材来源|自我评分|候选�
 CLOSED = {"reserved", "failed"}
 
 
-def diagnose(body: str) -> tuple[str, ...]:
+def diagnose(body: str, chat: tuple[str, ...] = (), *, title: str = "") -> tuple[str, ...]:
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
     flags = []
     if len(set(paragraphs)) < len(paragraphs):
         flags.append("repeated_paragraph")
     if re.search(r"(?m)^\s*(?:总而言之|综上所述|这让我深刻地认识到)", body):
         flags.append("formulaic_summary")
-    return tuple(flags)
+    return (*flags, *copy_indicators(body, chat, title=title).flags())
 
 
 def parse_article(raw: str, prepared: Prepared) -> Article:
@@ -198,5 +199,7 @@ async def write_once(
         output_tokens=output_tokens,
         reserved_micros=reserved,
         actual_micros=actual,
-        diagnostics=diagnose(article.body) if article else (),
+        diagnostics=diagnose(article.body, prepared.source_chat, title=article.title)
+        if article
+        else (),
     )

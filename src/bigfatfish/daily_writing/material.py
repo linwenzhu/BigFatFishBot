@@ -7,7 +7,7 @@ from ..persona.memory import recall_terms
 from ..persona.plot import revision
 from .context import prepare
 from .contracts import INTERNAL_MARKERS, Material, Message, PastArticle, Rejected, WritingInput
-from .skill import digest
+from .skill import WRITING_VERSION, digest
 from .storage import ROLE
 
 
@@ -167,6 +167,7 @@ async def prepare_day(bot, role, job, config):
             ),
         ),
         "D",
+        skill_version=WRITING_VERSION,
     )
     return prepared, vault
 
