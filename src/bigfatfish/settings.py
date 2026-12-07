@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     model_web_switch_enabled: bool = False
     daily_writing_production_approved: bool = False
     daily_writing_profiles_file: Path | None = None
+    daily_writing_extractor_file: Path | None = None
     daily_writing_fx_usd_per_cny_ppm: int = Field(0, ge=0, le=1_000_000)
     daily_writing_fx_valid_until: AwareDatetime | None = None
     daily_writing_fx_basis: str = Field("", pattern=r"^[a-zA-Z0-9_.:-]{0,64}$")

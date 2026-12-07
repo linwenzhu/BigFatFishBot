@@ -16,6 +16,9 @@ DAILY_TABLES = frozenset(
         "dw_parts",
         "dw_usage",
         "dw_provider_grants",
+        "dw_processing_grants",
+        "dw_literary_materials",
+        "dw_literary_sources",
     }
 )
 
@@ -95,6 +98,43 @@ DAILY_SCHEMA = (
         reserved INTEGER NOT NULL, actual INTEGER, blocked INTEGER NOT NULL DEFAULT 0
     )""",
     """CREATE INDEX IF NOT EXISTS dw_usage_day ON dw_usage(day,scope_key)""",
+    """CREATE TABLE IF NOT EXISTS dw_processing_grants(
+        scope TEXT NOT NULL REFERENCES dw_subscriptions(scope) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK(purpose IN ('extract','memory','literary')),
+        profile TEXT NOT NULL, profile_key TEXT NOT NULL, consent TEXT NOT NULL,
+        grant_id TEXT NOT NULL, granted REAL NOT NULL,
+        PRIMARY KEY(scope,purpose,profile)
+    )""",
+    """CREATE TABLE IF NOT EXISTS dw_literary_materials(
+        cache_key TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES dw_subscriptions(scope) ON DELETE CASCADE,
+        generation TEXT NOT NULL, consent TEXT NOT NULL, day TEXT NOT NULL, zone TEXT NOT NULL,
+        cutoff REAL NOT NULL, provider TEXT NOT NULL, grant_id TEXT NOT NULL, extractor_version TEXT NOT NULL,
+        payload TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, attempt TEXT NOT NULL,
+        coverage INTEGER NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS dw_literary_scope ON dw_literary_materials(scope,expires)",
+    """CREATE TABLE IF NOT EXISTS dw_literary_sources(
+        cache_key TEXT NOT NULL REFERENCES dw_literary_materials(cache_key) ON DELETE CASCADE,
+        source TEXT NOT NULL REFERENCES dw_material(source) ON DELETE CASCADE,
+        public_id TEXT NOT NULL, content_hash TEXT NOT NULL, PRIMARY KEY(cache_key,source)
+    )""",
+    "CREATE INDEX IF NOT EXISTS dw_literary_source ON dw_literary_sources(source)",
+    *(
+        f"""CREATE TRIGGER IF NOT EXISTS dw_literary_source_{action.lower()}
+            BEFORE {action} ON dw_material BEGIN
+              DELETE FROM dw_literary_materials WHERE cache_key IN
+                (SELECT cache_key FROM dw_literary_sources WHERE source=OLD.source);
+            END"""
+        for action in ("UPDATE", "DELETE")
+    ),
+    *(
+        f"""CREATE TRIGGER IF NOT EXISTS dw_literary_grant_{table}_{action.lower()}
+            BEFORE {action} ON {table} BEGIN
+              DELETE FROM dw_literary_materials WHERE scope=OLD.scope;
+            END"""
+        for table in ("dw_processing_grants", "dw_provider_grants")
+        for action in ("UPDATE", "DELETE")
+    ),
     """CREATE TRIGGER IF NOT EXISTS dw_privacy AFTER UPDATE OF consent,state ON users
     WHEN NEW.consent=0 OR NEW.state='blocked'
     BEGIN DELETE FROM dw_subscriptions WHERE scope=NEW.id; END""",

@@ -336,7 +336,14 @@ class DailyStore:
     async def maintain(self, now):
         async with self.store.transaction():
             db = self.store.db
-            for table in ("dw_captures", "dw_material", "dw_articles", "dw_gaps", "dw_once"):
+            for table in (
+                "dw_captures",
+                "dw_material",
+                "dw_articles",
+                "dw_gaps",
+                "dw_once",
+                "dw_literary_materials",
+            ):
                 await db.execute(f"DELETE FROM {table} WHERE expires<=?", (now,))
             await db.execute("DELETE FROM dw_coverage WHERE end<=?", (now - 31 * 86400,))
             await db.execute(
