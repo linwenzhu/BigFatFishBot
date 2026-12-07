@@ -6,8 +6,10 @@ import json
 import os
 import plistlib
 import shutil
+import sqlite3
 import subprocess
 import tarfile
+from contextlib import closing
 from dataclasses import asdict
 from io import BytesIO
 from pathlib import Path
@@ -97,7 +99,7 @@ def snapshot(origin, credential):
             )
 
 
-def stage(old, dual, services, profiles, revision, release):
+def stage(old, dual, services, profiles, revision, release, *, keep_profiles=False):
     release.mkdir(mode=0o700)
     app, state, launchd = (release / name for name in ("app", "state", "launchd"))
     for path in (app, state, launchd):
@@ -105,7 +107,11 @@ def stage(old, dual, services, profiles, revision, release):
     archive = subprocess.check_output(["git", "archive", revision], cwd=REPO)
     with tarfile.open(fileobj=BytesIO(archive)) as source:
         source.extractall(app, filter="data")
-    shutil.copytree(REPO / "web/dist", app / "web/dist")
+    web_dist = old / "app/web/dist" if keep_profiles else REPO / "web/dist"
+    shutil.copytree(web_dist, app / "web/dist")
+    pi_dependencies = old / "app/runtimes/pi/node_modules"
+    if keep_profiles and pi_dependencies.is_dir():
+        shutil.copytree(pi_dependencies, app / "runtimes/pi/node_modules", symlinks=True)
     subprocess.run(
         ["uv", "sync", "--locked", "--no-dev", "--extra", "sillytavern"], cwd=app, check=True
     )
@@ -196,6 +202,11 @@ def main():
     parser.add_argument("--production", type=Path, default=DEFAULT_HOME)
     parser.add_argument("--current", default="547e440a")
     parser.add_argument("--mistral-key-file", type=Path, default=DEFAULT_MISTRAL_KEY)
+    parser.add_argument(
+        "--keep-profiles",
+        action="store_true",
+        help="沿用当前写作供应商配置、管理端构建和 Pi 依赖，适用于纯后端写作发布",
+    )
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     old = args.production.resolve() / "releases" / args.current
@@ -215,7 +226,10 @@ def main():
     before = snapshot(origin, credential)
     config = DailySettings.model_validate(before["daily-writing"]["config"])
     settings = Settings(_env_file=env, data_dir=Path(dual["qq"]))
-    profiles = prepare_profiles(settings, args.mistral_key_file.resolve())
+    if args.keep_profiles:
+        profiles = json.loads(read_private(settings.daily_writing_profiles_file))
+    else:
+        profiles = prepare_profiles(settings, args.mistral_key_file.resolve())
     with TemporaryDirectory(prefix="bff-writing-profiles-") as temporary:
         path = Path(temporary) / "profiles.json"
         atomic_write(path, json.dumps(profiles, ensure_ascii=False))
@@ -225,11 +239,34 @@ def main():
         return
     if any(channel["backlog"] for channel in before["overview"]["channels"].values()):
         raise RuntimeError("渠道仍有待处理任务")
+    for name in ("qq", "ilink"):
+        uri = (Path(dual[name]) / "bot.sqlite3").resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
+            pending = connection.execute(
+                "SELECT EXISTS(SELECT 1 FROM dw_jobs WHERE status IN ('pending','generating'))"
+            ).fetchone()[0]
+        if pending:
+            raise RuntimeError("写作仍有待处理任务")
     if command("git", "status", "--porcelain", cwd=REPO):
         raise RuntimeError("先提交发布内容，再构建 release")
     revision = command("git", "rev-parse", "HEAD", cwd=REPO)
+    if args.keep_profiles and command(
+        "git",
+        "diff",
+        "--name-only",
+        args.current,
+        revision,
+        "--",
+        "web",
+        "runtimes/pi",
+        "uv.lock",
+        cwd=REPO,
+    ):
+        raise RuntimeError("管理端或运行依赖有变更，不能沿用旧版构建")
     release = old.parent / revision[:8]
-    new_plist = stage(old, dual, services, profiles, revision, release)
+    new_plist = stage(
+        old, dual, services, profiles, revision, release, keep_profiles=args.keep_profiles
+    )
     for name in ("qq", "ilink"):
         backup_database(Path(dual[name]) / "bot.sqlite3", release / "backups" / f"{name}.sqlite3")
     domain = f"gui/{os.getuid()}"
@@ -251,7 +288,7 @@ def main():
         subprocess.run(["launchctl", "bootstrap", domain, str(old_plist)], check=True)
         wait_for_core(origin)
         raise
-    print(f"生产 Core 已上线 {revision}，双渠道保持在线，写作模型及聊天 Runtime 校验通过。")
+    print(f"生产 Core 已上线 {revision}，原在线渠道已恢复，写作模型及聊天 Runtime 校验通过。")
 
 
 if __name__ == "__main__":

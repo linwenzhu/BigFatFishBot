@@ -17,7 +17,7 @@ from bigfatfish.budget import model_input_bound
 from bigfatfish.daily_writing.context import Prepared, canonical, prepare
 from bigfatfish.daily_writing.contracts import Fixture, Rejected
 from bigfatfish.daily_writing.overlap import copy_indicators
-from bigfatfish.daily_writing.skill import LEGACY_VERSION, WRITING_VERSION, digest
+from bigfatfish.daily_writing.skill import LEGACY_VERSION, W5_VERSION, digest
 from bigfatfish.daily_writing.writer import parse_article
 from bigfatfish.files import atomic_write
 from bigfatfish.model import Completion, ModelRates
@@ -85,8 +85,8 @@ def make_arms(kimi=KIMI):
     arms = []
     for code, endpoint, version in (
         ("A", kimi, LEGACY_VERSION),
-        ("B", kimi, WRITING_VERSION),
-        ("C", MISTRAL, WRITING_VERSION),
+        ("B", kimi, W5_VERSION),
+        ("C", MISTRAL, W5_VERSION),
         ("D", kimi, None),
         ("E", MISTRAL, None),
     ):
@@ -389,9 +389,7 @@ async def execute(arms, args):
                 keys[arm.endpoint] if real else "synthetic",
                 transport=None if real else mock_transport(arm),
                 proxy=(
-                    os.environ.get("W5_MISTRAL_PROXY")
-                    if real and arm.endpoint == MISTRAL
-                    else None
+                    os.environ.get("W5_MISTRAL_PROXY") if real and arm.endpoint == MISTRAL else None
                 ),
             )
             actual = arm.endpoint.rates.cost(

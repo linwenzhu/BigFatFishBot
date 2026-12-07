@@ -12,6 +12,10 @@
 - 2026-12-07：W4 生产部署完成（候选 65fc27b2，606 Python/62 专项/3 Native/2 每日创作 Playwright；Daily Writing 关闭，真实模型与发送 0）。
 # 项目进度
 
+## VERA Daily Writer 1.2.0（2026-12-07）
+
+- 第三人称限知默认以沈见微为焦点。QQ 和微信各自保存用户叙事偏好，Kimi 与 Mistral 共用。排队时固定人称与 Skill 版本，保留既有作品及 W5 样稿回放。 [验收记录](docs/validation/VERA-W5-narration.md)
+
 ## VERA 文学创作 W5
 
 - 管理台支持每次手动创作选择 Kimi K3.1 Pro 或 Mistral Large 4，两者加载完整 Skill 1.1.0。Mistral 发出请求前检查独立授权，并与 Kimi 共用既有预算。[验证与发布说明](docs/validation/VERA-W5-model-choice-release.md)

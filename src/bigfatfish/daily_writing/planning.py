@@ -18,7 +18,9 @@ def due_at(stamp, zone, at, *, following=False):
     return due.timestamp()
 
 
-async def preflight(channel, scope, day, *, cutoff=None, preparing=False, model_profile=None):
+async def preflight(channel, scope, day, *, cutoff=None, model_profile=None, queued_writing=None):
+    # A queued task uses the preference and Skill it was confirmed with.
+    preparing = queued_writing is not None
     runtime = channel.runtime
     now = runtime.clock()
     revision, config = await runtime.control.config()
@@ -54,7 +56,7 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False, model_
     )
     matches = await store._rows(
         """SELECT j.id,j.status,j.cutoff,a.id IS NOT NULL,j.message_count,j.reason,j.end,j.partial,
-                  coalesce(j.profile,j.selected_profile),j.actual_model
+                  coalesce(j.profile,j.selected_profile),j.actual_model,j.narration,j.skill_version
            FROM dw_jobs j LEFT JOIN dw_articles a ON a.id=j.id AND a.expires>?
            WHERE j.scope=? AND (j.day=? OR (j.start<? AND j.end>?)) ORDER BY j.start LIMIT 1""",
         (now, scope, str(day), end, start),
@@ -67,10 +69,18 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False, model_
     )
     covered = bool(any(begin <= start and finish >= cutoff for begin, finish in spans))
     flags = await store._rows(
-        "SELECT manual_since,review_since,model_policy FROM dw_subscriptions WHERE scope=?",
-        (scope,),
+        "SELECT manual_since,review_since,model_policy,narration FROM dw_subscriptions WHERE scope=? AND revision=?",
+        (scope, sub[6]),
     )
-    manual, review, policy = flags[0]
+    if not flags:
+        raise Rejected("authorization_changed")
+    manual, review, policy, preferred = flags[0]
+    if old:
+        narration, skill_version = old[10:12]
+    elif preparing:
+        narration, skill_version = queued_writing
+    else:
+        narration, skill_version = preferred, WRITING_VERSION
     if policy != 4:
         raise Rejected("provider_consent_changed")
     history_rows = [item for item in rows if item[1] < eligible_start]
@@ -129,6 +139,9 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False, model_
                     )
         except (OSError, ValueError):
             reason = reason or "model_unavailable"
+    snapshot = [generation, sub[6], binding, str(day), start, end, cutoff, rows, gaps]
+    if skill_version:
+        snapshot.extend((narration, skill_version))
     return dict(
         day=str(day),
         zone=zone,
@@ -149,18 +162,15 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False, model_
         quote=quote,
         profile=name,
         model=model_id,
-        skill_version=WRITING_VERSION if not old else None,
+        skill_version=skill_version,
+        narration=narration,
         profile_key=profile_key,
         binding=binding,
         manual_profile=manual_profile,
         manual=manual,
         review=review,
         revision=revision,
-        snapshot=digest(
-            canonical(
-                [generation, sub[6], binding, str(day), start, end, cutoff, rows, gaps]
-            ).encode()
-        ),
+        snapshot=digest(canonical(snapshot).encode()),
         version=role_version,
         versions=versions,
         historical_versions=historical_versions,
@@ -195,7 +205,7 @@ async def queue_manual(channel, scope, plan, mode):
         db = store.db
         valid = await row(
             db,
-            """SELECT 1 FROM dw_subscriptions s JOIN users u ON u.id=s.scope WHERE s.scope=?
+            """SELECT s.narration FROM dw_subscriptions s JOIN users u ON u.id=s.scope WHERE s.scope=?
                AND s.revision=? AND s.model_since IS NOT NULL AND s.model_policy=4 AND u.consent=1 AND u.state='allowed'
                AND (?=0 OR s.manual_since IS NOT NULL)
                AND ?=coalesce((SELECT revision FROM data_generation WHERE user_id=s.scope),'')""",
@@ -203,6 +213,8 @@ async def queue_manual(channel, scope, plan, mode):
         )
         if not valid or sub is None:
             raise Rejected("authorization_changed")
+        if valid[0] != plan["narration"] or plan["skill_version"] != WRITING_VERSION:
+            raise Rejected("snapshot_changed")
         if plan["manual_profile"]:
             grant = await row(
                 db,
@@ -222,8 +234,8 @@ async def queue_manual(channel, scope, plan, mode):
         await db.execute(
             """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,status,
                 partial,created,updated,trigger,intent,cutoff,snapshot,config_revision,message_count,
-                selected_profile,selected_binding)
-               VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?,'manual',?,?,?,?,?,?,?)""",
+                selected_profile,selected_binding,narration,skill_version)
+               VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?,'manual',?,?,?,?,?,?,?,?,?)""",
             (
                 key,
                 scope,
@@ -244,6 +256,8 @@ async def queue_manual(channel, scope, plan, mode):
                 plan["count"],
                 plan["profile"],
                 plan["binding"],
+                plan["narration"],
+                plan["skill_version"],
             ),
         )
     return key

@@ -11,7 +11,7 @@ from .skill import WRITING_VERSION, digest
 from .storage import ROLE
 
 
-async def prepare_day(bot, role, job, config):
+async def prepare_day(bot, role, job, config, *, skill_version=WRITING_VERSION, narration=None):
     scope, day, zone, start, end, generation, consent, version, subscribed, model_since = job
     if role.version != version or version > 1000:
         raise Rejected("role_version_changed")
@@ -167,7 +167,8 @@ async def prepare_day(bot, role, job, config):
             ),
         ),
         "D",
-        skill_version=WRITING_VERSION,
+        skill_version=skill_version,
+        narration=narration,
     )
     return prepared, vault
 

@@ -5,6 +5,10 @@
 - W4 生产切换：606 passed/8 skipped（清理代理 env）；62 专项/迁移/旧版回滚；Native 3；每日创作 Playwright 2；Ruff/typecheck/Vite/Worker 20；候选 515 manifest OK。
 # 最终测试报告
 
+## VERA Daily Writer 1.2.0（2026-12-07）
+
+- Python 和 TAFFY 语料测试 657 项通过，6 项跳过，0 项失败。Ruff 与打包校验通过。两渠道均离线验证偏好隔离和队列冻结，Kimi 和 Mistral 使用相同的叙事指令。 [完整验收记录](docs/validation/VERA-W5-narration.md)
+
 ## VERA 文学加工 W5
 
 - 模型选择候选通过 54 项写作专项，2 项早期迁移测试缺指定源码路径而跳过。双渠道另用当前生产源码完成加法迁移与回退演练。TypeScript、Vite、Ruff 和 Safari 隔离验证通过。[模型选择发布候选](docs/validation/VERA-W5-model-choice-release.md)

@@ -67,6 +67,7 @@ async def test_manual_model_selection_requires_scope_grant_and_freezes_provider(
         kimi.open = choose
         for target in (user, neighbor):
             await authorize(channel, target, auto=False)
+            assert "第一人称" in await channel.command(target, "pov first")
             await capture(directory, channel, target, clock, tag=target.sender)
         clock.advance(seconds=1)
         day = local_day(clock)
@@ -102,6 +103,7 @@ async def test_manual_model_selection_requires_scope_grant_and_freezes_provider(
                 if not view["reason"]:
                     break
             assert view["model"] == MISTRAL_MODEL and "binding" not in view
+            assert view["narration"] == "first"
             body["action"] = "generate"
             confirmed = await client.post(path + "/confirm", json=body, headers=headers)
             assert confirmed.status_code == 200
@@ -118,7 +120,7 @@ async def test_manual_model_selection_requires_scope_grant_and_freezes_provider(
         assert len(mistral.calls) == len(kimi.calls) == 1
         for model in (mistral, kimi):
             assert model.calls[0][0][0]["content"].startswith(
-                instructions("D", version=WRITING_VERSION)
+                instructions("D", version=WRITING_VERSION, narration="first")
             )
         assert await channel.bot.store._rows(
             "SELECT actual_model,status FROM dw_jobs WHERE id=?", (key,)

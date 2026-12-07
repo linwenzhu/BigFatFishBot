@@ -19,7 +19,7 @@ from .material import bundle_hash, prepare_day
 from .mistral import MISTRAL_PROFILE
 from .planning import auto_control, due_at, preflight
 from .provider import WritingProvider
-from .skill import digest
+from .skill import NARRATION, W5_VERSION, WRITING_VERSION, digest
 from .storage import ROLE, DailyStore, guard, mark_once, provider_binding, row, window
 from .writer import VISIBLE_TOKENS, diagnose, parse_article
 
@@ -30,6 +30,7 @@ HELP = (
     "/daily-writing delivery on|off 管理自动发送授权\n"
     "/daily-writing manual on|off 管理手动投递授权\n/daily-writing review on|off 管理后台读稿授权\n"
     "/daily-writing retention <小时> <天> 变更留存许可\n/daily-writing capture pause|resume 管理采集\n"
+    "/daily-writing pov [third|first|second|free] 查看或设置叙事人称\n"
     "/daily-writing off 撤回并删除创作数据\n"
     "/daily-writing list [页码]\n/daily-writing read <编号> [页码]\n/daily-writing delete <编号>"
 )
@@ -50,7 +51,9 @@ class DailyChannel:
             return None
         try:
             async with self.runtime.provider.open(config) as (profile, _):
-                if profile.currency == config.currency and not getattr(profile, "manual_only", False):
+                if profile.currency == config.currency and not getattr(
+                    profile, "manual_only", False
+                ):
                     return revision, config, profile.key
         except (Rejected, OSError, ValueError, ModelUnavailable):
             pass
@@ -121,6 +124,10 @@ class DailyChannel:
         state, consent = await self.bot.store.user(scope)
         if state != "allowed" or not consent or not await self.permitted(scope):
             return "需要有效的聊天授权和 VERA 角色权限。"
+        if operation == "pov":
+            if not subscription:
+                return "请先开启每日文学创作。"
+            return await self.narration_preference(scope, subscription[6], fields)
         _, config = await self.runtime.control.config()
         if operation == "status":
             status = (
@@ -187,6 +194,32 @@ class DailyChannel:
         except (Rejected, ValueError, ModelUnavailable):
             return "创作模型当前不可用。"
         return HELP
+
+    async def narration_preference(self, scope, revision, fields):
+        store = self.bot.store
+        if len(fields) == 1:
+            current = await store._rows(
+                "SELECT narration FROM dw_subscriptions WHERE scope=? AND revision=?",
+                (scope, revision),
+            )
+            if not current:
+                return "创作授权已变化。"
+            label = NARRATION[current[0][0]][0]
+            return (
+                f"当前叙事偏好为{label}。\n"
+                "third 第三人称限知 · first 第一人称 · second 第二人称 · free 自由选择"
+            )
+        if len(fields) != 2 or fields[1] not in NARRATION:
+            return "可用选项为 third、first、second 或 free。"
+        selected = fields[1]
+        changed = await store._write(
+            """UPDATE dw_subscriptions SET narration=? WHERE scope=? AND revision=?
+               AND EXISTS(SELECT 1 FROM users WHERE id=? AND state='allowed' AND consent=1)""",
+            (selected, scope, revision, scope),
+        )
+        if not changed:
+            return "创作授权已变化。"
+        return f"已将之后新安排的作品设为{NARRATION[selected][0]}。"
 
     async def mistral_consent(self, scope, fields, subscription, config, now):
         if not subscription or subscription[5] is None:
@@ -479,9 +512,13 @@ class DailyRuntime:
                             )
                         return key
                 else:
+                    (narration,) = await row(
+                        db, "SELECT narration FROM dw_subscriptions WHERE scope=?", (scope,)
+                    )
                     await db.execute(
                         """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,
-                           status,reason,partial,created,updated,trigger,intent,cutoff,config_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           status,reason,partial,created,updated,trigger,intent,cutoff,config_revision,narration,skill_version)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (
                             key,
                             scope,
@@ -501,6 +538,8 @@ class DailyRuntime:
                             None if manual else "auto",
                             end,
                             revision,
+                            narration,
+                            WRITING_VERSION,
                         ),
                     )
                 if reason:
@@ -584,12 +623,13 @@ class DailyRuntime:
         bot = channel.bot
         rows = await bot.store._rows(
             """SELECT scope,day,zone,start,coalesce(cutoff,end),generation,consent,version,
-                      trigger,snapshot,selected_profile,selected_binding FROM dw_jobs WHERE id=?""",
+                      trigger,snapshot,selected_profile,selected_binding,narration,skill_version
+               FROM dw_jobs WHERE id=?""",
             (key,),
         )
         if not rows:
             return
-        *job, trigger, frozen, selected_name, binding = rows[0]
+        *job, trigger, frozen, selected_name, binding, narration, skill_version = rows[0]
         scope, stamp, _, start, end, generation, consent, _ = job
         role = await self.authorized(channel, key, revision, config)
         if not role:
@@ -601,7 +641,7 @@ class DailyRuntime:
                     scope,
                     date.fromisoformat(stamp),
                     cutoff=end,
-                    preparing=True,
+                    queued_writing=(narration, skill_version),
                     model_profile=selected_name,
                 )
                 if plan["snapshot"] != frozen or plan["reason"]:
@@ -618,6 +658,8 @@ class DailyRuntime:
                 role,
                 (*job, sub[4], sub[5]),
                 (sub[0], config, self.clock()),
+                skill_version=skill_version or W5_VERSION,
+                narration=narration,
             )
             if prepared.skip:
                 return await self.finish(channel, key, "skipped", prepared.skip)

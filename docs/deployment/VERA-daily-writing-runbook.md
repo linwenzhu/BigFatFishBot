@@ -57,3 +57,9 @@ PRAGMA integrity_check;
 - iLink context 只在适配器内存中，正数 BFF_ILINK_CONTEXT_SECONDS 可缩短 6 小时本地上限。重启、解绑和凭证轮换后等待真实新入站。平台接受、手机收件、实际会话时限和配额各自需要证据。
 - D16 排空前关闭创作与发送总开关。排空工具额外查看生成中和已领取/发送中的分片。未知结果不重发。未送达作品仍可从文集读取，额度和去重状态保留。
 - 回退原 D16 仍使用权威 SQLite，并先停用所有创作出站。回退到旧 W3 阅读器时，把 dw_config.value 改为严格 W3 可读字段，enabled=false、delivery=false。轮换授权修订，清除 auto_due、manual_since、review_since 和 model_since。清理采集副本与有效待发并保留文章、已受理回执及计量。再次升级保持关闭并重新取得有效授权。用备份恢复前核对撤回记录和旧队列。
+
+## W5 作品叙事人称
+
+QQ 和微信用户在本人会话发送 `/daily-writing pov` 查看偏好。默认第三人称限知，以沈见微为焦点。发送 `/daily-writing pov third`、`/daily-writing pov first`、`/daily-writing pov second` 或 `/daily-writing pov free` 切换。设置按当前渠道账号保存，入队时固定，只影响新安排的作品。Kimi 与 Mistral 使用同一规则。
+
+从当前 W5 集成版本发布纯写作改动时，可为 `scripts/deploy-writing-model-choice.py` 指定 `--keep-profiles` 和实际运行版本的 `--current`。发布流程复用现有模型配置、管理端构建和 Pi 依赖，并在切换前检查渠道与写作队列、备份双库。启动或校验失败时恢复旧 Core。 [验收记录](../validation/VERA-W5-narration.md)

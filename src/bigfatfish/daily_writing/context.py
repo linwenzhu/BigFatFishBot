@@ -16,7 +16,7 @@ from .contracts import (
     eligible_material,
     scoped,
 )
-from .skill import LEGACY_VERSION, RAW, digest, instructions
+from .skill import DEFAULT_NARRATION, LEGACY_VERSION, RAW, WRITING_VERSION, digest, instructions
 
 MAX_INPUT = 128_000
 SECTIONS = ("visible_lore", "relationship_state", "visible_memories", "known_plot_state")
@@ -47,6 +47,7 @@ def prepare(
     *,
     input_limit: int = MAX_INPUT,
     skill_version: str | None = LEGACY_VERSION,
+    narration: str | None = None,
 ) -> Prepared:
     try:
         zone = ZoneInfo(fixture.timezone)
@@ -64,6 +65,9 @@ def prepare(
     )
     if skill_version != LEGACY_VERSION:
         uid = digest(canonical([uid, skill_version]).encode())
+    if skill_version == WRITING_VERSION:
+        narration = DEFAULT_NARRATION if narration is None else narration
+        uid = digest(canonical([uid, narration]).encode())
     scope_ids = frozenset((fixture.synthetic_user_id, fixture.case_id))
 
     def skipped(reason, bound=0):
@@ -179,7 +183,9 @@ def prepare(
             )
         )
     counts["history_excluded"] = len(fixture.recent_articles) - len(history)
-    system = instructions(group, version=skill_version) if skill_version else RAW
+    system = (
+        instructions(group, version=skill_version, narration=narration) if skill_version else RAW
+    )
     while True:
         packet["prior_fiction_non_evidence"] = history
         # Escaping angle brackets makes quoted delimiter text inert inside the JSON frame.

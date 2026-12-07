@@ -131,6 +131,7 @@ DAILY_ADDITIONS = {
         "article_days": "INTEGER NOT NULL DEFAULT 30",
         "extended_since": "REAL",
         "capture_paused": "INTEGER NOT NULL DEFAULT 0",
+        "narration": "TEXT NOT NULL DEFAULT 'third' CHECK(narration IN ('third','first','second','free'))",
     },
     "dw_material": {"history": "INTEGER NOT NULL DEFAULT 0"},
     "dw_jobs": {
@@ -146,6 +147,8 @@ DAILY_ADDITIONS = {
         "config_revision": "INTEGER",
         "selected_profile": "TEXT",
         "selected_binding": "TEXT",
+        "narration": "TEXT CHECK(narration IN ('third','first','second','free'))",
+        "skill_version": "TEXT",
     },
     "dw_parts": {"instance": "TEXT", "context_witness": "TEXT"},
     "dw_usage": {
