@@ -20,6 +20,8 @@ interface Entry {
   next_day: string; next_at: string; eligible: boolean; actual_model?: string | null
 }
 interface View {
+  material_modes: string[]
+  extractors: { profile: string; model: string; currency: string; verified: boolean; verification: string }[]
   profiles: { profile: string; model: string; verified: boolean; manual_only?: boolean }[]
   skill_version?: string
   revision: number; config: Config; approved: boolean; entries: Entry[]; total: number
@@ -36,12 +38,19 @@ const notice = ref('')
 const selected = ref<Entry>()
 const day = ref('')
 const selectedProfile = ref('')
+const materialMode = ref('chat')
+const extractionProfile = ref('')
 const dates = ref<{ day: string; count: number }[]>([])
 interface Plan {
   day: string; start: number; end: number; cutoff: number; existing_cutoff: number | null;
   first: number | null; last: number | null; count: number; version: number; reason: string | null;
   partial: boolean; capture_gaps: number; state: string | null; existing: string | null; article: boolean;
   profile?: string; model?: string | null; skill_version?: string | null
+  material_mode?: string; extraction_profile?: string | null
+  materials?: Record<string, number | string | null>
+  stage_quotes?: { purpose: string; profile: string; model: string; currency: string;
+    input_bound: number; output_bound: number; native: number; usd: number }[]
+  available?: { requests?: number; native?: number; blocked?: boolean; system_ready?: boolean } | null
   quote: { native: number; usd: number; currency: string } | null
 }
 const plan = ref<Plan>()
@@ -104,6 +113,8 @@ async function preflight() {
   const params = query(selected.value)
   params.set('day', day.value)
   if (selectedProfile.value) params.set('profile', selectedProfile.value)
+  params.set('material_mode', materialMode.value)
+  if (materialMode.value === 'literary' && extractionProfile.value) params.set('extraction_profile', extractionProfile.value)
   plan.value = await request<Plan>('daily-writing/preview?' + params.toString())
 }
 async function inspect(entry: Entry) {
@@ -111,6 +122,8 @@ async function inspect(entry: Entry) {
     selected.value = entry
     day.value = localToday(entry)
     selectedProfile.value = data.value?.config.profile || ''
+    materialMode.value = 'chat'
+    extractionProfile.value = data.value?.extractors[0]?.profile || ''
     plan.value = undefined
     article.value = undefined
     const params = query(entry).toString()
@@ -124,6 +137,10 @@ async function changeDay() {
   article.value = undefined
   plan.value = undefined
   await action(preflight)
+}
+function changeMode() {
+  if (materialMode.value !== 'literary') extractionProfile.value = ''
+  changeDay()
 }
 async function readArticle() {
   await action(async () => {
@@ -150,6 +167,8 @@ async function operate(entry: Entry, operation: Operation) {
     const body = { action: operation, channel: entry.channel, user: entry.user,
       day: dated ? day.value : null,
       profile: ['generate', 'generate_and_send'].includes(operation) ? selectedProfile.value || null : null,
+      material_mode: ['generate', 'generate_and_send'].includes(operation) ? materialMode.value : 'chat',
+      extraction_profile: ['generate', 'generate_and_send'].includes(operation) && materialMode.value === 'literary' ? extractionProfile.value || null : null,
       article: ['retry', 'cancel_delivery', 'delete_article'].includes(operation) ?
         (selected.value?.user === entry.user ? plan.value?.existing || entry.id : entry.id) : null }
     const result = await request<{ confirmation: string; preview?: Plan }>('daily-writing/confirm', body)
@@ -240,7 +259,29 @@ onMounted(refresh)
                          :label="profile.model" :disabled="!profile.verified" />
             </el-select>
           </el-form-item>
+          <el-form-item label="素材模式">
+            <el-select v-model="materialMode" aria-label="素材模式" @change="changeMode">
+              <el-option label="Chat · 直接读聊天" value="chat" />
+              <el-option label="Memory · 只读合法归档" value="memory" />
+              <el-option label="Literary · 独立提炼" value="literary" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="materialMode === 'literary'" label="文学提炼档案">
+            <el-select v-model="extractionProfile" aria-label="文学提炼档案" no-data-text="未配置独立提炼器" @change="changeDay">
+              <el-option v-for="item in data.extractors" :key="item.profile" :value="item.profile"
+                         :label="`${item.profile} · ${item.model}`" />
+            </el-select>
+          </el-form-item>
         </div>
+        <p v-if="materialMode === 'literary' && !data.extractors.length" class="writing-hint">
+          Literary 暂不可用：未配置独立提炼器。不会偷偷回退 Chat。
+        </p>
+        <p class="writing-hint">
+          素材处理授权须由所属账号发送：
+          /daily-writing processing extract、
+          /daily-writing processing memory &lt;作者档案&gt;、
+          /daily-writing processing literary &lt;作者档案&gt;。
+        </p>
         <template v-if="plan">
           <p aria-live="polite">
             {{ plan.day }} · {{ plan.count }} 条 · {{ plan.partial ? '部分覆盖' : '完整覆盖' }}
@@ -249,6 +290,18 @@ onMounted(refresh)
             <span v-if="plan.skill_version"> · 写作 Skill v{{ plan.skill_version }}</span>
             <span v-if="plan.reason"> · {{ reasons[plan.reason] || plan.reason }}</span>
             <span v-if="plan.quote"> · 最高约 {{ cost(plan.quote.native, plan.quote.currency) }}</span>
+          </p>
+          <p v-if="plan.materials" class="writing-hint">
+            素材明细：
+            <span v-for="(value, key) in plan.materials" :key="key">{{ key }}={{ value }} </span>
+          </p>
+          <p v-if="plan.stage_quotes?.length" class="writing-hint">
+            分阶段报价：
+            <span v-for="stage in plan.stage_quotes" :key="stage.purpose">
+              {{ stage.purpose }} {{ stage.model }} {{ stage.input_bound }}+{{ stage.output_bound }} tokens
+              {{ cost(stage.native, stage.currency) }}；
+            </span>
+            <span v-if="plan.available">剩余请求 {{ plan.available.requests }} · 剩余额度 {{ cost(plan.available.native || 0) }} · 系统预算 {{ plan.available.system_ready ? '可用' : '不足' }}</span>
           </p>
           <p class="writing-hint" data-testid="writing-blocked-reason">
             <template v-if="!data.approved">生成按钮已禁用：缺少独立部署批准。</template>
