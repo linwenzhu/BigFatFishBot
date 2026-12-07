@@ -154,5 +154,6 @@ DAILY_ADDITIONS = {
         "fx_basis": "TEXT",
         "fx_until": "REAL",
         "created": "REAL",
+        "stage": "TEXT NOT NULL DEFAULT 'legacy'",
     },
 }

@@ -351,3 +351,44 @@ async def test_native_and_usd_ledger_are_distinct(tmp_path):
         assert (
             await channel.bot.store._rows("SELECT cost FROM model_daily WHERE scope='global'")
         ) == [(12,)]
+
+
+async def test_global_budget_denial_does_not_consume_writing_day(tmp_path):
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        await settings(daily, auto_enabled=False)
+        channel, user = daily.channels["qq"], message()
+        await authorize(channel, user, auto=False)
+        await capture(directory, channel, user, clock)
+        clock.advance(seconds=1)
+        day = local_day(clock)
+        shared = channel.bot.budget.global_budget
+        shared.limits = (1, *shared.limits[1:])
+        other = daily.channels["ilink"].bot.store
+        assert await other.reserve_model(
+            str(day),
+            "temporary",
+            50,
+            10,
+            shared.limits,
+            (1, 1000),
+            str(day),
+            meter=("temporary-hold", "default", "fake", "fake", "fake"),
+        )
+        job = await queue_manual(
+            channel, user.user, await preflight(channel, user.user, day), "generate_only"
+        )
+        await daily.tick()
+        assert not fake.calls
+        assert not await channel.bot.store._rows("SELECT 1 FROM dw_once")
+        assert await channel.bot.store._rows("SELECT status FROM dw_jobs") == [
+            ("retriable_pre_egress",)
+        ]
+        assert await other.release_model_hold("temporary-hold")
+        plan = await preflight(channel, user.user, day)
+        assert plan["retry_job"] == job and not plan["reason"]
+        assert await queue_manual(channel, user.user, plan, "generate_only") == job
+        await daily.tick()
+        assert len(fake.calls) == 1
+        assert await channel.bot.store._rows("SELECT status FROM dw_jobs WHERE id=?", (job,)) == [
+            ("generated",)
+        ]

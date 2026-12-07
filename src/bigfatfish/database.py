@@ -57,6 +57,10 @@ MODEL_METER_SCHEMA = (
         state TEXT NOT NULL, reason TEXT
     )""",
     "CREATE INDEX IF NOT EXISTS d17_model_attempts_day ON d17_model_attempts(day,state)",
+    """CREATE TABLE IF NOT EXISTS d17_model_holds (
+        id TEXT PRIMARY KEY REFERENCES d17_model_attempts(id) ON DELETE CASCADE,
+        user_scope TEXT NOT NULL, tokens INTEGER NOT NULL, cost INTEGER NOT NULL
+    )""",
 )
 
 MODEL_CONSENT = """CREATE TABLE IF NOT EXISTS model_consent (

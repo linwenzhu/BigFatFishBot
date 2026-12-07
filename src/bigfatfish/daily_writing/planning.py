@@ -6,7 +6,25 @@ from zoneinfo import ZoneInfo
 from .context import canonical
 from .contracts import Rejected
 from .skill import digest
-from .storage import row, window
+from .storage import once_used, row, window
+
+REOPENABLE = frozenset({"skipped", "cancelled", "retriable_pre_egress"})
+PERMANENT_REASONS = frozenset({"daily_attempt_already_used", "user_deleted", "admin_deleted"})
+
+
+async def can_reopen(db, scope, state, reason, attempt, day, start, end, now):
+    if state not in REOPENABLE or reason in PERMANENT_REASONS:
+        return False
+    if attempt and not await row(
+        db, "SELECT 1 FROM d17_model_attempts WHERE id=? AND state='released'", (attempt,)
+    ):
+        # A rejected system hold has no model attempt row, but a definite released
+        # reservation can be recorded in the job's pre-dispatch status.
+        if state != "retriable_pre_egress" or await row(
+            db, "SELECT 1 FROM d17_model_attempts WHERE id=?", (attempt,)
+        ):
+            return False
+    return not await once_used(db, scope, day, start, end, now)
 
 
 def due_at(stamp, zone, at, *, following=False):
@@ -52,12 +70,17 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         (scope, eligible_start, cutoff),
     )
     matches = await store._rows(
-        """SELECT j.id,j.status,j.cutoff,a.id IS NOT NULL,j.message_count,j.reason,j.end,j.partial
+        """SELECT j.id,j.status,j.cutoff,a.id IS NOT NULL,j.message_count,j.reason,j.end,j.partial,j.attempt
            FROM dw_jobs j LEFT JOIN dw_articles a ON a.id=j.id AND a.expires>?
            WHERE j.scope=? AND (j.day=? OR (j.start<? AND j.end>?)) ORDER BY j.start LIMIT 1""",
         (now, scope, str(day), end, start),
     )
     old = matches[0] if matches and not preparing else None
+    retry_job = None
+    if old and not old[3]:
+        async with store.lock:
+            if await can_reopen(store.db, scope, old[1], old[5], old[8], str(day), start, end, now):
+                retry_job, old = old[0], None
     spans = await store._rows(
         """SELECT start,coalesce(end,?) FROM dw_coverage WHERE scope=? AND consent=? AND start<?
            AND (end IS NULL OR end>?) ORDER BY start""",
@@ -134,6 +157,24 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         article=bool(old and old[3]),
         existing_cutoff=(old[2] or old[6]) if old else None,
         reason=reason,
+        reason_code=reason,
+        retry_job=retry_job,
+        allowed_actions=(
+            (["preview_article"] if review else [])
+            + (
+                ["send_existing"]
+                if manual
+                and config.delivery
+                and sub[0] in config.channels
+                and old[1] in {"generated", "partial", "waiting_context", "waiting_limit"}
+                and old[5] != "delivery_unknown"
+                else []
+            )
+            if old and old[3]
+            else ["generate"]
+            if not old and not reason and config.enabled and runtime.provider.approved
+            else []
+        ),
         quote=quote,
         manual=manual,
         review=review,
@@ -187,11 +228,41 @@ async def queue_manual(channel, scope, plan, mode):
             raise Rejected("authorization_changed")
         existing = await row(
             db,
-            "SELECT id FROM dw_jobs WHERE scope=? AND (day=? OR (start<? AND end>?))",
+            """SELECT id,status,reason,attempt FROM dw_jobs
+               WHERE scope=? AND (day=? OR (start<? AND end>?))""",
             (scope, plan["day"], plan["end"], plan["start"]),
         )
         if existing:
-            raise Rejected("daily_job_exists")
+            if existing[0] != plan["retry_job"] or not await can_reopen(
+                db, scope, *existing[1:], plan["day"], plan["start"], plan["end"], now
+            ):
+                raise Rejected("daily_job_exists")
+            if await row(db, "SELECT 1 FROM dw_articles WHERE id=?", (existing[0],)):
+                raise Rejected("daily_job_exists")
+            await db.execute(
+                """UPDATE dw_jobs SET day=?,zone=?,start=?,end=?,generation=?,consent=?,version=?,
+                   partial=?,updated=?,trigger='manual',intent=?,cutoff=?,snapshot=?,config_revision=?,
+                   message_count=?,status='pending',reason=NULL,attempt=NULL,reserved=NULL
+                   WHERE id=?""",
+                (
+                    plan["day"],
+                    plan["zone"],
+                    plan["start"],
+                    plan["end"],
+                    plan["generation"],
+                    plan["consent"],
+                    plan["version"],
+                    int(plan["partial"]),
+                    now,
+                    "manual" if mode == "generate_and_send" else None,
+                    plan["cutoff"],
+                    plan["snapshot"],
+                    revision,
+                    plan["count"],
+                    existing[0],
+                ),
+            )
+            return existing[0]
         await db.execute(
             """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,status,
                 partial,created,updated,trigger,intent,cutoff,snapshot,config_revision,message_count)

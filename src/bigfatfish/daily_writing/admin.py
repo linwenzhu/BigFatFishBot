@@ -158,7 +158,8 @@ def install(route, runtime, session, change, alias):
         day = datetime.fromtimestamp(now, ZoneInfo("Asia/Shanghai")).date().isoformat()
         (usage,) = await runtime.control.store._rows(
             """SELECT coalesce(sum(CASE WHEN day=? THEN coalesce(actual,reserved) ELSE 0 END),0),
-                      coalesce(sum(coalesce(actual,reserved)),0),sum(day=?),count(*) FROM dw_usage WHERE currency=?""",
+                      coalesce(sum(coalesce(actual,reserved)),0),sum(day=?),count(*) FROM dw_usage
+                      WHERE currency=? AND stage<>'released'""",
             (day, day, config.currency),
         )
         options = getattr(runtime.provider, "options", None)

@@ -302,31 +302,38 @@ class DailyRuntime:
         for channel in self.channels.values():
             await channel.storage.maintain(self.clock())
 
+    async def release_unstarted(self, attempt):
+        central = self.control.store
+        for channel in self.channels.values():
+            store = channel.bot.store
+            await store.release_model_hold(attempt)
+            states = await store._rows(
+                "SELECT state FROM d17_model_attempts WHERE id=?", (attempt,)
+            )
+            if states and states[0][0] != "released":
+                return False
+        return bool(
+            await central._write(
+                """UPDATE dw_usage SET stage='released',blocked=0,actual=0,system_actual=0
+               WHERE attempt=? AND stage='reserved' AND actual IS NULL""",
+                (attempt,),
+            )
+        )
+
     async def recover_reservations(self):
-        # A reservation has no permission to leave the process until a channel
-        # has persisted the matching attempt on the job.
         central = self.control.store
         attempts = await central._rows(
-            """SELECT attempt FROM dw_usage WHERE blocked=1 AND actual IS NULL AND created<?""",
+            "SELECT attempt FROM dw_usage WHERE stage='reserved' AND created<?",
             (self.clock() - 180,),
         )
         for (attempt,) in attempts:
-            retained = False
-            for channel in self.channels.values():
-                if await channel.bot.store._rows(
-                    "SELECT 1 FROM dw_jobs WHERE attempt=?", (attempt,)
-                ):
-                    retained = True
-                    break
-            # Once a job was deleted on withdrawal, its fee is still possible.
-            # Only release rows explicitly recorded as never having armed a job.
-            if not retained and await central._rows(
-                "SELECT 1 FROM dw_usage WHERE attempt=? AND system_reserved IS NULL",
-                (attempt,),
-            ):
-                await central._write(
-                    "DELETE FROM dw_usage WHERE attempt=? AND actual IS NULL", (attempt,)
-                )
+            if await self.release_unstarted(attempt):
+                for channel in self.channels.values():
+                    await channel.bot.store._write(
+                        """UPDATE dw_jobs SET status='retriable_pre_egress',reason='interrupted'
+                           WHERE attempt=? AND status='reserved'""",
+                        (attempt,),
+                    )
 
     async def tick(self):
         await self.maintain()
@@ -508,8 +515,16 @@ class DailyRuntime:
         return day, zone, start, end, reason
 
     async def finish(self, channel, key, status, reason, *, in_transaction=False):
-        sql = """UPDATE dw_jobs SET status=?,reason=?,updated=?
-                 WHERE id=? AND status IN ('pending','generating')"""
+        if not in_transaction:
+            attempts = await channel.bot.store._rows(
+                "SELECT attempt FROM dw_jobs WHERE id=? AND status='reserved'", (key,)
+            )
+            if attempts and attempts[0][0]:
+                await self.release_unstarted(attempts[0][0])
+        sql = """UPDATE dw_jobs SET status=CASE
+                    WHEN status IN ('pending','reserved') AND trigger='manual'
+                    THEN 'retriable_pre_egress' ELSE ? END,reason=?,updated=?
+                 WHERE id=? AND status IN ('pending','reserved','generating')"""
         values = status, reason, self.clock(), key
         if in_transaction:
             await channel.bot.store.db.execute(sql, values)
@@ -523,7 +538,7 @@ class DailyRuntime:
                JOIN users u ON u.id=s.scope WHERE j.id=? AND s.revision=j.consent
                AND s.model_since IS NOT NULL AND s.model_policy=4 AND u.state='allowed' AND u.consent=1
                AND j.generation=coalesce((SELECT revision FROM data_generation WHERE user_id=s.scope),'')
-               AND j.status IN ('pending','generating')""",
+               AND j.status IN ('pending','reserved','generating')""",
             (key,),
         )
         if rows and self.directory.accepting and self.provider.approved and config.enabled:
@@ -593,12 +608,17 @@ class DailyRuntime:
                         return await self.finish(channel, key, "cancelled", "authorization_changed")
 
                     async def egress_authorized():
-                        return self.directory.accepting and bool(
-                            await self.authorized(channel, key, revision, config)
-                        )
+                        if not self.directory.accepting or not await self.authorized(
+                            channel, key, revision, config
+                        ):
+                            return False
+                        await self.start_egress(channel, key, job, attempt[0])
+                        return True
 
                     if isinstance(self.provider, WritingProvider):
                         model.writing_authorize = egress_authorized
+                    elif not await egress_authorized():
+                        raise Rejected("authorization_changed")
                     async with asyncio.timeout(min(profile.timeout, 120)):
                         result = await model.complete(
                             list(prepared.messages), max_tokens=VISIBLE_TOKENS, json_mode=True
@@ -613,7 +633,9 @@ class DailyRuntime:
             await self.finish(channel, key, "unknown", "timeout")
         except Rejected as error:
             await self.finish(channel, key, "failed", str(error))
-        except (ValidationError, ModelUnavailable, ValueError) as error:
+        except ModelUnavailable:
+            await self.finish(channel, key, "unknown", "provider_outcome_unknown")
+        except (ValidationError, ValueError) as error:
             await self.finish(channel, key, "failed", type(error).__name__)
         except Exception as error:
             log.warning("daily_writing_failed", extra={"error_type": type(error).__name__})
@@ -645,7 +667,7 @@ class DailyRuntime:
                 db,
                 """SELECT coalesce(sum(CASE WHEN currency=? THEN coalesce(actual,reserved) END),0),
                        coalesce(sum(CASE WHEN currency=? AND scope_key=? THEN coalesce(actual,reserved) END),0),
-                       count(*),coalesce(max(blocked OR actual>reserved),0) FROM dw_usage WHERE day=?""",
+                       count(*),coalesce(max(blocked OR actual>reserved),0) FROM dw_usage WHERE day=? AND stage<>'released'""",
                 (profile.currency, profile.currency, scope_key, str(day)),
             )
             if (
@@ -656,8 +678,8 @@ class DailyRuntime:
             ):
                 return None
             await db.execute(
-                """INSERT INTO dw_usage(attempt,day,scope_key,reserved,blocked,currency,system_reserved,fx_ppm,fx_basis,fx_until,created)
-                   VALUES(?,?,?,?,1,?,?,?,?,?,?)""",
+                """INSERT INTO dw_usage(attempt,day,scope_key,reserved,blocked,currency,system_reserved,fx_ppm,fx_basis,fx_until,created,stage)
+                   VALUES(?,?,?,?,1,?,?,?,?,?,?,'reserved')""",
                 (
                     attempt,
                     str(day),
@@ -682,9 +704,8 @@ class DailyRuntime:
                 db, "SELECT start,end FROM dw_jobs WHERE id=? AND status='pending'", (key,)
             )
             valid = bool(full and await guard(db, scope, generation, consent))
-            allowed = valid and await mark_once(db, scope, job[1], *full, now)
             cursor = await db.execute(
-                """UPDATE dw_jobs SET status='generating',profile=?,currency=?,prompt_hash=?,bundle_hash=?,
+                """UPDATE dw_jobs SET status='reserved',profile=?,currency=?,prompt_hash=?,bundle_hash=?,
                    message_count=?,attempt=?,reserved=?,updated=? WHERE id=? AND status='pending' AND ?""",
                 (
                     profile.name,
@@ -696,7 +717,7 @@ class DailyRuntime:
                     cost,
                     now,
                     key,
-                    allowed,
+                    valid,
                 ),
             )
             claimed = bool(cursor.rowcount)
@@ -717,7 +738,15 @@ class DailyRuntime:
                 (settings.user_daily_requests, settings.user_daily_tokens),
                 str(day - timedelta(days=14)),
             )
-            meter = (attempt, ROLE, "daily-writing", profile.model_id, profile.name)
+            meter = (
+                attempt,
+                ROLE,
+                "daily-writing",
+                profile.model_id,
+                profile.name,
+                "daily-writing",
+                "USD",
+            )
             accepted = (
                 await system.reserve(store, *args, meter=meter)
                 if system
@@ -725,10 +754,40 @@ class DailyRuntime:
             )
             if accepted:
                 return attempt, day, tokens, cost, system_cost
-        await central._write("DELETE FROM dw_usage WHERE attempt=? AND actual IS NULL", (attempt,))
-        if valid and not allowed:
-            raise Rejected("daily_attempt_already_used")
+        await self.release_unstarted(attempt)
         return None
+
+    async def start_egress(self, channel, key, job, attempt):
+        scope, day, _, _, _, generation, consent, _ = job
+        central = self.control.store
+        holds = await central._rows(
+            "SELECT 1 FROM dw_usage WHERE attempt=? AND stage='reserved'", (attempt,)
+        )
+        store = channel.bot.store
+        async with store.transaction():
+            db = store.db
+            full = await row(
+                db,
+                "SELECT start,end FROM dw_jobs WHERE id=? AND attempt=? AND status='reserved'",
+                (key, attempt),
+            )
+            held = await row(
+                db, "SELECT 1 FROM d17_model_attempts WHERE id=? AND state='reserved'", (attempt,)
+            )
+            if not (holds and full and held and await guard(db, scope, generation, consent)):
+                raise Rejected("authorization_changed")
+            if not await mark_once(db, scope, day, *full, self.clock()):
+                raise Rejected("daily_attempt_already_used")
+            await db.execute(
+                "UPDATE dw_jobs SET status='generating',updated=? WHERE id=?", (self.clock(), key)
+            )
+            await db.execute(
+                "UPDATE d17_model_attempts SET state='egress_started' WHERE id=?", (attempt,)
+            )
+        await central._write(
+            "UPDATE dw_usage SET stage='egress_started' WHERE attempt=? AND stage='reserved'",
+            (attempt,),
+        )
 
     async def complete(
         self, channel, key, job, revision, config, profile, prepared, vault, reserved, result
@@ -758,11 +817,14 @@ class DailyRuntime:
         system_actual = profile.system_cost(measured)
         store = channel.bot.store
         settled = await self.control.store._write(
-            "UPDATE dw_usage SET actual=?,system_actual=? WHERE attempt=? AND actual IS NULL",
+            "UPDATE dw_usage SET actual=?,system_actual=?,stage='settled' WHERE attempt=? AND actual IS NULL",
             (measured, system_actual, attempt),
         )
         if not settled:
             return
+        overrun = (
+            measured > cost or input_tokens > prepared.input_bound or output_tokens > profile.output
+        )
         await store.settle_model(
             str(day),
             scope,
@@ -778,6 +840,7 @@ class DailyRuntime:
                 write,
                 reasoning,
             ),
+            overrun=overrun,
         )
         await store._write(
             """UPDATE dw_jobs SET actual=?,input_tokens=?,output_tokens=?,actual_model=?
@@ -791,7 +854,7 @@ class DailyRuntime:
                 attempt,
             ),
         )
-        if measured > cost or input_tokens > prepared.input_bound or output_tokens > profile.output:
+        if overrun:
             raise Rejected("usage_exceeds_reservation")
         if result.model_version != profile.model_id:
             raise Rejected("unexpected_model_identity")

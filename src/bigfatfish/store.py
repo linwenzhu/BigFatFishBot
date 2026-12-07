@@ -1045,6 +1045,10 @@ class Store:
                     (identifier, day, purpose, currency),
                 )
                 await self.db.execute(
+                    "INSERT INTO d17_model_holds VALUES(?,?,?,?)",
+                    (identifier, f"user:{user}", tokens, cost),
+                )
+                await self.db.execute(
                     "DELETE FROM d13_model_meter WHERE day < ?", (discard_before,)
                 )
             return True
@@ -1110,6 +1114,29 @@ class Store:
                 "SELECT 1 FROM d17_model_attempts WHERE day=? AND state='overrun' LIMIT 1", (day,)
             )
         )
+
+    async def release_model_hold(self, identifier):
+        """Refund a reservation only if dispatch has not won the database CAS."""
+        async with self.transaction():
+            async with self.db.execute(
+                """SELECT a.day,h.user_scope,h.tokens,h.cost FROM d17_model_attempts a
+                   JOIN d17_model_holds h USING(id) WHERE a.id=? AND a.state='reserved'""",
+                (identifier,),
+            ) as cursor:
+                hold = await cursor.fetchone()
+            if not hold:
+                return False
+            day, user_scope, tokens, cost = hold
+            await self.db.execute(
+                "UPDATE d17_model_attempts SET state='released',reason='before_dispatch' WHERE id=?",
+                (identifier,),
+            )
+            await self.db.execute(
+                """UPDATE model_daily SET requests=max(0,requests-1),
+                   tokens=max(0,tokens-?),cost=max(0,cost-?) WHERE day=? AND scope IN ('global',?)""",
+                (tokens, cost, day, user_scope),
+            )
+            return True
 
     async def add_usage(self, user: str, model: str, prompt: int, output: int) -> None:
         await self._write(

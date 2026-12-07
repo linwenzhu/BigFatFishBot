@@ -36,16 +36,26 @@ async def guard(db, scope, generation, revision):
     )
 
 
+async def once_used(db, scope, day, start, end, now):
+    secret = await row(db, "SELECT secret FROM dw_secret WHERE id=1")
+    if not secret:
+        return False
+    opaque = hmac_digest(secret[0], scope.encode(), "sha256").hex()
+    return bool(
+        await row(
+            db,
+            "SELECT 1 FROM dw_once WHERE opaque=? AND expires>? AND (day=? OR (start<? AND end>?))",
+            (opaque, now, day, end, start),
+        )
+    )
+
+
 async def mark_once(db, scope, day, start, end, now):
+    if await once_used(db, scope, day, start, end, now):
+        return False
     await db.execute("INSERT OR IGNORE INTO dw_secret VALUES(1,randomblob(32))")
     secret = (await row(db, "SELECT secret FROM dw_secret WHERE id=1"))[0]
     opaque = hmac_digest(secret, scope.encode(), "sha256").hex()
-    if await row(
-        db,
-        "SELECT 1 FROM dw_once WHERE opaque=? AND expires>? AND (day=? OR (start<? AND end>?))",
-        (opaque, now, day, end, start),
-    ):
-        return False
     await db.execute(
         "INSERT OR REPLACE INTO dw_once VALUES(?,?,?,?,?)",
         (opaque, day, start, end, now + 49 * 3600),
