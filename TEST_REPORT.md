@@ -5,6 +5,12 @@
 - W4 生产切换：606 passed/8 skipped（清理代理 env）；62 专项/迁移/旧版回滚；Native 3；每日创作 Playwright 2；Ruff/typecheck/Vite/Worker 20；候选 515 manifest OK。
 # 最终测试报告
 
+## VERA 文学加工 W5
+
+- 新增 Kimi 原生与 Mistral 原生，五组 HTTP Mock 均通过。专项 78 项通过，Ruff 与离线 wheel 通过。
+- 全量候选 618 通过、6 跳过、同基线 10 个本地端口失败。真实模型请求 0，真实支出 0。
+- [W5 验收和匿名样稿](docs/validation/VERA-W5-literary-transformation-mistral-pilot.md)
+
 ## VERA 每日文学创作 W4
 
 - 专项与实际回滚 37 通过。D16 集成 Python 全量 598 通过、6 跳过，10 个本地端口失败节点同环境基线一致。浏览器断言受权限阻塞，真实模型调用与渠道发送为零。
