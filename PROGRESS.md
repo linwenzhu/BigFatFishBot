@@ -12,6 +12,10 @@
 - 2026-12-07：W4 生产部署完成（候选 65fc27b2，606 Python/62 专项/3 Native/2 每日创作 Playwright；Daily Writing 关闭，真实模型与发送 0）。
 # 项目进度
 
+## W8 文学素材架构
+
+- W801 核对 W7 基线、素材来源与三模式边界。 [核心记录](docs/validation/VERA-W8-core.md)
+
 ## VERA Daily Writer 1.2.0（2026-12-07）
 
 - 第三人称限知默认以沈见微为焦点。QQ 和微信各自保存用户叙事偏好，Kimi 与 Mistral 共用。排队时固定人称与 Skill 版本，保留既有作品及 W5 样稿回放。 [验收记录](docs/validation/VERA-W5-narration.md)
