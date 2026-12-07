@@ -107,10 +107,30 @@ def install_admin(
     route = APIRouter(prefix="/v2/admin")
     auth_file = auth_file or (bot.settings.data_dir / "admin-auth.json")
     try:
-        credentials: AdminCredentials | None = load_credentials(auth_file)
+        initial = load_credentials(auth_file)
     except (OSError, ValueError):
-        credentials = None
-    key_bytes = key.encode() or (credentials.secret if credentials else b"bff-admin")
+        initial = None
+    credential_seen = auth_file.exists() or initial is not None
+    key_bytes = key.encode() or (initial.secret if initial else b"bff-admin")
+    legacy_enabled = bool(key and bot.settings.admin_legacy_key_enabled)
+
+    def current_credentials() -> AdminCredentials | None:
+        nonlocal credential_seen
+        try:
+            credentials = load_credentials(auth_file)
+        except (OSError, ValueError):
+            raise HTTPException(503, "本机管理凭证不可用") from None
+        if credentials is None and credential_seen:
+            raise HTTPException(503, "本机管理凭证不可用")
+        credential_seen |= credentials is not None
+        return credentials
+
+    def session_epoch(credentials: AdminCredentials | None) -> str:
+        generation = (
+            str(credentials.epoch).encode() + credentials.secret if credentials else b"legacy-only"
+        )
+        return hashlib.sha256(generation).hexdigest()
+
     sessions = AdminSessions(sessions_path(auth_file))
     runtime_control = RuntimeControl(
         directory,
@@ -138,10 +158,16 @@ def install_admin(
         ):
             raise HTTPException(403, "仅允许本机同源请求")
 
+    def require_local(request: Request) -> None:
+        peer = request.client.host if request.client else ""
+        if peer not in {"127.0.0.1", "::1"} or request.url.hostname not in {"127.0.0.1", "::1"}:
+            raise HTTPException(403, "仅允许本机请求")
+
     async def session(request: Request) -> str:
+        require_local(request)
         presented = request.cookies.get(COOKIE, "")
         csrf = sessions.get(
-            presented, epoch=credentials.epoch if credentials else 0, now=time.time()
+            presented, epoch=session_epoch(current_credentials()), legacy_enabled=legacy_enabled
         )
         if csrf is None:
             raise HTTPException(401, "请登录管理平台")
@@ -161,9 +187,8 @@ def install_admin(
     async def login(body: Login, request: Request, response: Response):
         origin(request)
         now = time.monotonic()
-        peer = request.client.host if request.client else ""
-        if peer not in {"127.0.0.1", "::1"}:
-            raise HTTPException(403, "仅允许本机请求")
+        require_local(request)
+        peer = request.client.host
         source = sources.setdefault(peer, deque())
         for history, limit in ((attempts, 10), (source, 6)):
             while history and history[0] <= now - 60:
@@ -172,26 +197,38 @@ def install_admin(
                 raise HTTPException(429, "请稍后重试")
         attempts.append(now)
         source.append(now)
+        credentials = current_credentials()
+        epoch = session_epoch(credentials)
+        method = "password"
         if body.credential is not None:
-            if not key or not hmac.compare_digest(digest(body.credential), digest(key)):
+            method = "legacy_key"
+            matched = legacy_enabled and hmac.compare_digest(digest(body.credential), digest(key))
+            await store._write(
+                "INSERT INTO admin_audit (action,target,ok,created) VALUES (?,?,?,?)",
+                ("legacy_key_login", "local_admin", int(matched), int(time.time())),
+            )
+            if not matched:
                 raise HTTPException(401, "登录失败")
             username = "admin"
         else:
             if credentials is None or not body.username or body.password is None:
                 raise HTTPException(401, "本机尚未设置管理密码")
             if not hmac.compare_digest(
-                body.username, credentials.username
-            ) or not credentials.verify(body.password):
+                body.username.encode(), credentials.username.encode()
+            ) or not await asyncio.to_thread(credentials.verify, body.password):
                 raise HTTPException(401, "用户名或密码错误")
             username = credentials.username
+        if epoch != session_epoch(current_credentials()):
+            raise HTTPException(401, "管理凭证已轮换，请重新登录")
         seconds = REMEMBER_SECONDS if body.remember else SESSION_SECONDS
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
         sessions.add(
             token,
             csrf,
             seconds=seconds,
-            epoch=credentials.epoch if credentials else 0,
+            epoch=epoch,
             username=username,
+            method=method,
             remember=body.remember,
             now=time.time(),
         )
@@ -216,7 +253,26 @@ def install_admin(
     async def runtime(response: Response):
         response.headers["Cache-Control"] = "no-store"
         snapshot = runtime_control.describe()
-        return {**snapshot, "active": snapshot["effective_runtime"], "legacy": True}
+        writing_usage = await store._rows(
+            """SELECT currency,count(*),sum(reserved),sum(actual),count(actual)
+               FROM dw_usage WHERE created>=? AND stage IN ('egress_started','settled','legacy')
+               GROUP BY currency""",
+            (time.time() - bot.runtime_metrics.window_seconds,),
+        )
+        return {
+            **snapshot,
+            "active": snapshot["effective_runtime"],
+            "legacy": True,
+            "writing_costs": {
+                currency: {
+                    "requests": count,
+                    "reserved_at_dispatch": reserved,
+                    "known": known,
+                    "known_count": known_count,
+                }
+                for currency, count, reserved, known, known_count in writing_usage
+            },
+        }
 
     @route.get("/models", dependencies=[Depends(session)])
     async def models(response: Response):
@@ -895,8 +951,16 @@ def install_admin(
                 )
             )
         return [
-            dict(action=a, target=t, ok=bool(o), created=c, channel=name)
-            for a, t, o, c, name in sorted(rows, key=lambda row: -row[3])[:100]
+            dict(
+                action=a,
+                target=t,
+                ok=bool(o),
+                created=c,
+                channel=name if a != "legacy_key_login" else None,
+            )
+            for a, t, o, c, name in sorted(
+                rows, key=lambda row: (-row[3], row[0] == "legacy_key_login")
+            )[:100]
         ]
 
     app.include_router(route)

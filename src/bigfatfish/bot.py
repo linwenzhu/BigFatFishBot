@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from .agent.metrics import RuntimeMetrics
 from .agent.runtime import (
     EXTERNAL,
     AgentRuntime,
@@ -153,6 +154,7 @@ class Bot:
             self.check_role(persona)
         self.rates: dict[str, deque[float]] = {}
         self.next_rate_cleanup = 0.0
+        self.runtime_metrics = RuntimeMetrics()
 
     @property
     def privacy(self) -> str:
@@ -617,11 +619,41 @@ class Bot:
         else:
             self.engines.profiles.pop(persona_id, None)
 
-    async def chat(
+    async def chat(self, user: str, text: str, **options) -> str:
+        # One merged turn shares this budget across retrieval, planning and the reply.
+        turn_budget = TurnExecutionBudget(
+            turn_id=options.get("origin") or uuid4().hex,
+            request_limit=self.settings.agent_turn_total_requests,
+            token_limit=self.settings.conversation_turn_tokens,
+            cost_limit_micros=self.settings.conversation_turn_cost_micros,
+            final_reply_reserved_requests=self.settings.agent_turn_final_reserved_requests,
+            deadline=time.monotonic() + self.settings.agent_timeout,
+        )
+        started = time.perf_counter()
+        outcome = "failed"
+        try:
+            reply = await self._chat(user, text, turn_budget=turn_budget, **options)
+            if not reply:
+                outcome = "no_reply"
+            elif reply in {MODEL_ERROR, LIMIT_ERROR} or reply.startswith(INPUT_ERROR):
+                outcome = "failed"
+            else:
+                outcome = "completed"
+            return reply
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            self.runtime_metrics.add(
+                turn_budget, round((time.perf_counter() - started) * 1000), outcome
+            )
+
+    async def _chat(
         self,
         user: str,
         text: str,
         *,
+        turn_budget: TurnExecutionBudget,
         persona: Persona | None = None,
         style: ReplyStyle | None = None,
         deliver: Callable[[str, Authorization], Awaitable[Delivered]] | None = None,
@@ -656,16 +688,6 @@ class Bot:
                 await still_permitted()
                 and await self.store.selected_persona(user) == selection_at_start
             )
-
-        # One merged turn shares this budget across retrieval, planning and the reply.
-        turn_budget = TurnExecutionBudget(
-            turn_id=origin or uuid4().hex,
-            request_limit=self.settings.agent_turn_total_requests,
-            token_limit=self.settings.conversation_turn_tokens,
-            cost_limit_micros=self.settings.conversation_turn_cost_micros,
-            final_reply_reserved_requests=self.settings.agent_turn_final_reserved_requests,
-            deadline=time.monotonic() + self.settings.agent_timeout,
-        )
 
         original_text = text
         vault = self.plot.load(persona)
@@ -718,6 +740,7 @@ class Bot:
             ):
                 target = None
                 offline_public = True
+        turn_budget.actual_path = "direct" if target is None else "deterministic_tool"
         external = target is not None and target.kind in EXTERNAL
         uses_real_time = target is not None and target.kind == "time"
 

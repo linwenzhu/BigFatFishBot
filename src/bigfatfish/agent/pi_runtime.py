@@ -337,6 +337,7 @@ class PiRuntime:
         max_tool_calls: int,
         max_tokens: int,
         configured_runtime: str = "pi",
+        on_start: Callable[[], None] | None = None,
     ) -> PiRunResult:
         if not self.available or self.bridge is None:
             raise PiUnavailable("Pi worker unavailable")
@@ -352,8 +353,15 @@ class PiRuntime:
         cancelled = False
         stage = PiFailureStage.STARTUP.value
 
+        def observe_start() -> None:
+            nonlocal on_start
+            if on_start is not None:
+                callback, on_start = on_start, None
+                callback()
+
         async def model_handler(params: Mapping[str, Any]) -> dict:
             nonlocal model_calls, model_attempts, input_tokens, output_tokens
+            observe_start()
             model_attempts += 1
             model_calls += 1
             if model_calls > max_model_calls:
@@ -377,6 +385,7 @@ class PiRuntime:
 
         async def tool_handler(params: Mapping[str, Any]) -> dict:
             nonlocal tool_calls, tool_attempts, tool_success
+            observe_start()
             tool_attempts += 1
             tool_calls += 1
             name = params.get("name")
@@ -399,6 +408,8 @@ class PiRuntime:
             if len(events) >= 128:
                 return
             kind = event.get("type")
+            if kind == "agent_start":
+                observe_start()
             if kind not in {
                 "agent_start",
                 "agent_end",
@@ -551,6 +562,7 @@ class PiRuntime:
                 "max_active_runs", self.settings.pi_max_concurrent_runs
             ),
             "restarts": bridge.restarts if bridge else 0,
+            "stale_handshake": self._validated_identity is not None and not bound,
             "last_error": bridge.last_error if bridge else None,
             "recent": [
                 {

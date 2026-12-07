@@ -25,6 +25,7 @@ from .messages import Message
 from .model import Completion, ModelUnavailable
 from .model_provider import build_model
 from .providers.deepseek import native_search_model
+from .providers.transport import ProviderHTTP
 from .settings import Settings
 from .store import Store
 from .unified.admin_auth import set_password
@@ -202,7 +203,7 @@ async def serve(settings: Settings, channel: str, demo: bool, verify: bool, alia
         )
 
     async with (
-        httpx.AsyncClient(follow_redirects=False) as http,
+        ProviderHTTP() as http,
         Store.open(":memory:" if verify else settings.data_dir / "bot.sqlite3") as store,
     ):
         bot = None
@@ -299,7 +300,7 @@ async def persona_debug(args) -> None:
     if args.live:
         settings = Settings()
         async with (
-            httpx.AsyncClient(follow_redirects=False) as http,
+            ProviderHTTP() as http,
             Store.open(":memory:") as store,
         ):
             try:
@@ -320,7 +321,7 @@ async def persona_evaluate(args) -> None:
     if persona.finite_view:
         raise ValueError("有限视角配置须在验证过剧情库的隔离运行环境测试")
     settings = Settings() if args.live or args.judge else Settings(_env_file=None)
-    async with httpx.AsyncClient(follow_redirects=False) as http:
+    async with ProviderHTTP() as http:
         model = build_model(settings, http) if args.live or args.judge else None
         report = await evaluate(
             suite,
@@ -342,7 +343,7 @@ async def model_probe(settings: Settings, max_cost_micros: int | None = None) ->
         | {"global_daily_cost_micros": max_cost_micros, "global_daily_requests": 1}
     )
     async with (
-        httpx.AsyncClient(follow_redirects=False, trust_env=False) as http,
+        ProviderHTTP(trust_env=False) as http,
         Store.open(":memory:") as store,
     ):
         model = build_model(settings, http)

@@ -5,6 +5,11 @@
 - W4 生产切换：606 passed/8 skipped（清理代理 env）；62 专项/迁移/旧版回滚；Native 3；每日创作 Playwright 2；Ruff/typecheck/Vite/Worker 20；候选 515 manifest OK。
 # 最终测试报告
 
+## D17 工程可靠性整顿（2026-12-07）
+
+- Python 和 TAFFY 语料测试 646 通过、6 跳过、0 失败。包含从三个精确旧源码版本启动的 SQLite 迁移、降级及保留未知状态演练。
+- Pi Worker 20 项通过。Ruff、TypeScript 与 Vite 通过。Chromium 13 项在 macOS 启动握手被拒，未进入页面断言。真实付费模型请求、真实消息发送和生产切换均为 0。 [完整验收记录](docs/validation/D17-reliability-audit.md)
+
 ## VERA 每日文学创作 W4
 
 - 专项与实际回滚 37 通过。D16 集成 Python 全量 598 通过、6 跳过，10 个本地端口失败节点同环境基线一致。浏览器断言受权限阻塞，真实模型调用与渠道发送为零。

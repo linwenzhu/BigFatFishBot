@@ -28,8 +28,8 @@ def credentials_file(tmp_path: Path) -> Path:
 
 
 @asynccontextmanager
-async def app_for(tmp_path: Path, auth_file: Path):
-    settings = provision(tmp_path)
+async def app_for(tmp_path: Path, auth_file: Path, *, legacy_enabled=True):
+    settings = provision(tmp_path).model_copy(update={"admin_legacy_key_enabled": legacy_enabled})
     async with Store.open(tmp_path / "qq.sqlite3") as qq, Store.open(tmp_path / "wx.sqlite3") as wx:
         directory = await setup_core(settings, qq, wx, SyntheticModel())
         yield create_app(
@@ -235,3 +235,54 @@ async def test_runtime_status_and_switch_validation(tmp_path):
             "/v2/admin/operations", headers=headers, json=body | nonce.json()
         )
         assert rejected.status_code == 409
+
+
+async def test_live_rotation_revokes_existing_password_and_legacy_sessions(tmp_path):
+    path = credentials_file(tmp_path)
+    origin = {"Origin": "http://127.0.0.1:8810"}
+    new = secrets.token_urlsafe(18)
+    async with app_for(tmp_path, path) as app, client(app) as http, client(app) as legacy:
+        assert (
+            await http.post(
+                "/v2/admin/login", headers=origin, json={"username": "admin", "password": PASSWORD}
+            )
+        ).is_success
+        assert (
+            await legacy.post("/v2/admin/login", headers=origin, json={"credential": KEY})
+        ).is_success
+        write_credentials(path, AdminCredentials.create("admin", new, epoch=2))
+        assert (await http.get("/v2/admin/session")).status_code == 401
+        assert (await legacy.get("/v2/admin/session")).status_code == 401
+        assert (
+            await http.post(
+                "/v2/admin/login", headers=origin, json={"username": "admin", "password": PASSWORD}
+            )
+        ).status_code == 401
+        assert (
+            await http.post(
+                "/v2/admin/login", headers=origin, json={"username": "admin", "password": new}
+            )
+        ).is_success
+        path.write_text("[]")
+        assert (await http.get("/v2/admin/session")).status_code == 503
+        assert (
+            await legacy.post("/v2/admin/login", headers=origin, json={"credential": KEY})
+        ).status_code == 503
+
+
+async def test_legacy_key_can_be_disabled_and_rejection_is_audited(tmp_path):
+    path = credentials_file(tmp_path)
+    origin = {"Origin": "http://127.0.0.1:8810"}
+    async with app_for(tmp_path, path, legacy_enabled=False) as app, client(app) as http:
+        assert (
+            await http.post("/v2/admin/login", headers=origin, json={"credential": KEY})
+        ).status_code == 401
+        async with Store.open(tmp_path / "qq.sqlite3") as store:
+            assert await store._rows("SELECT action,target,ok FROM admin_audit") == [
+                ("legacy_key_login", "local_admin", 0)
+            ]
+        assert (
+            await http.post(
+                "/v2/admin/login", headers=origin, json={"username": "admin", "password": PASSWORD}
+            )
+        ).is_success

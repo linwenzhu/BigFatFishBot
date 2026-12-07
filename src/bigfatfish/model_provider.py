@@ -112,7 +112,18 @@ class ConfiguredModel:
         return hashlib.sha256(f"{self.identity!r}:{self.model_id}".encode()).hexdigest()
 
 
-def configured_models(settings, http, registry=None):
+def configured_models(settings, http, registry=None, *, select_transport=None):
+    def build_configured(adapter, connection, profile):
+        if not connection.proxy:
+            client = http
+        elif select_transport is not None:
+            client = select_transport(connection.proxy)
+        elif hasattr(http, "for_proxy"):
+            client = http.for_proxy(connection.proxy)
+        else:
+            raise ValueError("带代理的模型配置需要显式管理的 HTTP 连接")
+        return adapter(connection, profile, client)
+
     registry = registry or default_registry()
     configured = {}
     for name, entry in registry.legacy.items():
@@ -170,8 +181,8 @@ def configured_models(settings, http, registry=None):
                 ),
                 profile.model_id,
                 connection.timeout,
-                lambda adapter=adapter, connection=connection, profile=profile: adapter(
-                    connection, profile, http
+                lambda adapter=adapter, connection=connection, profile=profile: build_configured(
+                    adapter, connection, profile
                 ),
                 requires_probe=True,
                 requires_cost_limit=True,

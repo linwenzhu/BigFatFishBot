@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     model_provider: str = Field("deepseek", pattern=PROFILE_ID_PATTERN)
     model_profiles_file: Path | None = None
     model_web_switch_enabled: bool = False
+    admin_legacy_key_enabled: bool = True
     daily_writing_production_approved: bool = False
     daily_writing_profiles_file: Path | None = None
     daily_writing_fx_usd_per_cny_ppm: int = Field(0, ge=0, le=1_000_000)

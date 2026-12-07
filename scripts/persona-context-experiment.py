@@ -8,14 +8,13 @@ import tempfile
 import time
 from pathlib import Path
 
-import httpx
-
 from bigfatfish.bot import LIMIT_ERROR, MODEL_ERROR, Bot
 from bigfatfish.budget import BudgetExceeded
 from bigfatfish.cli import build_model
 from bigfatfish.model import Completion, EmptyCompletion, ModelUnavailable
 from bigfatfish.persona.config import Persona
 from bigfatfish.persona.knowledge import KnowledgeIndex
+from bigfatfish.providers.transport import ProviderHTTP
 from bigfatfish.settings import Settings
 from bigfatfish.store import Store
 
@@ -408,7 +407,7 @@ async def main():
     )
     if args.output.exists():
         parser.error("评估输出须为新文件")
-    async with httpx.AsyncClient(follow_redirects=False) as http:
+    async with ProviderHTTP() as http:
         model = FixtureModel() if args.offline else build_model(options, http)
         slots = asyncio.Semaphore(2)
         if args.retest_from:

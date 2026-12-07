@@ -54,8 +54,13 @@ class WritingProvider:
             else settings
         )
 
-    def verify(self, config, http):
-        models, _ = configured_models(self.settings, http)
+    def verify(self, config, http, *, bound_proxy=None):
+        def select_transport(proxy):
+            if proxy != bound_proxy:
+                raise ValueError("写作代理在准备期间变更")
+            return http
+
+        models, _ = configured_models(self.settings, http, select_transport=select_transport)
         entry = models.get(config.profile)
         if not entry or not entry.key_configured or not entry.scope:
             raise Rejected("model_not_configured")
@@ -165,7 +170,7 @@ class WritingProvider:
             transport=transport,
             event_hooks={"request": [outbound]},
         ) as http:
-            profile, model = self.verify(config, http)
+            profile, model = self.verify(config, http, bound_proxy=proxy)
             yield profile, model
 
     async def options(self, config):
@@ -179,7 +184,11 @@ class WritingProvider:
                 if entry.identity.adapter_type != "kimi":
                     continue
                 try:
-                    self.verify(config.model_copy(update={"profile": name}), http)
+                    self.verify(
+                        config.model_copy(update={"profile": name}),
+                        http,
+                        bound_proxy=self.proxy_for(name),
+                    )
                     verified = True
                 except (Rejected, ValueError):
                     verified = False

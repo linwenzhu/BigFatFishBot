@@ -69,6 +69,7 @@ class RuntimeServiceView(TypedDict):
     pi: dict[str, Any] | None
     recent: list[dict[str, Any]]
     stats: dict[str, Any]
+    observations: dict[str, Any] | None
     sdk_version: str | None
     active_runs: int
     max_concurrent_runs: int | None
@@ -168,7 +169,9 @@ class RuntimeControl:
         services: dict[str, RuntimeServiceView] = {}
         for name in sorted(self.services):
             service = self.services[name]
-            agent = getattr(getattr(service, "bot", None), "agent", None)
+            bot = getattr(service, "bot", None)
+            agent = getattr(bot, "agent", None)
+            metrics = getattr(bot, "runtime_metrics", None)
             mode = getattr(agent, "runtime_mode", self._effective)
             active = mode if mode in RUNTIMES else self._effective
             health = self._pi_status(service)
@@ -184,7 +187,8 @@ class RuntimeControl:
                 "validation": self._validations.get(name),
                 "pi": health,
                 "recent": recent,
-                "stats": recent[-1] if recent else {},
+                "stats": recent[0] if recent else {},
+                "observations": metrics.describe() if metrics else None,
                 "sdk_version": health.get("sdk_version") if isinstance(health, Mapping) else None,
                 "active_runs": int(health.get("active_runs", 0))
                 if isinstance(health, Mapping)

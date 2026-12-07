@@ -17,6 +17,7 @@ from ..channels import ilink, onebot
 from ..cli import DemoModel, JSONLog, instance_lock, maintain_quality
 from ..files import atomic_write, private_dir, read_private
 from ..providers.deepseek import native_search_model
+from ..providers.transport import ProviderHTTP
 from ..settings import Settings
 from ..store import Store
 from .admin_auth import set_password
@@ -62,9 +63,7 @@ async def core(args) -> None:
     stop = asyncio.Event()
     async with AsyncExitStack() as stack:
         stack.enter_context(instance_lock(root))
-        http = await stack.enter_async_context(
-            httpx.AsyncClient(follow_redirects=False, trust_env=False)
-        )
+        http = await stack.enter_async_context(ProviderHTTP(trust_env=False))
         control = None if args.demo else ModelControl(settings, http)
         model = control.model if control else DemoModel()
         store = await stack.enter_async_context(Store.open(root / "bot.sqlite3"))

@@ -158,3 +158,79 @@ asyncio.run(main())
         assert await store._rows("PRAGMA integrity_check") == [("ok",)]
         assert not await store._rows("SELECT * FROM dw_articles")
         assert await store._rows("SELECT currency,system_reserved FROM dw_usage") == [("CNY", 2)]
+
+
+async def test_d17_preserves_w4_articles_receipts_and_attempts_on_disabled_downgrade(tmp_path):
+    import pytest
+
+    previous = os.environ.get("BFF_D17_BASELINE_SRC")
+    if not previous:
+        pytest.skip("set BFF_D17_BASELINE_SRC to the D17 integration baseline")
+    path = tmp_path / "d17.sqlite3"
+    code = """
+import asyncio, sys
+from bigfatfish.store import Store
+from bigfatfish.daily_writing.storage import DailyStore
+
+async def main():
+    async with Store.open(sys.argv[1]) as store:
+        if sys.argv[2] == 'seed':
+            await store.register('fixture')
+            await store.set_state('fixture', 'allowed')
+            await store.consent('fixture')
+            async with store.transaction():
+                await store.db.execute(
+                    "INSERT INTO dw_subscriptions(scope,channel,account,peer,persona,endpoint,profile_key,since,revision,timezone) "
+                    "VALUES ('fixture','qq','bot','peer','shen_jianwei','fixture','fixture',1,'fixture','UTC')"
+                )
+                await store.db.execute(
+                    "INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,status,created,updated) "
+                    "VALUES ('old','fixture','2026-12-06','UTC',1,2,'','fixture',13,'delivered',3,3)"
+                )
+                await store.db.execute(
+                    "INSERT INTO dw_articles VALUES ('old','title','fiction','mixed','old article',9876543210)"
+                )
+                await store.db.execute(
+                    "INSERT INTO dw_parts(id,article,position,body,hash,outcome,changed) "
+                    "VALUES ('part','old',0,'old article','fixture','accepted',3)"
+                )
+        else:
+            assert not (await DailyStore(store).config())[1].enabled
+            assert (await store.user('fixture')) == ('allowed', True)
+            assert await store._rows("SELECT body FROM dw_articles") == [('old article',)]
+            assert await store._rows("SELECT outcome FROM dw_parts") == [('accepted',)]
+            assert await store._rows("SELECT state FROM d17_model_attempts") == [('unknown',)]
+            assert await store._rows("PRAGMA integrity_check") == [('ok',)]
+            assert not await store._rows("PRAGMA foreign_key_check")
+
+asyncio.run(main())
+"""
+
+    def old(stage):
+        subprocess.run(
+            [sys.executable, "-c", code, str(path), stage],
+            cwd=tmp_path,
+            env={"PYTHONPATH": previous},
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    old("seed")
+    async with Store.open(path) as store:
+        assert await store._rows("SELECT provider_fingerprint FROM dw_jobs") == [(None,)]
+        async with store.transaction():
+            await store.db.execute(
+                "INSERT INTO d13_model_meter(id,persona,day,reserved) VALUES "
+                "('pending','shen_jianwei','2026-12-07',100)"
+            )
+            await store.db.execute(
+                "INSERT INTO d17_model_attempts VALUES "
+                "('pending','2026-12-07','daily_writing','USD','unknown','request_outcome_unknown')"
+            )
+    old("inspect")
+    async with Store.open(path) as store:
+        assert await store._rows("SELECT state,reason FROM d17_model_attempts") == [
+            ("unknown", "request_outcome_unknown")
+        ]
+        assert await store._rows("SELECT outcome FROM dw_parts") == [("accepted",)]

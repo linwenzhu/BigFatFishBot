@@ -6,11 +6,10 @@ import json
 import tempfile
 from pathlib import Path
 
-import httpx
-
 from bigfatfish.bot import Bot
 from bigfatfish.cli import build_model
 from bigfatfish.persona.config import Persona
+from bigfatfish.providers.transport import ProviderHTTP
 from bigfatfish.settings import Settings
 from bigfatfish.store import Store
 
@@ -86,7 +85,7 @@ async def experiment(env):
         role = Persona.model_validate(ROLE)
         outcomes = []
 
-        async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as http:
+        async with ProviderHTTP(trust_env=False) as http:
             model = RecordedModel(build_model(settings, http))
 
             async def ask(app, user, label, text, *, visible=False, match=None, selected=None):

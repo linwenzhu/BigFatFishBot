@@ -10,6 +10,7 @@ from uuid import uuid4
 from openai.types.chat import ChatCompletionMessageParam
 
 from .model import ChatModel, Completion, EmptyCompletion, ModelRates, ModelUnavailable
+from .providers.transport import active_model_attempt
 from .settings import Settings
 from .store import Store
 
@@ -51,6 +52,15 @@ class TurnExecutionBudget:
     final_reply_reserved_requests: int = 1
     deadline: float | None = None
     request_attempts: int = 0
+    actual_path: str | None = None
+    pi_requested: bool = False
+    pi_started: bool = False
+    pi_outcome: str | None = None
+    fallback_reason: str | None = None
+    provider_calls: int = 0
+    http_posts: int = 0
+    egress_reserved_micros: int = 0
+    known_cost_micros: int = 0
     reserved_tokens: int = 0
     reserved_cost_micros: int = 0
     per_purpose: dict[str, int] = field(default_factory=dict)
@@ -301,8 +311,12 @@ class ModelBudget:
             raise BudgetExceeded()
         if not await self.store.model_attempt_state(attempt, "reserved", "egress_started"):
             raise ModelUnavailable("model_attempt_unavailable")
+        if turn is not None:
+            turn.provider_calls += 1
+            turn.egress_reserved_micros += cost
         start = perf_counter()
         error = None
+        context = active_model_attempt.set(turn)
         try:
             result = await model.complete(messages, max_tokens=max_tokens, **options)
         except EmptyCompletion as exc:
@@ -328,6 +342,8 @@ class ModelBudget:
                 },
             )
             raise
+        finally:
+            active_model_attempt.reset(context)
         elapsed = round((perf_counter() - start) * 1_000)
         self.latencies_ms.append(elapsed)
         actual_cost = cost
@@ -356,6 +372,8 @@ class ModelBudget:
                 ),
                 overrun=overrun,
             )
+            if settled and turn is not None:
+                turn.known_cost_micros += actual_cost
             if not settled or overrun:
                 code = "model_usage_overrun" if overrun else "model_attempt_already_settled"
                 log.warning(code, extra={"attempt_id": attempt, "purpose": purpose})

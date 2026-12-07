@@ -693,22 +693,23 @@ async def test_worker_crash_forces_new_handshake_and_next_task_succeeds():
 
 
 @pytest.mark.parametrize(
-    ("status", "stage", "should_fallback"),
+    ("status", "stage", "started", "should_fallback"),
     [
-        ("failed", "startup", True),
-        ("failed", "handshake", True),
-        ("failed", "execution", False),
-        ("cancelled", "execution", False),
-        ("timeout", "execution", False),
+        ("failed", "startup", False, True),
+        ("failed", "handshake", False, True),
+        ("failed", "handshake", True, False),
+        ("failed", "execution", True, False),
+        ("cancelled", "execution", True, False),
+        ("timeout", "execution", True, False),
     ],
 )
-async def test_pi_failure_stage_controls_legacy_fallback(status, stage, should_fallback):
+async def test_pi_failure_stage_controls_legacy_fallback(status, stage, started, should_fallback):
     from types import SimpleNamespace
 
     from bigfatfish.agent.pi_runtime import PiRunResult
     from bigfatfish.agent.runtime import AgentRuntime, EvidenceContext
     from bigfatfish.agent.tools import CalcArgs, Context, Registry, Result, Tool, calculate
-    from bigfatfish.budget import ModelSnapshot
+    from bigfatfish.budget import ModelSnapshot, TurnExecutionBudget
     from bigfatfish.model import Completion, ModelRates
     from bigfatfish.settings import Settings
 
@@ -729,6 +730,8 @@ async def test_pi_failure_stage_controls_legacy_fallback(status, stage, should_f
         available = True
 
         async def plan(self, **kwargs):
+            if started:
+                kwargs["on_start"]()
             return PiRunResult(status=status, failure_stage=stage)
 
     agent.model_request = fake_model
@@ -745,7 +748,11 @@ async def test_pi_failure_stage_controls_legacy_fallback(status, stage, should_f
     async def authorized():
         return True
 
-    await agent.plan("u", target, ctx, registry, evidence, invoke, authorized, 1)
+    turn = TurnExecutionBudget("test", 3, 1000, 500)
+    await agent.plan("u", target, ctx, registry, evidence, invoke, authorized, 1, turn=turn)
+    assert turn.pi_requested and turn.pi_started is started and turn.pi_outcome == status
+    assert turn.fallback_reason == (stage if should_fallback else None)
+    assert turn.actual_path == ("legacy" if should_fallback else "pi")
     assert evidence.fallback is should_fallback
     assert calls["model"] == (1 if should_fallback else 0)
 

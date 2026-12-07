@@ -12,6 +12,11 @@
 - 2026-12-07：W4 生产部署完成（候选 65fc27b2，606 Python/62 专项/3 Native/2 每日创作 Playwright；Daily Writing 关闭，真实模型与发送 0）。
 # 项目进度
 
+## D17 工程可靠性整顿（2026-12-07）
+
+- 独立分支依次完成请求计量、历史素材对账、创作恢复、写作预检、iLink 投递和 Provider/Pi/管理认证六批核心改动。
+- 生产以现有版本运行。候选分支等待 ChatGPT 审查，S06、S08、S09 由 DSH 在审核通过后接续。 [验收与回滚](docs/validation/D17-reliability-audit.md)
+
 ## VERA 每日文学创作 W4
 
 - 指定日期生成与投递、逐用户激活、iLink 条件发送、人民币计费、W3 迁移及 D16 集成候选已实现。

@@ -907,6 +907,12 @@ class AgentRuntime:
         executed: dict[tuple[str, str], Result] = {}
         inflight: dict[tuple[str, str], asyncio.Future] = {}
         evidence.planned = True
+
+        def started():
+            if turn is not None:
+                turn.actual_path = "pi"
+                turn.pi_started = True
+
         try:
             outcome = await self.pi_runtime.plan(
                 run_id=ctx.request_id,
@@ -918,6 +924,7 @@ class AgentRuntime:
                 max_tool_calls=max(1, ctx.remaining),
                 max_tokens=384,
                 configured_runtime=getattr(self, "runtime_mode", "pi"),
+                on_start=started,
             )
         finally:
             transcript.close()
@@ -955,20 +962,12 @@ class AgentRuntime:
             return
         fallback_reason: str | None = None
         if self.runtime_mode == "pi":
-            if self.pi_runtime is None or not self.pi_runtime.available:
-                if (
-                    evidence.model_attempted
-                    or evidence.tool_attempted
-                    or evidence.results
-                    or evidence.authorization_revoked
-                    or not await authorized()
-                    or ctx.remaining <= 0
-                ):
-                    return
-                evidence.fallback = True
-                fallback_reason = "startup"
-                log.info("pi_plan_fallback", extra={"reason": "startup"})
-            else:
+            if turn is not None:
+                turn.pi_requested = True
+                turn.pi_outcome = "startup_failed"
+            requests_before = turn.provider_calls if turn is not None else 0
+            fallback_reason = "startup"
+            if self.pi_runtime is not None and self.pi_runtime.available:
                 try:
                     outcome = await self.pi_plan(
                         user,
@@ -984,36 +983,40 @@ class AgentRuntime:
                     )
                 except PiUnavailable as error:
                     log.warning("pi_plan_unavailable", extra={"error_type": type(error).__name__})
-                    if (
-                        evidence.model_attempted
-                        or evidence.tool_attempted
-                        or evidence.results
-                        or evidence.authorization_revoked
-                        or not await authorized()
-                        or ctx.remaining <= 0
-                    ):
-                        return
-                    evidence.fallback = True
-                    fallback_reason = "startup"
-                    log.info("pi_plan_fallback", extra={"reason": "startup"})
                 except PiLimitError:
+                    if turn is not None:
+                        turn.pi_outcome = "limited"
                     return
+                except asyncio.CancelledError:
+                    if turn is not None:
+                        turn.pi_outcome = "cancelled"
+                    raise
                 else:
-                    safe_fallback = (
-                        outcome.status == "failed"
-                        and outcome.failure_stage in {"startup", "handshake"}
-                        and not evidence.model_attempted
-                        and not evidence.tool_attempted
-                        and not evidence.results
-                        and not evidence.authorization_revoked
-                        and await authorized()
-                        and ctx.remaining > 0
-                    )
-                    if not safe_fallback:
+                    if turn is not None:
+                        turn.pi_outcome = outcome.status
+                    if outcome.status != "failed" or outcome.failure_stage not in {
+                        "startup",
+                        "handshake",
+                    }:
                         return
-                    evidence.fallback = True
-                    fallback_reason = outcome.failure_stage or "startup"
-                    log.info("pi_plan_fallback", extra={"reason": outcome.failure_stage})
+                    fallback_reason = outcome.failure_stage
+            if (
+                evidence.model_attempted
+                or evidence.tool_attempted
+                or evidence.results
+                or evidence.authorization_revoked
+                or (
+                    turn is not None and (turn.pi_started or turn.provider_calls != requests_before)
+                )
+                or not await authorized()
+                or ctx.remaining <= 0
+            ):
+                return
+            evidence.fallback = True
+            log.info("pi_plan_fallback", extra={"reason": fallback_reason})
+        if turn is not None:
+            turn.actual_path = "legacy"
+            turn.fallback_reason = fallback_reason
         messages = [
             {
                 "role": "system",

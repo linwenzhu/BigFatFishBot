@@ -99,6 +99,8 @@ V2_OPERATION_TABLES = frozenset(
         "d13_model_meter",
         "d14_model_labels",
         "d15_model_usage",
+        "d17_model_attempts",
+        "d17_model_holds",
     }
 )
 

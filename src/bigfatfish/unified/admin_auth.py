@@ -85,7 +85,7 @@ class AdminCredentials:
     @classmethod
     def from_json(cls, raw: str) -> AdminCredentials:
         data = json.loads(raw)
-        if data.get("version") != AUTH_VERSION:
+        if not isinstance(data, dict) or data.get("version") != AUTH_VERSION:
             raise ValueError("管理密码配置版本无效")
         username = str(data["username"])
         salt = _decode(str(data["salt"]))
@@ -142,7 +142,10 @@ def load_credentials(path: Path) -> AdminCredentials | None:
         raw = read_private(path)
     except FileNotFoundError:
         return None
-    return AdminCredentials.from_json(raw)
+    try:
+        return AdminCredentials.from_json(raw)
+    except (KeyError, TypeError, OverflowError):
+        raise ValueError("管理密码配置字段无效") from None
 
 
 def write_credentials(path: Path, credentials: AdminCredentials) -> None:
@@ -170,7 +173,6 @@ def set_password(auth_file: Path, username: str | None = None) -> str:
         entered, password, epoch=(previous.epoch + 1 if previous else 1)
     )
     write_credentials(auth_file, credentials)
-    sessions_path(auth_file).unlink(missing_ok=True)
     return credentials.username
 
 
@@ -198,7 +200,8 @@ class AdminSessions:
                     and isinstance(value, dict)
                     and isinstance(value.get("expires"), (int, float))
                     and isinstance(value.get("csrf"), str)
-                    and isinstance(value.get("epoch"), int)
+                    and isinstance(value.get("epoch"), (int, str))
+                    and value.get("method", "password") in {"password", "legacy_key"}
                 ):
                     self.items[key] = value
         except (OSError, ValueError, TypeError):
@@ -223,9 +226,10 @@ class AdminSessions:
         csrf: str,
         *,
         seconds: int,
-        epoch: int,
+        epoch: int | str,
         username: str,
         remember: bool,
+        method: str = "password",
         now: float | None = None,
     ) -> None:
         current = time.time() if now is None else now
@@ -239,14 +243,21 @@ class AdminSessions:
             "epoch": epoch,
             "username": username,
             "remember": remember,
+            "method": method,
         }
         self._save()
 
-    def get(self, token: str, *, epoch: int, now: float | None = None) -> str | None:
+    def get(
+        self, token: str, *, epoch: int | str, legacy_enabled: bool = True, now: float | None = None
+    ) -> str | None:
         current = time.time() if now is None else now
         changed = self._clean(current)
         entry = self.items.get(_token(token))
-        if entry is None or entry["epoch"] != epoch:
+        if (
+            entry is None
+            or entry["epoch"] != epoch
+            or (not legacy_enabled and entry.get("method") == "legacy_key")
+        ):
             if changed:
                 self._save()
             return None
