@@ -91,6 +91,13 @@ async def capture_inbound(
               AND t.created>=s.since AND t.created>=s.model_since AND t.payload IS NOT NULL AND trim(t.payload) NOT LIKE '/%'""",
             (version, retention, *ids, account, peer, profile_key, profile_key),
         )
+        await db.execute(
+            f"""INSERT OR IGNORE INTO dw_sources
+                SELECT m.source,'inbound','message_created','message','received',0
+                FROM dw_material m JOIN inbound_tasks t ON m.source='u:'||t.id
+                WHERE t.id IN ({slots}) AND m.history=0""",
+            ids,
+        )
         captured = await row(
             db, "SELECT scope,consent,stamp FROM dw_material WHERE source=?", ("u:" + ids[-1],)
         )
@@ -132,6 +139,13 @@ async def capture_reply(db, part, now, retention, profile_key=None):
                  AND (? IS NULL OR s.profile_key=?) AND c.generation=coalesce(
                  (SELECT revision FROM data_generation WHERE user_id=c.scope),'')""",
             (now, now, retention, now, part, profile_key, profile_key),
+        )
+        await db.execute(
+            """INSERT OR IGNORE INTO dw_sources
+               SELECT m.source,'outbound','receipt','part','accepted',p.position
+               FROM dw_material m JOIN outbound_parts p ON m.source='v:'||p.id
+               WHERE p.id=? AND m.history=0 AND m.stamp=?""",
+            (part, now),
         )
 
     await capture(

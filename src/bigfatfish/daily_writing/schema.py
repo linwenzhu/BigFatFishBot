@@ -10,6 +10,7 @@ DAILY_TABLES = frozenset(
         "dw_gaps",
         "dw_captures",
         "dw_material",
+        "dw_sources",
         "dw_history",
         "dw_jobs",
         "dw_articles",
@@ -55,6 +56,11 @@ DAILY_SCHEMA = (
         history INTEGER NOT NULL DEFAULT 0
     )""",
     """CREATE INDEX IF NOT EXISTS dw_material_window ON dw_material(scope,stamp,source)""",
+    """CREATE TABLE IF NOT EXISTS dw_sources(
+        source TEXT PRIMARY KEY REFERENCES dw_material(source) ON DELETE CASCADE,
+        kind TEXT NOT NULL, precision TEXT NOT NULL, granularity TEXT NOT NULL,
+        delivery TEXT NOT NULL, ordinal INTEGER NOT NULL DEFAULT 0
+    )""",
     """CREATE TABLE IF NOT EXISTS dw_history(
         scope TEXT NOT NULL REFERENCES dw_subscriptions(scope) ON DELETE CASCADE,
         consent TEXT NOT NULL, generation TEXT NOT NULL, profile_key TEXT NOT NULL,
