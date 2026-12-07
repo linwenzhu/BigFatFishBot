@@ -1,0 +1,32 @@
+{
+  "material_sha256": "ca8744615a9c3cc77b52fa157a19ce0101156f4e67420d043457c83fa2689318",
+  "arms": [
+    {
+      "arm": "A",
+      "skill": "none",
+      "input_bound": 2992,
+      "prompt_hash": "283f82274cee8448031bc87cf1674c8d58285ad3f4aa27b8f97082153a3a6fbc",
+      "reserved_micros": 213520,
+      "system_hash": "c532194883ca7e779cab3d913b47bc461b33b69aeb1f907aebd9d53a742f3ca1"
+    },
+    {
+      "arm": "B",
+      "skill": "1.4.0",
+      "input_bound": 13387,
+      "prompt_hash": "e4a059182bb1745ef2ec2ff5628048ba575b582207bc2799d4ed3d4bc740e668",
+      "reserved_micros": 348655,
+      "system_hash": "24ab224130ce0bfa4924c4f4a6692af37a0cc69a0a21d6e5e36610527e77b607"
+    },
+    {
+      "arm": "C",
+      "skill": "1.5.0",
+      "input_bound": 11442,
+      "prompt_hash": "9109ba1145659dab6cb5c010fa904f8ab87408a91c47c63b8dc556993ad8dcfd",
+      "reserved_micros": 323370,
+      "system_hash": "f295e63c9e5f3a3d45cb0ef75ff38cdd04604e2f49e917871f1659e6ee10d77b"
+    }
+  ],
+  "total_reserved_micros": 885545,
+  "budget_cap_micros": 1200000,
+  "within_budget": true
+}
