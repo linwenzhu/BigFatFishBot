@@ -12,6 +12,11 @@
 - 2026-12-07：W4 生产部署完成（候选 65fc27b2，606 Python/62 专项/3 Native/2 每日创作 Playwright；Daily Writing 关闭，真实模型与发送 0）。
 # 项目进度
 
+## VERA 文学创作 W5
+
+- 新版 D 组以情感和关系节点重组对话，并保留旧版重放路径。隔离对照新增 Kimi 原生和 Mistral 原生两组，五组均通过 HTTP Mock。
+- [W5 验收](docs/validation/VERA-W5-literary-transformation-mistral-pilot.md) · [五篇人工合成样稿](research/dialogue_quality/w5/offline-anonymous.md)
+
 ## VERA 每日文学创作 W4
 
 - 指定日期生成与投递、逐用户激活、iLink 条件发送、人民币计费、W3 迁移及 D16 集成候选已实现。
