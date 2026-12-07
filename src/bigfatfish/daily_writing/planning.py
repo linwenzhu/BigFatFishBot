@@ -3,8 +3,12 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from .context import canonical
+from ..budget import BUSINESS_TZ
+from ..model import ModelUnavailable
+from .context import MAX_INPUT, canonical
 from .contracts import Rejected
+from .material import bundle_hash, prepare_day
+from .repository import WINDOW, read_window, window_params
 from .skill import digest
 from .storage import once_used, row, window
 
@@ -56,14 +60,8 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
     store = channel.bot.store
     generation = await store.generation(scope)
     eligible_start = max(start, sub[4], sub[5])
-    rows = await store._rows(
-        """SELECT m.source,m.stamp,m.version,m.side FROM dw_material m
-           WHERE m.scope=? AND m.generation=? AND m.consent=? AND m.stamp<? AND m.expires>?
-             AND (m.stamp>=? OR (m.stamp>=? AND m.history=1 AND EXISTS(
-                 SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
-                   AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))
-           ORDER BY m.stamp,m.source LIMIT 1001""",
-        (scope, generation, sub[6], cutoff, now, eligible_start, start, sub[3]),
+    rows = await read_window(
+        store, scope, generation, sub[6], start, cutoff, now, eligible_start, sub[3]
     )
     gaps = await store._rows(
         "SELECT stamp FROM dw_gaps WHERE scope=? AND stamp>=? AND stamp<? ORDER BY stamp",
@@ -95,15 +93,13 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
     if policy != 4:
         raise Rejected("provider_consent_changed")
     version = await channel.permitted(scope)
-    history_rows = [item for item in rows if item[1] < eligible_start]
+    history_rows = [item for item in rows if item.stamp < eligible_start]
     role_version = version.version
-    versions = sorted({item[2] for item in rows if item[2] is not None})
-    historical_versions = [value for value in versions if value != role_version]
-    unknown_versions = [
-        value
-        for value in versions
-        if not isinstance(value, int) or value <= 0 or value > role_version
-    ]
+    versions = sorted({item.version for item in rows if type(item.version) is int})
+    historical_versions = [value for value in versions if 0 < value < role_version]
+    unknown_versions = any(
+        type(item.version) is not int or not 0 < item.version <= role_version for item in rows
+    )
     partial = (
         (old[7] if old else False)
         or cutoff < end
@@ -117,7 +113,7 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         old[5]
         if old
         else "material_unavailable"
-        if not any(item[3] == "user" for item in rows)
+        if not any(item.side == "user" for item in rows)
         else "context_over_budget"
         if len(rows) > 1000
         else "role_version_unknown"
@@ -126,20 +122,34 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
     )
     if not old and len(gaps) >= max(4, len(rows) // 2):
         reason = "material_incomplete"
-    quote = None
+    quote = remaining = prepared = vault = None
     profile_key = None
-    if not old:
+    if not old and not reason:
         try:
-            async with runtime.provider.open(config) as (profile, _):
+            async with runtime.provider.open(config) as (profile, model):
                 profile_key = profile.key
-                amount = profile.rates.cost(96000, profile.output)
-                quote = dict(
-                    currency=profile.currency, native=amount, usd=profile.system_cost(amount)
-                )
                 if profile_key != sub[3] or profile.currency != config.currency:
-                    reason = reason or "provider_consent_changed"
-        except (Rejected, ValueError):
-            reason = reason or "model_unavailable"
+                    raise Rejected("provider_consent_changed")
+                job = (
+                    scope,
+                    str(day),
+                    zone,
+                    start,
+                    cutoff,
+                    generation,
+                    sub[6],
+                    role_version,
+                    sub[4],
+                    sub[5],
+                )
+                prepared, vault, quote, remaining = await build_writing_plan(
+                    channel, sub[0], version, job, config, now, rows, profile, model
+                )
+                reason = prepared.skip or ("budget_denied" if not remaining["allowed"] else None)
+        except Rejected as error:
+            reason = str(error)
+        except (OSError, ValueError, ModelUnavailable):
+            reason = "model_unavailable"
     return dict(
         day=str(day),
         zone=zone,
@@ -147,8 +157,8 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         end=end,
         cutoff=cutoff,
         eligible_start=eligible_start,
-        first=rows[0][1] if rows else None,
-        last=rows[-1][1] if rows else None,
+        first=rows[0].stamp if rows else None,
+        last=rows[-1].stamp if rows else None,
         count=old[4] if old else len(rows),
         partial=bool(partial),
         capture_gaps=len(gaps),
@@ -176,12 +186,36 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
             else []
         ),
         quote=quote,
+        remaining=remaining,
+        included=prepared.counts.get("included_messages", 0)
+        if prepared and not prepared.skip
+        else 0,
+        omitted=len(rows) - prepared.counts.get("included_messages", 0)
+        if prepared and not prepared.skip
+        else 0,
+        prompt_hash=prepared.prompt_hash if prepared else None,
         manual=manual,
         review=review,
         revision=revision,
         snapshot=digest(
             canonical(
-                [generation, sub[6], profile_key, str(day), start, end, cutoff, rows, gaps]
+                [
+                    scope,
+                    generation,
+                    sub[6],
+                    profile_key,
+                    str(day),
+                    zone,
+                    start,
+                    end,
+                    cutoff,
+                    rows,
+                    gaps,
+                    role_version,
+                    prepared.prompt_hash if prepared else None,
+                    bundle_hash(prepared) if prepared and not prepared.skip else None,
+                    config.model_dump(mode="json", exclude={"auto_enabled", "capture_enabled"}),
+                ]
             ).encode()
         ),
         version=role_version,
@@ -189,6 +223,111 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         historical_versions=historical_versions,
         generation=generation,
         consent=sub[6],
+        **({"prepared": prepared, "vault": vault} if preparing else {}),
+    )
+
+
+async def build_writing_plan(channel, kind, version, job, config, now, rows, profile, model):
+    rates = profile.rates
+    cap = MAX_INPUT
+    capabilities = getattr(model, "capabilities", None)
+    if capabilities and capabilities.context_window:
+        cap = min(cap, capabilities.context_window - profile.output)
+    unit = max(rates.input, rates.cached or 0, rates.write or 0)
+    if not unit or not rates.output:
+        raise Rejected("model_unavailable")
+    affordable = (config.per_article - rates.cost(0, profile.output)) * 1_000_000 // unit
+    if min(cap, affordable) <= 0:
+        raise Rejected("budget_denied")
+    prepared, vault = await prepare_day(
+        channel.bot,
+        version,
+        job,
+        (kind, config, now),
+        materials=rows,
+        input_limit=min(cap, affordable),
+    )
+    quote = remaining = None
+    if not prepared.skip:
+        cost = rates.cost(prepared.input_bound, profile.output)
+        quote = dict(
+            currency=profile.currency,
+            native=cost,
+            usd=profile.system_cost(cost),
+            input_tokens=prepared.input_bound,
+            output_tokens=profile.output,
+        )
+        remaining = await writing_remaining(channel, job[0], config, profile, quote, now)
+    return prepared, vault, quote, remaining
+
+
+async def writing_remaining(channel, scope, config, profile, quote, now):
+    runtime = channel.runtime
+    store = channel.bot.store
+    day = datetime.fromtimestamp(now, BUSINESS_TZ).date().isoformat()
+    central = runtime.control.store
+    scope_key = digest(("daily-writer:" + scope).encode())
+    [(total, user_total, calls, blocked)] = await central._rows(
+        """SELECT coalesce(sum(CASE WHEN currency=? THEN coalesce(actual,reserved) END),0),
+                  coalesce(sum(CASE WHEN currency=? AND scope_key=? THEN coalesce(actual,reserved) END),0),
+                  count(*),coalesce(max(blocked OR actual>reserved),0) FROM dw_usage
+           WHERE day=? AND stage<>'released'""",
+        (profile.currency, profile.currency, scope_key, day),
+    )
+    native, user_native, requests = (
+        max(0, n)
+        for n in (
+            config.daily_budget - total,
+            config.per_user - user_total,
+            config.daily_requests - calls,
+        )
+    )
+    tokens = quote["input_tokens"] + quote["output_tokens"]
+    cost = quote["usd"]
+    settings = channel.bot.settings
+    local = (
+        settings.global_daily_requests,
+        settings.global_daily_tokens,
+        settings.global_daily_cost_micros,
+    )
+    shared = channel.bot.budget.global_budget
+    groups = [(local, await store.model_budget_totals(day), (1, tokens, cost))]
+    user = await store._rows(
+        "SELECT requests,tokens,cost FROM model_daily WHERE day=? AND scope=?",
+        (day, f"user:{scope}"),
+    )
+    groups.append(
+        (
+            (settings.user_daily_requests, settings.user_daily_tokens, 0),
+            user[0] if user else (0, 0, 0),
+            (1, tokens, cost),
+        )
+    )
+    system_ok = bool(local[2])
+    pools = shared.stores if shared else (store,)
+    if shared:
+        totals = [await item.model_budget_totals(day) for item in pools]
+        current = tuple(map(sum, zip(*totals, strict=True)))
+        groups.append((shared.limits, current, (1, tokens, cost)))
+        system_ok = system_ok and bool(shared.limits[2])
+    for limits, used, estimate in groups:
+        system_ok = system_ok and all(
+            not limit or old + add <= limit
+            for limit, old, add in zip(limits, used, estimate, strict=True)
+        )
+    for pool in pools:
+        system_ok = system_ok and not await pool.model_budget_frozen(day)
+    return dict(
+        native=native,
+        user_native=user_native,
+        requests=requests,
+        allowed=bool(
+            not blocked
+            and requests
+            and system_ok
+            and profile.valid_fx(now)
+            and quote["native"] <= min(config.per_article, native, user_native)
+        ),
     )
 
 
@@ -301,12 +440,19 @@ async def available_days(channel, scope, page):
     for offset in range((page - 1) * 10, min(page * 10, 31)):
         day = today - timedelta(days=offset)
         start, end = window(sub[7], day)
-        records = await channel.bot.store._rows(
-            """SELECT count(*) FROM dw_material m WHERE m.scope=? AND m.consent=? AND m.stamp>=?
-               AND m.stamp<? AND m.expires>? AND (m.stamp>=? OR (m.history=1 AND EXISTS(
-                   SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
-                     AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))""",
-            (scope, sub[6], start, end, now, sub[4], sub[3]),
+        store = channel.bot.store
+        records = await store._rows(
+            "SELECT count(*) " + WINDOW,
+            window_params(
+                scope,
+                await store.generation(scope),
+                sub[6],
+                start,
+                min(end, now),
+                now,
+                max(sub[4], sub[5] or now),
+                sub[3],
+            ),
         )
         if records[0][0]:
             result.append({"day": str(day), "count": records[0][0]})

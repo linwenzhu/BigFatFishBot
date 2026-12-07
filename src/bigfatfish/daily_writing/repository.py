@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from math import isfinite
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from ..store import fingerprint
@@ -20,6 +21,18 @@ class Source:
     granularity: str
     delivery: str
     ordinal: int = 0
+
+
+class MaterialRow(NamedTuple):
+    source: str
+    stamp: float
+    side: str
+    body: str
+    version: int
+    kind: str
+    precision: str
+    granularity: str
+    delivery: str
 
 
 # Qualifying realtime material and approved historical ranges are interpreted identically
@@ -43,6 +56,13 @@ MATERIAL = (
 
 def window_params(scope, generation, consent, start, cutoff, now, since, profile):
     return scope, generation, consent, start, cutoff, now, since, profile
+
+
+async def read_window(store, scope, generation, consent, start, cutoff, now, since, profile):
+    rows = await store._rows(
+        MATERIAL, window_params(scope, generation, consent, start, cutoff, now, since, profile)
+    )
+    return [MaterialRow(*entry) for entry in rows]
 
 
 def subscription(db, scope):

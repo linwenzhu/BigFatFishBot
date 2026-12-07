@@ -15,7 +15,7 @@ from ..messages import split_text
 from ..model import ModelUnavailable
 from .contracts import Rejected
 from .delivery import Outbox
-from .material import bundle_hash, prepare_day
+from .material import bundle_hash
 from .planning import auto_control, due_at, preflight
 from .provider import WritingProvider
 from .skill import digest
@@ -570,27 +570,16 @@ class DailyRuntime:
         if not role:
             return await self.finish(channel, key, "cancelled", "authorization_changed")
         try:
-            if frozen:
-                plan = await preflight(
-                    channel, scope, date.fromisoformat(stamp), cutoff=end, preparing=True
-                )
-                if plan["snapshot"] != frozen or plan["reason"]:
-                    return await self.finish(channel, key, "skipped", "snapshot_changed")
-            if trigger == "auto":
-                gaps = await bot.store._rows(
-                    "SELECT 1 FROM dw_gaps WHERE scope=? AND stamp>=? AND stamp<? LIMIT 1",
-                    (scope, start, end),
-                )
-                if gaps:
-                    return await self.finish(channel, key, "skipped", "material_incomplete")
-            prepared, vault = await prepare_day(
-                bot,
-                role,
-                (*job, sub[4], sub[5]),
-                (sub[0], config, self.clock()),
+            plan = await preflight(
+                channel, scope, date.fromisoformat(stamp), cutoff=end, preparing=True
             )
-            if prepared.skip:
-                return await self.finish(channel, key, "skipped", prepared.skip)
+            if frozen and plan["snapshot"] != frozen:
+                return await self.finish(channel, key, "skipped", "snapshot_changed")
+            if plan["reason"]:
+                return await self.finish(channel, key, "skipped", plan["reason"])
+            if trigger == "auto" and plan["capture_gaps"]:
+                return await self.finish(channel, key, "skipped", "material_incomplete")
+            prepared, vault = plan["prepared"], plan["vault"]
             async with self.provider.open(config) as (profile, model):
                 if profile.key != sub[3]:
                     return await self.finish(channel, key, "cancelled", "provider_consent_changed")

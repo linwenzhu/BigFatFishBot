@@ -51,6 +51,10 @@ class Message(Scoped):
     role: Literal["user", "assistant", "system", "developer", "tool"]
     status: Literal["received", "delivered", "failed", "draft", "replayed", "revoked", "deleted"]
     text: Text
+    source_persona_version: Annotated[int, Field(strict=True, ge=1, le=1000)] | None = None
+    time_precision: str | None = None
+    source_kind: str | None = None
+    delivery_evidence: str | None = None
 
 
 class Material(Scoped):

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from openai.types.chat import ChatCompletionMessageParam
 
 from ..budget import model_input_bound
+from ..persona.memory import recall_terms
 from .contracts import (
     CREDENTIAL,
     Group,
@@ -40,7 +41,42 @@ class Prepared:
     skip: str | None = None
 
 
-def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT) -> Prepared:
+def compact_chat(chat, budget):
+    # Keep exchanges intact and rank distinct user vocabulary within each day segment.
+    groups = []
+    for item in chat:
+        if item["speaker"] == "user":
+            groups.append([item])
+        elif groups:
+            groups[-1].append(item)
+    terms = [recall_terms(group[0]["text"]) for group in groups]
+    frequency = Counter(term for vocabulary in terms for term in vocabulary)
+    partitions = [list() for _ in range(min(6, len(groups)))]
+    if not partitions:
+        return []
+    for index, vocabulary in enumerate(terms):
+        score = sum(1 / frequency[term] for term in sorted(vocabulary))
+        segment = index * len(partitions) // len(groups)
+        partitions[segment].append((score, index))
+    for segment in partitions:
+        segment.sort(key=lambda pair: (-pair[0], pair[1]))
+    ranked = sorted(
+        (place, -score, index)
+        for segment in partitions
+        for place, (score, index) in enumerate(segment)
+    )
+    accepted = set()
+    for _, _, index in ranked:
+        cost = len(canonical(groups[index]).encode()) + 1
+        if cost <= budget:
+            accepted.add(index)
+            budget -= cost
+    return [item for index, group in enumerate(groups) if index in accepted for item in group]
+
+
+def prepare(
+    fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT, compact=False
+) -> Prepared:
     try:
         zone = ZoneInfo(fixture.timezone)
     except (ValueError, ZoneInfoNotFoundError) as exc:
@@ -103,16 +139,22 @@ def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT
     for row in ordered:
         text = sanitized(row.text)
         if text:
-            chat.append(
-                dict(
-                    source_id=row.message_id,
-                    # Target date is the packet day; keep exact time-of-day only
-                    # so large historical days fit the conservative input bound.
-                    time=row.timestamp.astimezone(zone).strftime("%H:%M:%S"),
-                    speaker=row.role,
-                    text=text,
-                )
+            entry = dict(
+                source_id=row.message_id,
+                # Target date is the packet day; keep exact time-of-day only
+                # so large historical days fit the conservative input bound.
+                time=row.timestamp.astimezone(zone).strftime("%H:%M:%S"),
+                speaker=row.role,
+                text=text,
             )
+            if row.source_persona_version is not None:
+                entry.update(
+                    v=row.source_persona_version,
+                    precision=row.time_precision,
+                    origin=row.source_kind,
+                    delivery=row.delivery_evidence,
+                )
+            chat.append(entry)
     counts["included_messages"] = len(chat)
     # W1 requires an exchange involving this user today. W2 owns article-only/no-chat policy.
     if not any(row["speaker"] == "user" for row in chat):
@@ -135,6 +177,11 @@ def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT
         day_chat=chat,
         character_visible_profile=material(role),
     )
+    if any("v" in item for item in chat):
+        packet["writing_persona_version"] = fixture.persona_version
+        packet["source_notes"] = (
+            "v 为原素材的角色版本；质量或存档轮次不是已读/逐条投递证据，未知来源只作背景。"
+        )
     evidence_ids = {row["source_id"] for row in chat} | {role.source_id}
     if len(evidence_ids) != len(chat) + 1:
         raise Rejected("ambiguous_source_id")
@@ -192,6 +239,20 @@ def prepare(fixture: WritingInput, group: Group, *, input_limit: int = MAX_INPUT
                 dict(counts),
             )
         if not history:
+            if compact:
+                original = len(chat)
+                proposed = compact_chat(
+                    chat, len(canonical(chat).encode()) - (bound - input_limit) - 16
+                )
+                if proposed and len(proposed) < original:
+                    kept = {item["source_id"] for item in proposed}
+                    evidence_ids.difference_update(
+                        item["source_id"] for item in chat if item["source_id"] not in kept
+                    )
+                    counts["omitted_due_to_budget"] += original - len(proposed)
+                    counts["included_messages"] = len(proposed)
+                    packet["day_chat"] = chat = proposed
+                    continue
             counts["omitted_due_to_budget"] = len(chat)
             return skipped("context_over_budget", bound)
         history.pop()

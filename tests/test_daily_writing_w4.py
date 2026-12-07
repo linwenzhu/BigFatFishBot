@@ -361,6 +361,9 @@ async def test_global_budget_denial_does_not_consume_writing_day(tmp_path):
         await capture(directory, channel, user, clock)
         clock.advance(seconds=1)
         day = local_day(clock)
+        job = await queue_manual(
+            channel, user.user, await preflight(channel, user.user, day), "generate_only"
+        )
         shared = channel.bot.budget.global_budget
         shared.limits = (1, *shared.limits[1:])
         other = daily.channels["ilink"].bot.store
@@ -373,9 +376,6 @@ async def test_global_budget_denial_does_not_consume_writing_day(tmp_path):
             (1, 1000),
             str(day),
             meter=("temporary-hold", "default", "fake", "fake", "fake"),
-        )
-        job = await queue_manual(
-            channel, user.user, await preflight(channel, user.user, day), "generate_only"
         )
         await daily.tick()
         assert not fake.calls
@@ -392,3 +392,53 @@ async def test_global_budget_denial_does_not_consume_writing_day(tmp_path):
         assert await channel.bot.store._rows("SELECT status FROM dw_jobs WHERE id=?", (job,)) == [
             ("generated",)
         ]
+
+
+async def test_preview_quotes_the_prepared_prompt_and_freezes_provenance(tmp_path):
+    from bigfatfish.daily_writing.context import canonical
+    from bigfatfish.daily_writing.skill import digest
+
+    async with run(tmp_path) as (directory, daily, fake, clock):
+        await settings(daily, auto_enabled=False)
+        channel, user = daily.channels["qq"], message()
+        await authorize(channel, user, auto=False)
+        await capture(directory, channel, user, clock)
+        clock.advance(seconds=1)
+        day = local_day(clock)
+        small = await preflight(channel, user.user, day)
+        store = channel.bot.store
+        source = (
+            await store._rows(
+                "SELECT generation,consent,stamp,version,expires FROM dw_material LIMIT 1"
+            )
+        )[0]
+        generation, consent, stamp, version, expiry = source
+        async with store.transaction():
+            await store.db.executemany(
+                "INSERT INTO dw_material VALUES (?,?,?,?,?,?,?,?,?,0)",
+                [
+                    (
+                        f"u:extra-{i:03}",
+                        user.user,
+                        generation,
+                        consent,
+                        version,
+                        stamp,
+                        "user",
+                        f"她看了看第{i}张明信片。" * 16,
+                        expiry,
+                    )
+                    for i in range(322)
+                ],
+            )
+        large = await preflight(channel, user.user, day)
+        assert large["count"] == 324
+        assert large["quote"]["input_tokens"] > small["quote"]["input_tokens"]
+        assert large["quote"]["native"] > small["quote"]["native"]
+        assert large["included"] + large["omitted"] == 324 and large["omitted"] > 0
+        assert not large["reason"]
+        await queue_manual(channel, user.user, large, "generate_only")
+        await daily.tick()
+        (call,) = fake.calls
+        assert digest(canonical(call[0]).encode()) == large["prompt_hash"]
+        assert "writing_persona_version" in call[0][1]["content"]
