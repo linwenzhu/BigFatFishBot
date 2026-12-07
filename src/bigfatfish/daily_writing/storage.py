@@ -364,13 +364,23 @@ class DailyStore:
                 "UPDATE dw_parts SET outcome='unknown' WHERE outcome='sending' AND changed<?",
                 (now - 90,),
             )
+            cutoff = (
+                (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=30)).date().isoformat()
+            )
             await db.execute(
-                "DELETE FROM dw_usage WHERE day<?",
-                (
-                    (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=30))
-                    .date()
-                    .isoformat(),
-                ),
+                """DELETE FROM dw_usage WHERE day<?
+                   AND (stage='legacy' OR (stage IN ('settled','released') AND blocked=0))""",
+                (cutoff,),
+            )
+            await db.execute(
+                """UPDATE dw_stage_attempts SET user_scope=NULL
+                   WHERE day<? AND stage IN ('settled','released','unknown') AND user_scope IS NOT NULL""",
+                (cutoff,),
+            )
+            await db.execute(
+                """DELETE FROM dw_stage_attempts WHERE day<?
+                   AND stage IN ('settled','released') AND reason IS NULL""",
+                (cutoff,),
             )
             await db.execute(
                 "DELETE FROM dw_jobs WHERE updated<? AND NOT EXISTS(SELECT 1 FROM dw_articles a WHERE a.id=dw_jobs.id)",

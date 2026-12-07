@@ -46,7 +46,16 @@ class PipelinePlan:
     quotes: tuple = ()
     reason: str | None = None
 
-    def fingerprint(self, base, *, skill, narration, gaps):
+    def literary_packet(self, material=None):
+        background = [entry.packet() for entry in self.memory.entries[:4]] if self.memory else []
+        if material is None:
+            return "literary", {"background_memories": background}, frozenset()
+        mode, packet, evidence_ids = material.author_packet(len(self.chat), self.window.cutoff)
+        if len(canonical(packet).encode()) > PACKET_LIMIT:
+            raise Rejected("extractor_invalid_output")
+        return mode, packet | {"background_memories": background}, evidence_ids
+
+    def fingerprint(self, base, *, skill, narration, gaps, config):
         data = [
             self.window.identity,
             self.mode,
@@ -56,6 +65,20 @@ class PipelinePlan:
             self.writer_binding,
             self.author_grant,
             gaps,
+            config.model_dump(
+                include={
+                    "per_article",
+                    "per_user",
+                    "daily_budget",
+                    "daily_requests",
+                    "currency",
+                    "retention_hours",
+                    "history",
+                    "timezone",
+                    "delivery",
+                    "delivery_hours",
+                }
+            ),
             [item.metadata for item in self.chat],
             self.memory.fingerprint if self.memory else None,
             base.prompt_hash if base else None,
@@ -188,8 +211,9 @@ async def plan_pipeline(channel, scope, sub, role, config, plan, *, mode, extrac
             if not now < item.extraction.expires:
                 raise Rejected("material_expired")
             item.cached = await cached_material(bot.store, window, item.extraction, now, item.vault)
-            # Prepare the identical static author context with an empty, bounded evidence packet.
-            evidence = ("literary", {}, frozenset())
+            item.memory = await read_memory(bot.store, window, item.chat, now, item.vault)
+            # The same static context and background are included before reserving the bounded extraction.
+            evidence = item.literary_packet()
         base, item.vault = await prepare_day(
             bot, role, job, context, evidence=evidence, chat=item.chat, **kwargs
         )
@@ -200,9 +224,10 @@ async def plan_pipeline(channel, scope, sub, role, config, plan, *, mode, extrac
             skill=plan["skill_version"],
             narration=plan["narration"],
             gaps=plan["capture_gaps"],
+            config=config,
         )
         if item.cached is not None:
-            evidence = item.cached.author_packet(len(item.chat), window.cutoff)
+            evidence = item.literary_packet(item.cached)
             item.author, _ = await prepare_day(bot, role, job, context, evidence=evidence, **kwargs)
             if item.author.skip:
                 raise Rejected(item.author.skip)
@@ -227,13 +252,14 @@ async def plan_pipeline(channel, scope, sub, role, config, plan, *, mode, extrac
         item.reason = reason
         if mode == "memory":
             details = item.memory.counts
-            count, partial = details["material"], item.memory.partial
+            count, partial = details["material"], item.memory.partial or plan["partial"]
         else:
             count = len(item.chat)
             details = {
                 "source_messages": count,
                 "cache": "ready" if item.cached else "missing" if item.extraction else None,
                 "anchors": len(item.cached.anchors) if item.cached else 0,
+                "background_memories": min(4, len(item.memory.entries)) if item.memory else 0,
             }
             partial = plan["partial"]
         public = plan | dict(
@@ -428,7 +454,7 @@ async def execute_pipeline(
                     skill_version=skill_version,
                     narration=narration,
                     window=window,
-                    evidence=item.cached.author_packet(len(item.chat), window.cutoff),
+                    evidence=item.literary_packet(item.cached),
                 )
             phase = "author"
             author_stage = stages[-1]

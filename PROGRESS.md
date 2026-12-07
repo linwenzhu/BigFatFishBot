@@ -14,7 +14,8 @@
 
 ## W8 文学素材架构
 
-- W801 核对 W7 基线、素材来源与三模式边界。 [核心记录](docs/validation/VERA-W8-core.md)
+- W801–W805 完成 Chat、Memory、Literary、独立素材缓存、两阶段授权/预算、双渠道离线测试及盲评费用提案。
+- 分支从实际 W7 生产源码 `3e7e2a2` 建立。真实付费与投递均为 0，候选等待核心审查。 [核心记录](docs/validation/VERA-W8-core.md)
 
 ## VERA Daily Writer 1.2.0（2026-12-07）
 

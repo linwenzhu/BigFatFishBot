@@ -249,7 +249,7 @@ class DailyChannel:
                 code = self.runtime.challenge(scope, challenge_kind, profile.key)
                 material = {
                     "memory": "所选日期有来源的记忆",
-                    "literary": "提炼的文学素材",
+                    "literary": "提炼的文学素材和必要的合规背景记忆",
                     "extract": "所选日期获准的聊天以提炼文学素材",
                 }[purpose]
                 return (

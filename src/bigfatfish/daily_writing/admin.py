@@ -203,6 +203,7 @@ def install(route, runtime, session, change, alias):
                         "model": extractor.model_id,
                         "currency": extractor.currency,
                         "verified": True,
+                        "verification": "local_contract",
                     }
                 )
         except (Rejected, OSError, ValueError):
