@@ -17,10 +17,11 @@ interface Entry {
   auto_due: number | null; trigger: string | null; cutoff: number | null; currency: string; timezone: string; id: string | null; day: string | null
   version: number | null; status: string | null; reason: string | null
   count: number | null; partial: boolean; micros: number | null; retry: boolean
-  next_day: string; next_at: string; eligible: boolean
+  next_day: string; next_at: string; eligible: boolean; actual_model?: string | null
 }
 interface View {
-  profiles: { profile: string; model: string; verified: boolean }[]
+  profiles: { profile: string; model: string; verified: boolean; manual_only?: boolean }[]
+  skill_version?: string
   revision: number; config: Config; approved: boolean; entries: Entry[]; total: number
   model: null | { model: string; endpoint: string; currency: string; output: number;
     rates: Record<string, number | null> }
@@ -34,11 +35,13 @@ const error = ref('')
 const notice = ref('')
 const selected = ref<Entry>()
 const day = ref('')
+const selectedProfile = ref('')
 const dates = ref<{ day: string; count: number }[]>([])
 interface Plan {
   day: string; start: number; end: number; cutoff: number; existing_cutoff: number | null;
   first: number | null; last: number | null; count: number; version: number; reason: string | null;
   partial: boolean; capture_gaps: number; state: string | null; existing: string | null; article: boolean;
+  profile?: string; model?: string | null; skill_version?: string | null
   quote: { native: number; usd: number; currency: string } | null
 }
 const plan = ref<Plan>()
@@ -51,6 +54,7 @@ const reasons: Record<string, string> = {
   waiting_context: '等待近期微信会话', waiting_limit: '等待微信会话恢复', delivery_unknown: '发送结果未知',
   delivery_pending_or_unknown: '尚有在途或未知片段', model_unavailable: '创作模型配置不可用',
   provider_consent_changed: '需要重新确认模型授权', manual_delivery_not_consented: '缺少手动投递授权',
+  provider_grant_required: '请让所属账号发送 /daily-writing model mistral 并完成授权',
   daily_attempt_already_used: '已用过该日期的生成次数', budget_denied: '预算不足或暂时冻结',
 }
 const limits = [
@@ -99,12 +103,14 @@ async function preflight() {
   if (!selected.value || !day.value) return
   const params = query(selected.value)
   params.set('day', day.value)
+  if (selectedProfile.value) params.set('profile', selectedProfile.value)
   plan.value = await request<Plan>('daily-writing/preview?' + params.toString())
 }
 async function inspect(entry: Entry) {
   await action(async () => {
     selected.value = entry
     day.value = localToday(entry)
+    selectedProfile.value = data.value?.config.profile || ''
     plan.value = undefined
     article.value = undefined
     const params = query(entry).toString()
@@ -143,11 +149,12 @@ async function operate(entry: Entry, operation: Operation) {
     const dated = ['generate', 'generate_and_send', 'send_existing'].includes(operation)
     const body = { action: operation, channel: entry.channel, user: entry.user,
       day: dated ? day.value : null,
+      profile: ['generate', 'generate_and_send'].includes(operation) ? selectedProfile.value || null : null,
       article: ['retry', 'cancel_delivery', 'delete_article'].includes(operation) ?
         (selected.value?.user === entry.user ? plan.value?.existing || entry.id : entry.id) : null }
     const result = await request<{ confirmation: string; preview?: Plan }>('daily-writing/confirm', body)
     const frozen = result.preview
-    const details = frozen ? ` ${frozen.day} · 截止 ${date(frozen.existing_cutoff || frozen.cutoff)} · ${frozen.count} 条${frozen.partial ? ' · 部分覆盖' : ''}${frozen.quote ? ' · 最高约 ' + cost(frozen.quote.native, frozen.quote.currency) : ''}` : ''
+    const details = frozen ? ` ${frozen.day}${frozen.model ? ' · ' + frozen.model : ''}${frozen.skill_version ? ' · 写作 Skill v' + frozen.skill_version : ''} · 截止 ${date(frozen.existing_cutoff || frozen.cutoff)} · ${frozen.count} 条${frozen.partial ? ' · 部分覆盖' : ''}${frozen.quote ? ' · 最高约 ' + cost(frozen.quote.native, frozen.quote.currency) : ''}` : ''
     await ElMessageBox.confirm(prompts[operation] + details, '每日文学创作', { type: 'warning' })
     const outcome = await request<{ already_delivered: boolean }>('daily-writing/operation', { ...body, confirmation: result.confirmation })
     await read()
@@ -167,7 +174,7 @@ onMounted(refresh)
   <section class="sheet writing" v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <el-alert v-if="notice" :title="notice" type="success" :closable="false" />
-    <p>文学质量尚未实测。作品可通过 /daily-writing list 在所属账号查看。</p>
+    <p><span v-if="data?.skill_version">写作 Skill v{{ data.skill_version }} · </span>作品可通过 /daily-writing list 在所属账号查看。</p>
     <template v-if="data">
       <p>今日预估用量 {{ data.usage.today_requests }} 次，{{ cost(data.usage.today_micros) }}。
         保留期内 {{ data.usage.retained_requests }} 次，{{ cost(data.usage.retained_micros) }}。</p>
@@ -193,7 +200,7 @@ onMounted(refresh)
           <el-select v-model="data.config.profile" aria-label="创作模型 Profile">
             <el-option v-if="!data.profiles.some(p => p.profile === data?.config.profile)"
                        :label="data.config.profile" :value="data.config.profile" />
-            <el-option v-for="profile in data.profiles" :key="profile.profile" :value="profile.profile"
+            <el-option v-for="profile in data.profiles.filter(p => !p.manual_only)" :key="profile.profile" :value="profile.profile"
                        :label="`${profile.profile} · ${profile.model}`" :disabled="!profile.verified" />
           </el-select>
         </el-form-item>
@@ -225,11 +232,21 @@ onMounted(refresh)
               <el-option v-for="item in dates" :key="item.day" :label="`${item.day} · ${item.count} 条`" :value="item.day" />
             </el-select>
           </el-form-item>
+          <el-form-item label="本次生成模型">
+            <el-select v-model="selectedProfile" aria-label="本次生成模型" @change="changeDay">
+              <el-option v-if="!data.profiles.some(p => p.profile === data?.config.profile)"
+                         :label="data.config.profile" :value="data.config.profile" />
+              <el-option v-for="profile in data.profiles" :key="profile.profile" :value="profile.profile"
+                         :label="profile.model" :disabled="!profile.verified" />
+            </el-select>
+          </el-form-item>
         </div>
         <template v-if="plan">
           <p aria-live="polite">
             {{ plan.day }} · {{ plan.count }} 条 · {{ plan.partial ? '部分覆盖' : '完整覆盖' }}
             · 截止 {{ date(plan.existing_cutoff || plan.cutoff) }} · {{ plan.state ? labels[plan.state] : '尚无任务' }}
+            <span v-if="plan.model"> · {{ plan.model }}</span>
+            <span v-if="plan.skill_version"> · 写作 Skill v{{ plan.skill_version }}</span>
             <span v-if="plan.reason"> · {{ reasons[plan.reason] || plan.reason }}</span>
             <span v-if="plan.quote"> · 最高约 {{ cost(plan.quote.native, plan.quote.currency) }}</span>
           </p>
@@ -271,6 +288,7 @@ onMounted(refresh)
           <template #default="{ row }">
             {{ row.day || '—' }} · {{ labels[row.status] || '—' }}<br>
             {{ row.count ?? '—' }} 条 {{ row.partial ? ' · 部分覆盖' : '' }} · VERA v{{ row.version ?? '—' }}
+            <span v-if="row.actual_model"> · {{ row.actual_model }}</span>
             <br>{{ reasons[row.reason] || row.reason || '' }} {{ row.micros == null ? '' : cost(row.micros, row.currency) }}
           </template>
         </el-table-column>

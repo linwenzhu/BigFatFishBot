@@ -149,14 +149,13 @@ def parse_response(response, endpoint):
         header_set(response, "x-aihubmix-fallback") or header_set(response, "x-json-repaired")
     ):
         raise Rejected("gateway_modified_response")
-    if response.headers.get("x-aihubmix-model", endpoint.model) != endpoint.model:
+    billed_model = response.headers.get("x-aihubmix-model")
+    if billed_model is not None and billed_model != endpoint.model:
         raise Rejected("unexpected_billed_model")
     result = response.json()
-    model = result.get("model")
-    allowed = {endpoint.model}
-    if endpoint == MISTRAL:
-        allowed.add(f"mistralai/{endpoint.model}")
-    if model not in allowed:
+    # AIHubMix identifies the model that served and billed the request in this header.
+    verified_gateway_model = endpoint == MISTRAL and billed_model == endpoint.model
+    if not verified_gateway_model and result.get("model") != endpoint.model:
         raise Rejected("unexpected_model_identity")
     choices = result.get("choices")
     if not isinstance(choices, list) or len(choices) != 1:
@@ -421,9 +420,14 @@ async def execute(arms, args):
                 raise Rejected(
                     "truncated" if result.finish_reason == "length" else "unexpected_finish"
                 )
-            if result.completion_tokens - (result.reasoning_tokens or 0) > MAX_VISIBLE:
-                raise Rejected("visible_output_limit_unverified_or_exceeded")
             a = parse_article(result.text, arm.prepared)
+            if result.completion_tokens - (result.reasoning_tokens or 0) > MAX_VISIBLE:
+                if result.reasoning_tokens is None:
+                    atomic_write(
+                        folder / f"{arm.code}-unscored-article.json",
+                        canonical(a.model_dump(mode="json")) + "\n",
+                    )
+                raise Rejected("visible_output_limit_unverified_or_exceeded")
             entry.update(
                 status="done",
                 article=a.model_dump(mode="json"),

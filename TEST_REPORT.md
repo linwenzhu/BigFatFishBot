@@ -7,6 +7,7 @@
 
 ## VERA 文学加工 W5
 
+- 模型选择候选通过 54 项写作专项，2 项早期迁移测试缺指定源码路径而跳过。双渠道另用当前生产源码完成加法迁移与回退演练。TypeScript、Vite、Ruff 和 Safari 隔离验证通过。[模型选择发布候选](docs/validation/VERA-W5-model-choice-release.md)
 - 新增 Kimi 原生与 Mistral 原生，五组 HTTP Mock 均通过。专项 78 项通过，Ruff 与离线 wheel 通过。
 - 全量候选 618 通过、6 跳过、同基线 10 个本地端口失败。真实模型请求 0，真实支出 0。
 - [W5 验收和匿名样稿](docs/validation/VERA-W5-literary-transformation-mistral-pilot.md)

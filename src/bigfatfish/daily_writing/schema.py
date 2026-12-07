@@ -15,6 +15,7 @@ DAILY_TABLES = frozenset(
         "dw_articles",
         "dw_parts",
         "dw_usage",
+        "dw_provider_grants",
     }
 )
 
@@ -42,6 +43,12 @@ DAILY_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS dw_gaps(
         scope TEXT NOT NULL REFERENCES dw_subscriptions(scope) ON DELETE CASCADE,
         stamp REAL NOT NULL, expires REAL NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS dw_provider_grants(
+        scope TEXT NOT NULL REFERENCES dw_subscriptions(scope) ON DELETE CASCADE,
+        profile TEXT NOT NULL, profile_key TEXT NOT NULL, consent TEXT NOT NULL,
+        grant_id TEXT NOT NULL, granted REAL NOT NULL,
+        PRIMARY KEY(scope,profile)
     )""",
     """CREATE TABLE IF NOT EXISTS dw_captures(
         anchor TEXT PRIMARY KEY, scope TEXT NOT NULL REFERENCES dw_subscriptions(scope) ON DELETE CASCADE,
@@ -137,6 +144,8 @@ DAILY_ADDITIONS = {
         "delivery_until": "REAL",
         "article_created": "REAL",
         "config_revision": "INTEGER",
+        "selected_profile": "TEXT",
+        "selected_binding": "TEXT",
     },
     "dw_parts": {"instance": "TEXT", "context_witness": "TEXT"},
     "dw_usage": {

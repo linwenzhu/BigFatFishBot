@@ -5,8 +5,8 @@ from zoneinfo import ZoneInfo
 
 from .context import canonical
 from .contracts import Rejected
-from .skill import digest
-from .storage import row, window
+from .skill import WRITING_VERSION, digest
+from .storage import provider_binding, row, window
 
 
 def due_at(stamp, zone, at, *, following=False):
@@ -18,12 +18,13 @@ def due_at(stamp, zone, at, *, following=False):
     return due.timestamp()
 
 
-async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
+async def preflight(channel, scope, day, *, cutoff=None, preparing=False, model_profile=None):
     runtime = channel.runtime
     now = runtime.clock()
     revision, config = await runtime.control.config()
     sub = await channel.subscription(scope)
-    if not sub or sub[5] is None or not await channel.permitted(scope):
+    version = await channel.permitted(scope) if sub and sub[5] is not None else None
+    if not version:
         raise Rejected("authorization_changed")
     zone = sub[7]
     today = datetime.fromtimestamp(now, ZoneInfo(zone)).date()
@@ -52,7 +53,8 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         (scope, eligible_start, cutoff),
     )
     matches = await store._rows(
-        """SELECT j.id,j.status,j.cutoff,a.id IS NOT NULL,j.message_count,j.reason,j.end,j.partial
+        """SELECT j.id,j.status,j.cutoff,a.id IS NOT NULL,j.message_count,j.reason,j.end,j.partial,
+                  coalesce(j.profile,j.selected_profile),j.actual_model
            FROM dw_jobs j LEFT JOIN dw_articles a ON a.id=j.id AND a.expires>?
            WHERE j.scope=? AND (j.day=? OR (j.start<? AND j.end>?)) ORDER BY j.start LIMIT 1""",
         (now, scope, str(day), end, start),
@@ -71,7 +73,6 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
     manual, review, policy = flags[0]
     if policy != 4:
         raise Rejected("provider_consent_changed")
-    version = await channel.permitted(scope)
     history_rows = [item for item in rows if item[1] < eligible_start]
     role_version = version.version
     versions = sorted({item[2] for item in rows if item[2] is not None})
@@ -105,17 +106,28 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         reason = "material_incomplete"
     quote = None
     profile_key = None
+    binding = None
+    manual_profile = False
+    name = (old[8] if old else model_profile) or config.profile
+    model_id = old[9] if old else None
     if not old:
         try:
-            async with runtime.provider.open(config) as (profile, _):
+            selected = config.model_copy(update={"profile": name})
+            async with runtime.provider.open(selected) as (profile, _):
                 profile_key = profile.key
+                model_id = profile.model_id
+                manual_profile = getattr(profile, "manual_only", False)
                 amount = profile.rates.cost(96000, profile.output)
                 quote = dict(
                     currency=profile.currency, native=amount, usd=profile.system_cost(amount)
                 )
-                if profile_key != sub[3] or profile.currency != config.currency:
-                    reason = reason or "provider_consent_changed"
-        except (Rejected, ValueError):
+                async with store.lock:
+                    binding = await provider_binding(store.db, scope, profile)
+                if not binding or profile.currency != config.currency:
+                    reason = reason or (
+                        "provider_grant_required" if manual_profile else "provider_consent_changed"
+                    )
+        except (OSError, ValueError):
             reason = reason or "model_unavailable"
     return dict(
         day=str(day),
@@ -135,12 +147,18 @@ async def preflight(channel, scope, day, *, cutoff=None, preparing=False):
         existing_cutoff=(old[2] or old[6]) if old else None,
         reason=reason,
         quote=quote,
+        profile=name,
+        model=model_id,
+        skill_version=WRITING_VERSION if not old else None,
+        profile_key=profile_key,
+        binding=binding,
+        manual_profile=manual_profile,
         manual=manual,
         review=review,
         revision=revision,
         snapshot=digest(
             canonical(
-                [generation, sub[6], profile_key, str(day), start, end, cutoff, rows, gaps]
+                [generation, sub[6], binding, str(day), start, end, cutoff, rows, gaps]
             ).encode()
         ),
         version=role_version,
@@ -185,6 +203,15 @@ async def queue_manual(channel, scope, plan, mode):
         )
         if not valid or sub is None:
             raise Rejected("authorization_changed")
+        if plan["manual_profile"]:
+            grant = await row(
+                db,
+                """SELECT 1 FROM dw_provider_grants WHERE scope=? AND profile=?
+                       AND profile_key=? AND consent=? AND grant_id=?""",
+                (scope, plan["profile"], plan["profile_key"], plan["consent"], plan["binding"]),
+            )
+            if not grant:
+                raise Rejected("provider_grant_required")
         existing = await row(
             db,
             "SELECT id FROM dw_jobs WHERE scope=? AND (day=? OR (start<? AND end>?))",
@@ -194,8 +221,9 @@ async def queue_manual(channel, scope, plan, mode):
             raise Rejected("daily_job_exists")
         await db.execute(
             """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,status,
-                partial,created,updated,trigger,intent,cutoff,snapshot,config_revision,message_count)
-               VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?,'manual',?,?,?,?,?)""",
+                partial,created,updated,trigger,intent,cutoff,snapshot,config_revision,message_count,
+                selected_profile,selected_binding)
+               VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?,'manual',?,?,?,?,?,?,?)""",
             (
                 key,
                 scope,
@@ -214,6 +242,8 @@ async def queue_manual(channel, scope, plan, mode):
                 plan["snapshot"],
                 revision,
                 plan["count"],
+                plan["profile"],
+                plan["binding"],
             ),
         )
     return key

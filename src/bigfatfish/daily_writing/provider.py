@@ -13,7 +13,17 @@ from ..providers.config import Profiles
 from ..providers.kimi import STANDARD_RATES, Kimi
 from ..settings import KIMI_OFFICIAL, KIMI_STANDARD
 from .contracts import Rejected
+from .mistral import (
+    CNY_PER_USD,
+    MISTRAL_ENDPOINT,
+    MISTRAL_MODEL,
+    MISTRAL_PROFILE,
+    MISTRAL_RATES,
+    MISTRAL_RESERVE,
+    MistralWriting,
+)
 from .skill import digest
+from .writer import VISIBLE_TOKENS
 
 KIMI_CHINA = "https://api.moonshot.cn/v1"
 
@@ -32,6 +42,8 @@ class WritingProfile:
     fx_ppm: int = 1_000_000
     fx_basis: str = "USD"
     fx_until: float | None = None
+    token_field: str = "max_tokens"
+    manual_only: bool = False
 
     def system_cost(self, amount):
         return (amount * self.fx_ppm + 999_999) // 1_000_000
@@ -59,6 +71,8 @@ class WritingProvider:
         entry = models.get(config.profile)
         if not entry or not entry.key_configured or not entry.scope:
             raise Rejected("model_not_configured")
+        if config.profile == MISTRAL_PROFILE:
+            return self.verify_mistral(config, entry, http)
         model = entry.build()
         endpoint = str(model.client.base_url).rstrip("/") if isinstance(model, Kimi) else ""
         if (
@@ -78,21 +92,7 @@ class WritingProvider:
         ):
             raise Rejected("model_contract_unverified")
         currency = "CNY" if endpoint == KIMI_CHINA else "USD"
-        fx, basis, until = 1_000_000, "USD", None
-        if currency == "CNY":
-            if self.approved and not self.dedicated:
-                raise Rejected("writing_profile_not_isolated")
-            settings = self.settings
-            if not (
-                settings.daily_writing_fx_usd_per_cny_ppm
-                and settings.daily_writing_fx_valid_until
-                and settings.daily_writing_fx_basis
-            ):
-                raise Rejected("fx_missing")
-            fx, basis = settings.daily_writing_fx_usd_per_cny_ppm, settings.daily_writing_fx_basis
-            until = settings.daily_writing_fx_valid_until.timestamp()
-            if datetime.now(timezone.utc).timestamp() >= until:
-                raise Rejected("fx_expired")
+        fx, basis, until = self.currency_terms(currency)
         key = (
             entry.fingerprint
             if currency == "USD"
@@ -105,13 +105,81 @@ class WritingProvider:
             endpoint,
             model.name,
             model.rates,
-            model.output_bound(1800),
+            model.output_bound(VISIBLE_TOKENS),
             model.timeout,
             currency,
             fx,
             basis,
             until,
+            model.token_field,
         ), model
+
+    def currency_terms(self, currency):
+        if currency == "USD":
+            return 1_000_000, "USD", None
+        if self.approved and not self.dedicated:
+            raise Rejected("writing_profile_not_isolated")
+        settings = self.settings
+        if not (
+            settings.daily_writing_fx_usd_per_cny_ppm
+            and settings.daily_writing_fx_valid_until
+            and settings.daily_writing_fx_basis
+        ):
+            raise Rejected("fx_missing")
+        until = settings.daily_writing_fx_valid_until.timestamp()
+        if datetime.now(timezone.utc).timestamp() >= until:
+            raise Rejected("fx_expired")
+        return settings.daily_writing_fx_usd_per_cny_ppm, settings.daily_writing_fx_basis, until
+
+    def verify_mistral(self, config, entry, http):
+        if (
+            not self.dedicated
+            or entry.identity.adapter_type != "openai-compatible"
+            or entry.identity.endpoint != MISTRAL_ENDPOINT
+            or entry.model_id != MISTRAL_MODEL
+        ):
+            raise Rejected("model_contract_unverified")
+        profiles = Profiles.load(self.settings.model_profiles_file)
+        spec = profiles.profiles[config.profile]
+        connection = profiles.providers[spec.provider_id]
+        if (
+            spec.rates is None
+            or spec.rates.rates() != MISTRAL_RATES
+            or spec.token_field != "max_tokens"
+            or spec.reasoning_effort != "low"
+            or spec.reasoning_reserve != MISTRAL_RESERVE
+            or spec.capabilities is None
+            or not spec.capabilities.json_mode
+            or not spec.capabilities.reasoning
+        ):
+            raise Rejected("model_contract_unverified")
+        currency = config.currency
+        fx, basis, until = self.currency_terms(currency)
+        rates = MISTRAL_RATES
+        if currency == "CNY":
+            rates = ModelRates(
+                *(getattr(rates, k) * CNY_PER_USD for k in ("input", "output", "cached", "write"))
+            )
+            basis = f"aihubmix-{CNY_PER_USD}-cny-per-usd;{basis}"
+        # Consent is for this service, model and purpose. Accounting changes do not widen it.
+        key = digest(f"daily-writing:{entry.fingerprint}".encode())
+        profile = WritingProfile(
+            config.profile,
+            key,
+            entry.scope,
+            MISTRAL_ENDPOINT,
+            MISTRAL_MODEL,
+            rates,
+            VISIBLE_TOKENS + MISTRAL_RESERVE,
+            entry.timeout,
+            currency,
+            fx,
+            basis,
+            until,
+            "max_tokens",
+            True,
+        )
+        return profile, MistralWriting(http, connection.key(), entry.timeout)
 
     def proxy_for(self, name):
         path = self.settings.model_profiles_file
@@ -134,16 +202,13 @@ class WritingProvider:
                 raise Rejected("unexpected_egress")
             payload = json.loads(request.content)
             if (
-                payload.get("model") != KIMI_STANDARD
+                payload.get("model") != profile.model_id
                 or payload.get("tools")
                 or payload.get("stream")
                 or payload.get("reasoning_effort") != "low"
-                or payload.get(
-                    "max_tokens" if profile.currency == "CNY" else "max_completion_tokens"
-                )
-                != 2568
-                or ("max_completion_tokens" if profile.currency == "CNY" else "max_tokens")
-                in payload
+                or payload.get(profile.token_field) != profile.output
+                or ({"max_completion_tokens", "max_tokens"} & payload.keys())
+                != {profile.token_field}
                 or not profile.valid_fx(datetime.now(timezone.utc).timestamp())
                 or payload.get("response_format") != {"type": "json_object"}
             ):
@@ -176,14 +241,21 @@ class WritingProvider:
                 return []
             options = []
             for name, entry in models.items():
-                if entry.identity.adapter_type != "kimi":
+                if entry.identity.adapter_type != "kimi" and name != MISTRAL_PROFILE:
                     continue
                 try:
                     self.verify(config.model_copy(update={"profile": name}), http)
                     verified = True
                 except (Rejected, ValueError):
                     verified = False
-                options.append({"profile": name, "model": entry.model_id, "verified": verified})
+                options.append(
+                    {
+                        "profile": name,
+                        "model": entry.model_id,
+                        "verified": verified,
+                        "manual_only": name == MISTRAL_PROFILE,
+                    }
+                )
             return options
 
     @property

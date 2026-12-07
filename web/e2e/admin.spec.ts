@@ -465,6 +465,8 @@ test('W4 日期选择、后台审阅授权与纯文本预览', async ({ page, re
   await page.getByRole('button', { name: '登录' }).click()
   await page.getByRole('link', { name: /每日文学创作/ }).click()
   await page.getByRole('button', { name: '选择日期' }).first().click()
+  await expect(page.getByRole('combobox', { name: '本次生成模型' })).toBeVisible()
+  await expect(page.getByText(/写作 Skill v1.1.0/)).toBeVisible()
   const target = page.getByTestId('writing-target-date')
   await target.fill(fixture.day)
   await target.blur()

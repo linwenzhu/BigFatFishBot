@@ -13,9 +13,11 @@ from ..model import ModelUnavailable
 from .contracts import Rejected
 from .planning import auto_control, available_days, preflight, queue_manual
 from .settings import DailySettings
+from .skill import WRITING_VERSION
 from .storage import guard, row
 
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{24}$")]
+ProfileName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,47}$")]
 
 
 class Edit(BaseModel):
@@ -40,6 +42,7 @@ class Operation(BaseModel):
     channel: Literal["qq", "ilink"]
     user: Key
     day: date | None = None
+    profile: ProfileName | None = None
     article: Key | None = None
     confirmation: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
 
@@ -56,6 +59,7 @@ def install(route, runtime, session, change, alias):
                     model=profile.model_id,
                     json_mode=True,
                     currency=profile.currency,
+                    manual_only=getattr(profile, "manual_only", False),
                     rates={
                         key: getattr(profile.rates, key)
                         for key in ("input", "output", "cached", "write")
@@ -90,7 +94,7 @@ def install(route, runtime, session, change, alias):
             rows = await store._rows(
                 """SELECT s.scope,s.channel,s.since,s.model_since,s.delivery_since,s.timezone,
                           j.id,j.day,j.version,j.status,j.reason,j.message_count,j.partial,j.actual,j.updated,
-                          s.auto_due,s.manual_since,s.review_since,j.trigger,j.cutoff,j.currency,
+                          s.auto_due,s.manual_since,s.review_since,j.trigger,j.cutoff,j.currency,j.actual_model,
                           EXISTS(SELECT 1 FROM dw_parts p WHERE p.article=j.id AND p.outcome='rejected'
                             AND p.attempts<3 AND NOT EXISTS(SELECT 1 FROM dw_parts prev
                             WHERE prev.article=p.article AND prev.position<p.position AND prev.outcome<>'accepted'))
@@ -117,6 +121,7 @@ def install(route, runtime, session, change, alias):
                     trigger,
                     cutoff,
                     currency,
+                    actual_model,
                     retry,
                 ) = raw[6:]
                 local = ZoneInfo(zone)
@@ -150,6 +155,7 @@ def install(route, runtime, session, change, alias):
                         trigger=trigger,
                         cutoff=cutoff,
                         currency=currency,
+                        actual_model=actual_model,
                         eligible=(await channel.permitted(scope)) is not None,
                         next_at=when.isoformat(),
                         next_day=str(when.date() - timedelta(days=1)),
@@ -168,6 +174,7 @@ def install(route, runtime, session, change, alias):
             config=config.model_dump(mode="json"),
             approved=runtime.provider.approved,
             model=await model_description(config),
+            skill_version=WRITING_VERSION,
             profiles=profiles,
             entries=entries,
             total=total,
@@ -200,7 +207,11 @@ def install(route, runtime, session, change, alias):
             ):
                 raise HTTPException(422, "请配置单篇、单用户、全局预算及每日请求数")
             description = await model_description(config)
-            if not description or description["currency"] != config.currency:
+            if (
+                not description
+                or description["currency"] != config.currency
+                or description["manual_only"]
+            ):
                 raise HTTPException(409, "创作模型身份、端点、能力或价格未核实")
             settings = runtime.directory.primary.bot.settings
             coordinator = runtime.directory.primary.bot.budget.global_budget
@@ -229,6 +240,13 @@ def install(route, runtime, session, change, alias):
     def problem(error):
         return HTTPException(409, str(error))
 
+    def public_plan(plan):
+        return {
+            key: value
+            for key, value in plan.items()
+            if key not in {"snapshot", "generation", "consent", "profile_key", "binding"}
+        }
+
     @route.get("/daily-writing/dates", dependencies=[Depends(session)])
     async def dates(
         channel: Literal["qq", "ilink"],
@@ -242,19 +260,19 @@ def install(route, runtime, session, change, alias):
 
     @route.get("/daily-writing/preview", dependencies=[Depends(session)])
     async def preview(
-        channel: Literal["qq", "ilink"], user: Key, response: Response, day: date | None = None
+        channel: Literal["qq", "ilink"],
+        user: Key,
+        response: Response,
+        day: date | None = None,
+        profile: ProfileName | None = None,
     ):
         response.headers["Cache-Control"] = "no-store"
         owner, scope = await resolve(channel, user)
         try:
-            plan = await preflight(owner, scope, day)
+            plan = await preflight(owner, scope, day, model_profile=profile)
         except Rejected as error:
             raise problem(error) from None
-        return {
-            key: value
-            for key, value in plan.items()
-            if key not in {"snapshot", "generation", "consent"}
-        }
+        return public_plan(plan)
 
     @route.get("/daily-writing/article", dependencies=[Depends(session)])
     async def download_article(
@@ -286,7 +304,7 @@ def install(route, runtime, session, change, alias):
             raise HTTPException(429, "待确认操作过多")
         try:
             plan = (
-                await preflight(channel, scope, body.day)
+                await preflight(channel, scope, body.day, model_profile=body.profile)
                 if body.action
                 in {
                     "generate",
@@ -308,11 +326,7 @@ def install(route, runtime, session, change, alias):
         )
         payload = {"confirmation": token}
         if plan:
-            payload["preview"] = {
-                key: value
-                for key, value in plan.items()
-                if key not in {"snapshot", "generation", "consent"}
-            }
+            payload["preview"] = public_plan(plan)
         return payload
 
     @route.post("/daily-writing/operation")
@@ -336,7 +350,11 @@ def install(route, runtime, session, change, alias):
             elif body.action in {"generate", "generate_and_send", "send_existing"}:
                 expected = saved[4]
                 current = await preflight(
-                    channel, scope, date.fromisoformat(expected["day"]), cutoff=expected["cutoff"]
+                    channel,
+                    scope,
+                    date.fromisoformat(expected["day"]),
+                    cutoff=expected["cutoff"],
+                    model_profile=body.profile,
                 )
                 if current != expected:
                     raise Rejected("snapshot_changed")

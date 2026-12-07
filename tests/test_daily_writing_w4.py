@@ -1,4 +1,5 @@
 import json
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -7,12 +8,14 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from openilink.errors import APIError
-from test_daily_writing_runtime import authorize, capture, message, run
+from test_daily_writing_runtime import FakeProvider, authorize, capture, message, run
 
 from bigfatfish.channels.ilink_context import ContextCache
+from bigfatfish.daily_writing.mistral import MISTRAL_MODEL, MISTRAL_PROFILE, MistralWriting
 from bigfatfish.daily_writing.planning import auto_control, available_days, preflight, queue_manual
 from bigfatfish.daily_writing.provider import WritingProvider
 from bigfatfish.daily_writing.settings import DailySettings
+from bigfatfish.daily_writing.skill import WRITING_VERSION, instructions
 from bigfatfish.model import ModelUnavailable
 from bigfatfish.settings import Settings
 from bigfatfish.unified.api import create_app
@@ -33,6 +36,158 @@ async def grant(channel, user, kind):
     notice = await channel.command(user, f"{kind} on")
     code = notice.rsplit(" ", 1)[-1].strip("。")
     assert "已记录授权" in await channel.command(user, f"confirm-{kind} {code}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["qq", "ilink"])
+async def test_manual_model_selection_requires_scope_grant_and_freezes_provider(tmp_path, kind):
+    async with run(tmp_path) as (directory, daily, kimi, clock):
+        await settings(daily, auto_enabled=False)
+        channel = daily.channels[kind]
+        user, neighbor = message(kind), message(kind, sender="neighbor")
+        mistral = FakeProvider()
+        mistral.profile = replace(
+            kimi.profile,
+            name=MISTRAL_PROFILE,
+            key="mistral-key",
+            model_id=MISTRAL_MODEL,
+            manual_only=True,
+        )
+
+        @asynccontextmanager
+        async def choose(config):
+            provider = mistral if config.profile == MISTRAL_PROFILE else kimi
+            yield provider.profile, provider
+
+        kimi.open = choose
+        for target in (user, neighbor):
+            await authorize(channel, target, auto=False)
+            await capture(directory, channel, target, clock, tag=target.sender)
+        clock.advance(seconds=1)
+        day = local_day(clock)
+        plan = await preflight(channel, user.user, day, model_profile=MISTRAL_PROFILE)
+        assert plan["reason"] == "provider_grant_required"
+        disclosure = await channel.command(user, "model mistral")
+        assert "AIHubMix" in disclosure
+        code = disclosure.rsplit(" ", 1)[-1].strip("。")
+        assert "已同意" in await channel.command(user, f"confirm-model mistral {code}")
+        plan = await preflight(channel, user.user, day, model_profile=MISTRAL_PROFILE)
+        assert not plan["reason"] and plan["skill_version"] == WRITING_VERSION
+        assert (await preflight(channel, neighbor.user, day, model_profile=MISTRAL_PROFILE))[
+            "reason"
+        ] == "provider_grant_required"
+        app = create_app(directory, {"qq": "q" * 32, "ilink": "w" * 32}, admin_key="x" * 48)
+        origin = "http://127.0.0.1"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=origin
+        ) as client:
+            path = "/v2/admin/daily-writing"
+            login = await client.post(
+                "/v2/admin/login", json={"credential": "x" * 48}, headers={"Origin": origin}
+            )
+            headers = {"Origin": origin, "X-CSRF-Token": login.json()["csrf"]}
+            entries = (await client.get(path)).json()["entries"]
+            aliases = {entry["user"] for entry in entries}
+            assert len(aliases) == 2
+            # Entries in the fixture have the same creation time. The granted account
+            # is the only one whose selected Mistral preview can pass.
+            for alias in aliases:
+                body = {"channel": kind, "user": alias, "day": str(day), "profile": MISTRAL_PROFILE}
+                view = (await client.get(path + "/preview", params=body)).json()
+                if not view["reason"]:
+                    break
+            assert view["model"] == MISTRAL_MODEL and "binding" not in view
+            body["action"] = "generate"
+            confirmed = await client.post(path + "/confirm", json=body, headers=headers)
+            assert confirmed.status_code == 200
+            completed = await client.post(
+                path + "/operation",
+                json=body | {"confirmation": confirmed.json()["confirmation"]},
+                headers=headers,
+            )
+            assert completed.status_code == 200, completed.text
+            key = completed.json()["id"]
+        default = await preflight(channel, neighbor.user, day)
+        await queue_manual(channel, neighbor.user, default, "generate_only")
+        await daily.tick()
+        assert len(mistral.calls) == len(kimi.calls) == 1
+        for model in (mistral, kimi):
+            assert model.calls[0][0][0]["content"].startswith(
+                instructions("D", version=WRITING_VERSION)
+            )
+        assert await channel.bot.store._rows(
+            "SELECT actual_model,status FROM dw_jobs WHERE id=?", (key,)
+        ) == [(MISTRAL_MODEL, "generated")]
+
+
+@pytest.mark.asyncio
+async def test_revoking_mistral_after_queue_does_not_send_or_use_kimi(tmp_path):
+    async with run(tmp_path) as (directory, daily, kimi, clock):
+        await settings(daily, auto_enabled=False)
+        channel, user = daily.channels["qq"], message()
+        await authorize(channel, user, auto=False)
+        await capture(directory, channel, user, clock)
+        clock.advance(seconds=1)
+        mistral = replace(
+            kimi.profile,
+            name=MISTRAL_PROFILE,
+            key="mistral-key",
+            model_id=MISTRAL_MODEL,
+            manual_only=True,
+        )
+
+        @asynccontextmanager
+        async def choose(config):
+            yield (mistral if config.profile == MISTRAL_PROFILE else kimi.profile), kimi
+
+        kimi.open = choose
+        code = (await channel.command(user, "model mistral")).rsplit(" ", 1)[-1].strip("。")
+        await channel.command(user, f"confirm-model mistral {code}")
+        plan = await preflight(channel, user.user, local_day(clock), model_profile=MISTRAL_PROFILE)
+        key = await queue_manual(channel, user.user, plan, "generate_only")
+        await channel.command(user, "model mistral off")
+        await daily.tick()
+        assert not kimi.calls
+        assert await channel.bot.store._rows("SELECT reason FROM dw_jobs WHERE id=?", (key,)) == [
+            ("snapshot_changed",)
+        ]
+        assert (await channel.subscription(user.user))[5] is not None
+
+
+@pytest.mark.asyncio
+async def test_mistral_wire_uses_low_and_verified_model_header_without_retries():
+    requests = []
+
+    def reply(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            headers={"X-Aihubmix-Model": MISTRAL_MODEL},
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": "{}", "reasoning_content": "private"},
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 200,
+                    "completion_tokens": 1800,
+                    "completion_tokens_details": {"reasoning_tokens": 1600},
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as http:
+        model = MistralWriting(http, "synthetic", 30)
+        result = await model.complete(
+            [{"role": "user", "content": "synthetic"}], max_tokens=1800, json_mode=True
+        )
+    (request,) = requests
+    body = json.loads(request.content)
+    assert body["reasoning_effort"] == "low" and body["max_tokens"] == 4096
+    assert result.model_version == MISTRAL_MODEL and result.reasoning_tokens == 1600
+    assert result.text == "{}" and "private" not in repr(result)
 
 
 @pytest.mark.asyncio

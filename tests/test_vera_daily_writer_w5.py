@@ -181,6 +181,33 @@ def test_response_reports_truncation_for_the_budget_ledger():
     assert not completion.text
 
 
+def test_mistral_uses_the_gateway_model_when_body_model_is_absent():
+    payload = reply(pilot.MISTRAL)
+    payload.pop("model")
+    response = httpx.Response(200, json=payload, headers={"X-Aihubmix-Model": pilot.MISTRAL.model})
+    assert pilot.parse_response(response, pilot.MISTRAL).model_version == pilot.MISTRAL.model
+
+
+async def test_invalid_visible_count_keeps_unscored_article_outside_the_blind_read(
+    tmp_path, monkeypatch
+):
+    original = pilot.parse_response
+
+    def parse_without_reasoning_count(response, endpoint):
+        result = original(response, endpoint)
+        return replace(result, completion_tokens=pilot.MAX_VISIBLE + 1, reasoning_tokens=None)
+
+    monkeypatch.setattr(pilot, "parse_response", parse_without_reasoning_count)
+    directory = tmp_path / "pilot"
+    args = argparse.Namespace(live=False, output=directory)
+    assert await pilot.execute(pilot.make_arms(), args) == 1
+    article = json.loads((directory / "C-unscored-article.json").read_text())
+    ledger = json.loads((directory / "C.json").read_text())
+    assert ledger["reason"] == "visible_output_limit_unverified_or_exceeded"
+    assert ledger["article"] is None
+    assert article["title"] not in (directory / "anonymous.md").read_text()
+
+
 async def test_mock_artifact_is_blind_and_separate(tmp_path):
     directory = tmp_path / "pilot"
     args = argparse.Namespace(live=False, output=directory)

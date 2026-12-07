@@ -14,6 +14,7 @@
 
 ## VERA 文学创作 W5
 
+- 管理台支持每次手动创作选择 Kimi K3.1 Pro 或 Mistral Large 4，两者加载完整 Skill 1.1.0。Mistral 发出请求前检查独立授权，并与 Kimi 共用既有预算。[验证与发布说明](docs/validation/VERA-W5-model-choice-release.md)
 - 新版 D 组以情感和关系节点重组对话，并保留旧版重放路径。隔离对照新增 Kimi 原生和 Mistral 原生两组，五组均通过 HTTP Mock。
 - [W5 验收](docs/validation/VERA-W5-literary-transformation-mistral-pilot.md) · [五篇人工合成样稿](research/dialogue_quality/w5/offline-anonymous.md)
 

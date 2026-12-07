@@ -36,6 +36,24 @@ async def guard(db, scope, generation, revision):
     )
 
 
+async def provider_binding(db, scope, profile):
+    if not getattr(profile, "manual_only", False):
+        match = await row(
+            db,
+            "SELECT profile_key FROM dw_subscriptions WHERE scope=? AND profile_key=?",
+            (scope, profile.key),
+        )
+    else:
+        match = await row(
+            db,
+            """SELECT g.grant_id FROM dw_provider_grants g
+               JOIN dw_subscriptions s ON s.scope=g.scope AND s.revision=g.consent
+               WHERE g.scope=? AND g.profile=? AND g.profile_key=?""",
+            (scope, profile.name, profile.key),
+        )
+    return match[0] if match else None
+
+
 async def mark_once(db, scope, day, start, end, now):
     await db.execute("INSERT OR IGNORE INTO dw_secret VALUES(1,randomblob(32))")
     secret = (await row(db, "SELECT secret FROM dw_secret WHERE id=1"))[0]
@@ -190,6 +208,26 @@ class DailyStore:
 
     async def disable(self, scope):
         await self.store._write("DELETE FROM dw_subscriptions WHERE scope=?", (scope,))
+
+    async def grant_provider(self, scope, consent, name, profile_key, now):
+        return bool(
+            await self.store._write(
+                """INSERT INTO dw_provider_grants(scope,profile,profile_key,consent,grant_id,granted)
+                   SELECT s.scope,?,?,s.revision,?,? FROM dw_subscriptions s JOIN users u ON u.id=s.scope
+                   WHERE s.scope=? AND s.revision=? AND s.model_since IS NOT NULL AND s.model_policy=4
+                     AND u.consent=1 AND u.state='allowed'
+                   ON CONFLICT(scope,profile) DO UPDATE SET profile_key=excluded.profile_key,
+                     consent=excluded.consent,grant_id=excluded.grant_id,granted=excluded.granted
+                   WHERE dw_provider_grants.profile_key<>excluded.profile_key
+                      OR dw_provider_grants.consent<>excluded.consent""",
+                (name, profile_key, uuid4().hex, now, scope, consent),
+            )
+        )
+
+    async def retract_provider(self, scope, name):
+        await self.store._write(
+            "DELETE FROM dw_provider_grants WHERE scope=? AND profile=?", (scope, name)
+        )
 
     async def delivery(self, scope, enabled, now):
         async with self.store.transaction():

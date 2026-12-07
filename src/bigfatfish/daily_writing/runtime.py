@@ -16,16 +16,18 @@ from ..model import ModelUnavailable
 from .contracts import Rejected
 from .delivery import Outbox
 from .material import bundle_hash, prepare_day
+from .mistral import MISTRAL_PROFILE
 from .planning import auto_control, due_at, preflight
 from .provider import WritingProvider
 from .skill import digest
-from .storage import ROLE, DailyStore, guard, mark_once, row, window
+from .storage import ROLE, DailyStore, guard, mark_once, provider_binding, row, window
 from .writer import VISIBLE_TOKENS, diagnose, parse_article
 
 log = logging.getLogger(__name__)
 HELP = (
     "/daily-writing status 查看状态\n/daily-writing on 查看创作授权\n"
-    "/daily-writing model 查看模型授权\n/daily-writing delivery on|off 管理自动发送授权\n"
+    "/daily-writing model 查看默认模型授权\n/daily-writing model mistral 授权 Mistral 手动创作\n"
+    "/daily-writing delivery on|off 管理自动发送授权\n"
     "/daily-writing manual on|off 管理手动投递授权\n/daily-writing review on|off 管理后台读稿授权\n"
     "/daily-writing retention <小时> <天> 变更留存许可\n/daily-writing capture pause|resume 管理采集\n"
     "/daily-writing off 撤回并删除创作数据\n"
@@ -48,7 +50,7 @@ class DailyChannel:
             return None
         try:
             async with self.runtime.provider.open(config) as (profile, _):
-                if profile.currency == config.currency:
+                if profile.currency == config.currency and not getattr(profile, "manual_only", False):
                     return revision, config, profile.key
         except (Rejected, OSError, ValueError, ModelUnavailable):
             pass
@@ -101,6 +103,11 @@ class DailyChannel:
         if fields in (["off"], ["model", "off"]):
             await self.storage.disable(scope)
             return "已撤回创作授权并清理本地作品和待发任务。已发出的外部请求或消息无法保证撤回。"
+        if fields == ["model", "mistral", "off"]:
+            if subscription:
+                self.runtime.challenges.pop((scope, f"mistral:{subscription[6]}"), None)
+            await self.storage.retract_provider(scope, MISTRAL_PROFILE)
+            return "已撤回 Mistral 创作授权。已发出的外部请求无法保证撤回。"
         if fields == ["delivery", "off"] and subscription:
             await self.storage.delivery(scope, False, now)
             await auto_control(self, scope, False)
@@ -128,6 +135,10 @@ class DailyChannel:
             return await self.collection(scope, fields, now, message.chunk_bytes)
         if not config.enabled or not self.runtime.provider.approved:
             return "每日文学创作暂未开放。"
+        if fields == ["model", "mistral"] or (
+            len(fields) == 3 and fields[:2] == ["confirm-model", "mistral"]
+        ):
+            return await self.mistral_consent(scope, fields, subscription, config, now)
         if subscription:
             reply = await self.extra_consents(scope, fields, subscription, config, now)
             if reply is not None:
@@ -176,6 +187,34 @@ class DailyChannel:
         except (Rejected, ValueError, ModelUnavailable):
             return "创作模型当前不可用。"
         return HELP
+
+    async def mistral_consent(self, scope, fields, subscription, config, now):
+        if not subscription or subscription[5] is None:
+            return "请先完成每日创作订阅及默认模型授权。"
+        consent = subscription[6]
+        kind = f"mistral:{consent}"
+        try:
+            selected = config.model_copy(update={"profile": MISTRAL_PROFILE})
+            async with self.runtime.provider.open(selected) as (profile, _):
+                if not getattr(profile, "manual_only", False):
+                    raise Rejected("model_contract_unverified")
+                if fields == ["model", "mistral"]:
+                    code = self.runtime.challenge(scope, kind, profile.key)
+                    return (
+                        "管理员手动选择 Mistral Large 4 时，会通过 AIHubMix（aihubmix.com）"
+                        "把本账号已授权并保留的指定日期对话（包括已获授权导入的历史素材）、"
+                        "相关人物及关系资料和必要的文集上下文交给 Mistral 处理。"
+                        "此许可适用于手动创作。撤回请发 /daily-writing model mistral off。"
+                        f"确认请发 /daily-writing confirm-model mistral {code}。"
+                    )
+                if not self.runtime.confirm(scope, kind, profile.key, fields[2]):
+                    return "确认码已失效，请重新使用 /daily-writing model mistral。"
+                granted = await self.storage.grant_provider(
+                    scope, consent, profile.name, profile.key, now
+                )
+                return "已同意 Mistral 手动创作。" if granted else "授权状态未变化。"
+        except (OSError, ValueError, ModelUnavailable):
+            return "Mistral 创作模型当前不可用。"
 
     async def extra_consents(self, scope, fields, subscription, config, now):
         if not fields:
@@ -544,12 +583,13 @@ class DailyRuntime:
     async def generate(self, channel, key, revision, config, sub):
         bot = channel.bot
         rows = await bot.store._rows(
-            "SELECT scope,day,zone,start,coalesce(cutoff,end),generation,consent,version,trigger,snapshot FROM dw_jobs WHERE id=?",
+            """SELECT scope,day,zone,start,coalesce(cutoff,end),generation,consent,version,
+                      trigger,snapshot,selected_profile,selected_binding FROM dw_jobs WHERE id=?""",
             (key,),
         )
         if not rows:
             return
-        *job, trigger, frozen = rows[0]
+        *job, trigger, frozen, selected_name, binding = rows[0]
         scope, stamp, _, start, end, generation, consent, _ = job
         role = await self.authorized(channel, key, revision, config)
         if not role:
@@ -557,7 +597,12 @@ class DailyRuntime:
         try:
             if frozen:
                 plan = await preflight(
-                    channel, scope, date.fromisoformat(stamp), cutoff=end, preparing=True
+                    channel,
+                    scope,
+                    date.fromisoformat(stamp),
+                    cutoff=end,
+                    preparing=True,
+                    model_profile=selected_name,
                 )
                 if plan["snapshot"] != frozen or plan["reason"]:
                     return await self.finish(channel, key, "skipped", "snapshot_changed")
@@ -576,26 +621,28 @@ class DailyRuntime:
             )
             if prepared.skip:
                 return await self.finish(channel, key, "skipped", prepared.skip)
-            async with self.provider.open(config) as (profile, model):
-                if profile.key != sub[3]:
+            selection = config.model_copy(update={"profile": selected_name or config.profile})
+            async with self.provider.open(selection) as (profile, model):
+                if getattr(profile, "manual_only", False) and (trigger != "manual" or not binding):
                     return await self.finish(channel, key, "cancelled", "provider_consent_changed")
-                async with bot.model_slots:
+                expected = binding or sub[3]
+
+                async def egress_authorized():
                     if not self.directory.accepting or not await self.authorized(
                         channel, key, revision, config
                     ):
+                        return False
+                    async with bot.store.lock:
+                        return await provider_binding(bot.store.db, scope, profile) == expected
+
+                async with bot.model_slots:
+                    if not await egress_authorized():
                         return await self.finish(channel, key, "cancelled", "authorization_changed")
                     attempt = await self.reserve(channel, key, job, config, profile, prepared)
                     if not attempt:
                         return await self.finish(channel, key, "skipped", "budget_denied")
-                    if not self.directory.accepting or not await self.authorized(
-                        channel, key, revision, config
-                    ):
+                    if not await egress_authorized():
                         return await self.finish(channel, key, "cancelled", "authorization_changed")
-
-                    async def egress_authorized():
-                        return self.directory.accepting and bool(
-                            await self.authorized(channel, key, revision, config)
-                        )
 
                     if isinstance(self.provider, WritingProvider):
                         model.writing_authorize = egress_authorized
@@ -604,7 +651,17 @@ class DailyRuntime:
                             list(prepared.messages), max_tokens=VISIBLE_TOKENS, json_mode=True
                         )
                 await self.complete(
-                    channel, key, job, revision, config, profile, prepared, vault, attempt, result
+                    channel,
+                    key,
+                    job,
+                    revision,
+                    config,
+                    profile,
+                    prepared,
+                    vault,
+                    attempt,
+                    result,
+                    binding=expected,
                 )
         except asyncio.CancelledError:
             await self.finish(channel, key, "unknown", "interrupted")
@@ -731,7 +788,19 @@ class DailyRuntime:
         return None
 
     async def complete(
-        self, channel, key, job, revision, config, profile, prepared, vault, reserved, result
+        self,
+        channel,
+        key,
+        job,
+        revision,
+        config,
+        profile,
+        prepared,
+        vault,
+        reserved,
+        result,
+        *,
+        binding,
     ):
         scope, _, _, _, _, generation, consent, _ = job
         attempt, day, tokens, cost, system_cost = reserved
@@ -814,6 +883,10 @@ class DailyRuntime:
             db = store.db
             if not await guard(db, scope, generation, consent):
                 return
+            if await provider_binding(db, scope, profile) != binding:
+                return await self.finish(
+                    channel, key, "cancelled", "authorization_changed", in_transaction=True
+                )
             cursor = await db.execute(
                 """UPDATE dw_jobs SET status='generated',flags=?,updated=?,article_created=?,delivery_until=CASE
                    WHEN intent IS NULL THEN NULL ELSE ? END WHERE id=? AND attempt=? AND status='generating'""",
