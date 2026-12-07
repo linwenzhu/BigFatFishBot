@@ -26,9 +26,6 @@ SUPPORT = frozenset(
 )
 LEGACY_VERSION = "1.0.0"
 WRITING_VERSION = "1.1.0"
-REVISION_FILES = frozenset(
-    ("SKILL.md", "references/literary-craft.md", "references/fiction-boundary.md")
-)
 SELECTION = {"A": (), "B": (3,), "C": (3, 1), "D": tuple(range(len(FILES)))}
 
 COMMON = """你正为当前用户写一篇独立的中文文学作品。叙事必须以这位用户及她与 VERA 的关系或共同经历为核心。用户没有预设性别，请依材料称呼。
@@ -74,7 +71,7 @@ def load_bundle(root=None, *, version=LEGACY_VERSION):
             relative = PurePosixPath(path)
             if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != path:
                 raise Rejected("bundle_path")
-            node = root if version == LEGACY_VERSION or path in REVISION_FILES else base
+            node = root if version == LEGACY_VERSION or path in FILES else base
             for component in relative.parts:
                 node = node.joinpath(component)
                 if getattr(node, "is_symlink", lambda: False)():

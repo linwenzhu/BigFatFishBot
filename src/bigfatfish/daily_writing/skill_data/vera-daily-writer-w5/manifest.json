@@ -10,14 +10,14 @@
     },
     {
       "path": "references/character-voice.md",
-      "sha256": "17b86a846ea486d8f459a7da2f51898e9a6fa1e3452c59ba0fbdf36494b604ef",
+      "sha256": "485e79fe498ee60678e228dc10f480efe318669f70e59dde1b017a0aa3f636f4",
       "han": 432,
       "utf8_bytes": 1431,
       "token_estimate": 716
     },
     {
       "path": "references/relationship-writing.md",
-      "sha256": "dc28b73cb8c618e0d28229b92c3c3b3d54b7e99a5a8ac68846f92705b1e28172",
+      "sha256": "309fa8ae0a6d9a2cd92e990f22c26b94653c490d83f4e286e4b1a30db147d0ee",
       "han": 349,
       "utf8_bytes": 1155,
       "token_estimate": 578
@@ -38,14 +38,14 @@
     },
     {
       "path": "references/genre-techniques.md",
-      "sha256": "98fdf17dcb49abcaae5e0ecb92bb15e22640444acd77b3b74c95b2fae3626d2f",
+      "sha256": "6073f76428e019b12bc63889db8e3f344898bfe48ece3b9ceae5ffd7a6d28d46",
       "han": 345,
       "utf8_bytes": 1140,
       "token_estimate": 570
     },
     {
       "path": "references/anti-ai-style.md",
-      "sha256": "68faeb9951e248ecd5e458c42d62d3a235cab7a4ed02d22f5708b259ae4e6e5d",
+      "sha256": "0a13cd28abe891bf15cf4238685e78e117dc4c6be807779fffcc8f6ee67809f5",
       "han": 339,
       "utf8_bytes": 1122,
       "token_estimate": 561
