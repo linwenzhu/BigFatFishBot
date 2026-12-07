@@ -106,6 +106,7 @@ class LiteraryMaterialExtractor:
                 connection.adapter_type != "deepseek"
                 or str(connection.base_url).rstrip("/") != ENDPOINT
                 or not MODEL_ID.fullmatch(config.model)
+                or config.model != "deepseek-flash"
                 or connection.proxy
             ):
                 raise Rejected("extractor_contract_unverified")
@@ -133,7 +134,9 @@ class LiteraryMaterialExtractor:
                 basis,
                 until,
             ), key
-        except (ValidationError, OSError):
+        except Rejected:
+            raise
+        except (ValidationError, OSError, ValueError):
             raise Rejected("extractor_not_configured") from None
 
     @asynccontextmanager
@@ -202,8 +205,6 @@ class Extraction:
 
 
 def extraction_plan(window, sources, profile, grant, character, expires, vault=None):
-    from .contracts import INTERNAL_MARKERS
-
     def permitted(text):
         return not (
             CREDENTIAL.search(text)
@@ -313,8 +314,8 @@ async def cached_material(store, window, plan, now, vault):
 async def save_material(db, window, plan, material, profile, grant, attempt, now):
     await db.execute(
         """INSERT INTO dw_literary_materials(cache_key,scope,generation,consent,day,zone,cutoff,
-           provider,grant_id,extractor_version,payload,created,expires,attempt,coverage)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           provider,grant_id,extractor_version,payload,created,expires,attempt,coverage,channel,persona,persona_version)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             plan.key,
             window.scope,
@@ -331,6 +332,9 @@ async def save_material(db, window, plan, material, profile, grant, attempt, now
             plan.expires,
             attempt,
             len(plan.sources),
+            window.channel,
+            "shen_jianwei",
+            window.version,
         ),
     )
     await db.executemany(

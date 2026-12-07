@@ -8,17 +8,23 @@ from test_daily_writing_runtime import authorize, capture, message, run
 from bigfatfish.daily_writing.context import prepare
 from bigfatfish.daily_writing.contracts import Fixture, Rejected
 from bigfatfish.daily_writing.planning import preflight, queue_manual
-from bigfatfish.daily_writing.skill import NARRATION, W5_VERSION, WRITING_VERSION, instructions
+from bigfatfish.daily_writing.skill import (
+    NARRATION,
+    NARRATION_VERSION,
+    W5_VERSION,
+    WRITING_VERSION,
+    instructions,
+)
 from scripts.vera_daily_writer_w5 import MATERIAL
 
 
 def test_narration_modes_share_material_and_keep_w5_replay():
     fixture = Fixture.model_validate_json(MATERIAL.read_bytes())
     prepared = {
-        mode: prepare(fixture, "D", skill_version=WRITING_VERSION, narration=mode)
+        mode: prepare(fixture, "D", skill_version=NARRATION_VERSION, narration=mode)
         for mode in NARRATION
     }
-    default = prepare(fixture, "D", skill_version=WRITING_VERSION)
+    default = prepare(fixture, "D", skill_version=NARRATION_VERSION)
     assert default == prepared["third"]
     assert len({result.prompt_hash for result in prepared.values()}) == len(NARRATION)
     assert len({result.messages[1]["content"] for result in prepared.values()}) == 1
@@ -32,7 +38,7 @@ def test_narration_modes_share_material_and_keep_w5_replay():
             "原创对白",
         ]
         # 1.3 fiction-first intentionally replaces the 1.2 genre/replay wording.
-        if WRITING_VERSION == "1.3.0":
+        if NARRATION_VERSION == "1.3.0":
             rules += ["默认写短篇小说", "按题材选体裁", "从复述转向小说"]
         else:
             rules += ["体裁自由", "逐条复盘"]
@@ -42,7 +48,7 @@ def test_narration_modes_share_material_and_keep_w5_replay():
     assert "没有称呼或性别依据时，用「你」" in legacy
     assert "叙事偏好" not in legacy
     with pytest.raises(Rejected, match="invalid_narration"):
-        prepare(fixture, "D", skill_version=WRITING_VERSION, narration="fixture-invalid")
+        prepare(fixture, "D", skill_version=NARRATION_VERSION, narration="fixture-invalid")
 
 
 async def test_narration_setting_is_user_scoped_and_queued_snapshot_is_frozen(tmp_path):

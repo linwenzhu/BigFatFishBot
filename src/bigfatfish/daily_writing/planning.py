@@ -1,10 +1,11 @@
 """Deterministic day selection and consent-bound commands for Core."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from .context import canonical
 from .contracts import Rejected
+from .pipeline import plan_pipeline
 from .skill import WRITING_VERSION, digest
 from .storage import provider_binding, row, window
 
@@ -18,7 +19,22 @@ def due_at(stamp, zone, at, *, following=False):
     return due.timestamp()
 
 
-async def preflight(channel, scope, day, *, cutoff=None, model_profile=None, queued_writing=None):
+async def preflight(
+    channel,
+    scope,
+    day,
+    *,
+    cutoff=None,
+    model_profile=None,
+    queued_writing=None,
+    material_mode=None,
+    extraction_profile=None,
+    internal=False,
+):
+    if material_mode is not None and material_mode not in {"chat", "memory", "literary"}:
+        raise Rejected("invalid_material_mode")
+    if extraction_profile and material_mode != "literary":
+        raise Rejected("unexpected_extraction_profile")
     # A queued task uses the preference and Skill it was confirmed with.
     preparing = queued_writing is not None
     runtime = channel.runtime
@@ -56,7 +72,8 @@ async def preflight(channel, scope, day, *, cutoff=None, model_profile=None, que
     )
     matches = await store._rows(
         """SELECT j.id,j.status,j.cutoff,a.id IS NOT NULL,j.message_count,j.reason,j.end,j.partial,
-                  coalesce(j.profile,j.selected_profile),j.actual_model,j.narration,j.skill_version
+                  coalesce(j.profile,j.selected_profile),j.actual_model,j.narration,j.skill_version,
+                  j.material_mode,j.extraction_profile
            FROM dw_jobs j LEFT JOIN dw_articles a ON a.id=j.id AND a.expires>?
            WHERE j.scope=? AND (j.day=? OR (j.start<? AND j.end>?)) ORDER BY j.start LIMIT 1""",
         (now, scope, str(day), end, start),
@@ -120,7 +137,7 @@ async def preflight(channel, scope, day, *, cutoff=None, model_profile=None, que
     manual_profile = False
     name = (old[8] if old else model_profile) or config.profile
     model_id = old[9] if old else None
-    if not old:
+    if not old and material_mode is None:
         try:
             selected = config.model_copy(update={"profile": name})
             async with runtime.provider.open(selected) as (profile, _):
@@ -142,7 +159,7 @@ async def preflight(channel, scope, day, *, cutoff=None, model_profile=None, que
     snapshot = [generation, sub[6], binding, str(day), start, end, cutoff, rows, gaps]
     if skill_version:
         snapshot.extend((narration, skill_version))
-    return dict(
+    plan = dict(
         day=str(day),
         zone=zone,
         start=start,
@@ -176,7 +193,27 @@ async def preflight(channel, scope, day, *, cutoff=None, model_profile=None, que
         historical_versions=historical_versions,
         generation=generation,
         consent=sub[6],
+        material_mode=(old[12] or "chat") if old else material_mode,
+        extraction_profile=old[13] if old else extraction_profile,
     )
+    pipeline = None
+    if not old and material_mode is not None:
+        try:
+            pipeline, plan = await plan_pipeline(
+                channel,
+                scope,
+                sub,
+                version,
+                config,
+                plan,
+                mode=material_mode,
+                extractor_profile=extraction_profile,
+            )
+        except (OSError, Rejected, ValueError) as error:
+            plan.update(
+                reason=str(error) if isinstance(error, Rejected) else "material_unavailable"
+            )
+    return (plan, pipeline) if internal else plan
 
 
 async def queue_manual(channel, scope, plan, mode):
@@ -234,8 +271,8 @@ async def queue_manual(channel, scope, plan, mode):
         await db.execute(
             """INSERT INTO dw_jobs(id,scope,day,zone,start,end,generation,consent,version,status,
                 partial,created,updated,trigger,intent,cutoff,snapshot,config_revision,message_count,
-                selected_profile,selected_binding,narration,skill_version)
-               VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?,'manual',?,?,?,?,?,?,?,?,?)""",
+                selected_profile,selected_binding,narration,skill_version,material_mode,extraction_profile)
+               VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?,'manual',?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 key,
                 scope,
@@ -258,9 +295,79 @@ async def queue_manual(channel, scope, plan, mode):
                 plan["binding"],
                 plan["narration"],
                 plan["skill_version"],
+                plan["material_mode"],
+                plan["extraction_profile"],
             ),
         )
     return key
+
+
+async def paused_plan(channel, scope, key, model_profile=None):
+    store = channel.bot.store
+    rows = await store._rows(
+        """SELECT day,cutoff,material_mode,selected_profile,extraction_profile,narration,skill_version,
+                  generation,consent,version,trigger
+           FROM dw_jobs WHERE id=? AND scope=? AND status='paused' AND attempt IS NULL
+             AND NOT EXISTS(SELECT 1 FROM dw_articles WHERE id=dw_jobs.id)
+             AND NOT EXISTS(SELECT 1 FROM dw_stage_attempts WHERE job=dw_jobs.id
+                AND (stage IN ('egress_started','unknown','reserved') OR (purpose='author' AND stage='settled')))""",
+        (key, scope),
+    )
+    if not rows or not rows[0][2] or rows[0][-1] != "manual":
+        raise Rejected("generation_not_recoverable")
+    stamp, cutoff, mode, previous, extractor, narration, skill, generation, consent, version, _ = (
+        rows[0]
+    )
+    plan = await preflight(
+        channel,
+        scope,
+        date.fromisoformat(stamp),
+        cutoff=cutoff,
+        material_mode=mode,
+        extraction_profile=extractor,
+        model_profile=model_profile or previous,
+        queued_writing=(narration, skill),
+    )
+    if (plan["generation"], plan["consent"], plan["version"]) != (generation, consent, version):
+        raise Rejected("authorization_changed")
+    charged = await channel.runtime.stage_ledger.article_spend(channel, key)
+    _, config = await channel.runtime.control.config()
+    if charged and not plan["reason"]:
+        if plan["materials"].get("cache") != "ready":
+            plan["reason"] = "extraction_already_attempted"
+        elif charged + plan["quote"]["native"] > config.per_article:
+            plan["reason"] = "budget_denied"
+    return plan | {"resume_job": key}
+
+
+async def resume_generation(channel, scope, plan):
+    if plan["reason"]:
+        raise Rejected(plan["reason"])
+    runtime = channel.runtime
+    revision, config = await runtime.control.config()
+    if revision != plan["revision"] or not config.enabled or not runtime.directory.accepting:
+        raise Rejected("configuration_changed")
+    changed = await channel.bot.store._write(
+        """UPDATE dw_jobs SET status='pending',reason=NULL,snapshot=?,selected_profile=?,selected_binding=?,
+           config_revision=?,updated=? WHERE id=? AND scope=? AND generation=? AND consent=?
+             AND status='paused' AND attempt IS NULL
+             AND NOT EXISTS(SELECT 1 FROM dw_stage_attempts WHERE job=dw_jobs.id
+                AND (stage IN ('egress_started','unknown','reserved') OR (purpose='author' AND stage='settled')))""",
+        (
+            plan["snapshot"],
+            plan["profile"],
+            plan["binding"],
+            revision,
+            runtime.clock(),
+            plan["resume_job"],
+            scope,
+            plan["generation"],
+            plan["consent"],
+        ),
+    )
+    if not changed:
+        raise Rejected("generation_not_recoverable")
+    return plan["resume_job"]
 
 
 async def available_days(channel, scope, page):

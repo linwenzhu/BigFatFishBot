@@ -19,6 +19,7 @@ DAILY_TABLES = frozenset(
         "dw_processing_grants",
         "dw_literary_materials",
         "dw_literary_sources",
+        "dw_stage_attempts",
     }
 )
 
@@ -110,7 +111,7 @@ DAILY_SCHEMA = (
         generation TEXT NOT NULL, consent TEXT NOT NULL, day TEXT NOT NULL, zone TEXT NOT NULL,
         cutoff REAL NOT NULL, provider TEXT NOT NULL, grant_id TEXT NOT NULL, extractor_version TEXT NOT NULL,
         payload TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, attempt TEXT NOT NULL,
-        coverage INTEGER NOT NULL
+        coverage INTEGER NOT NULL, channel TEXT NOT NULL, persona TEXT NOT NULL, persona_version INTEGER NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS dw_literary_scope ON dw_literary_materials(scope,expires)",
     """CREATE TABLE IF NOT EXISTS dw_literary_sources(
@@ -135,6 +136,16 @@ DAILY_SCHEMA = (
         for table in ("dw_processing_grants", "dw_provider_grants")
         for action in ("UPDATE", "DELETE")
     ),
+    """CREATE TABLE IF NOT EXISTS dw_stage_attempts(
+        attempt TEXT PRIMARY KEY, job TEXT NOT NULL, channel TEXT NOT NULL, user_scope TEXT,
+        day TEXT NOT NULL, purpose TEXT NOT NULL, stage TEXT NOT NULL,
+        tokens INTEGER NOT NULL, system_reserved INTEGER NOT NULL, native_reserved INTEGER NOT NULL,
+        native_actual INTEGER, system_actual INTEGER, model TEXT NOT NULL, profile_key TEXT NOT NULL,
+        currency TEXT NOT NULL, fx INTEGER NOT NULL, reason TEXT, created REAL NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS dw_stage_job ON dw_stage_attempts(job,purpose,stage)",
+    """CREATE TRIGGER IF NOT EXISTS dw_stage_privacy AFTER DELETE ON dw_subscriptions
+       BEGIN UPDATE dw_stage_attempts SET user_scope=NULL WHERE user_scope=OLD.scope; END""",
     """CREATE TRIGGER IF NOT EXISTS dw_privacy AFTER UPDATE OF consent,state ON users
     WHEN NEW.consent=0 OR NEW.state='blocked'
     BEGIN DELETE FROM dw_subscriptions WHERE scope=NEW.id; END""",
@@ -189,6 +200,8 @@ DAILY_ADDITIONS = {
         "selected_binding": "TEXT",
         "narration": "TEXT CHECK(narration IN ('third','first','second','free'))",
         "skill_version": "TEXT",
+        "material_mode": "TEXT CHECK(material_mode IN ('chat','memory','literary'))",
+        "extraction_profile": "TEXT",
     },
     "dw_parts": {"instance": "TEXT", "context_witness": "TEXT"},
     "dw_usage": {
@@ -200,5 +213,7 @@ DAILY_ADDITIONS = {
         "fx_basis": "TEXT",
         "fx_until": "REAL",
         "created": "REAL",
+        "stage": "TEXT NOT NULL DEFAULT 'legacy'",
+        "purpose": "TEXT",
     },
 }

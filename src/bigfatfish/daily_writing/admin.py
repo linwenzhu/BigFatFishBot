@@ -11,9 +11,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..model import ModelUnavailable
 from .contracts import Rejected
-from .planning import auto_control, available_days, preflight, queue_manual
+from .planning import (
+    auto_control,
+    available_days,
+    paused_plan,
+    preflight,
+    queue_manual,
+    resume_generation,
+)
 from .settings import DailySettings
 from .skill import WRITING_VERSION
+from .sources import MaterialMode
 from .storage import guard, row
 
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{24}$")]
@@ -32,6 +40,7 @@ class Operation(BaseModel):
         "disable",
         "generate",
         "retry",
+        "resume_generation",
         "send_existing",
         "generate_and_send",
         "auto_on",
@@ -43,6 +52,8 @@ class Operation(BaseModel):
     user: Key
     day: date | None = None
     profile: ProfileName | None = None
+    material_mode: MaterialMode = "chat"
+    extraction_profile: ProfileName | None = None
     article: Key | None = None
     confirmation: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
 
@@ -95,6 +106,7 @@ def install(route, runtime, session, change, alias):
                 """SELECT s.scope,s.channel,s.since,s.model_since,s.delivery_since,s.timezone,
                           j.id,j.day,j.version,j.status,j.reason,j.message_count,j.partial,j.actual,j.updated,
                           s.auto_due,s.manual_since,s.review_since,j.trigger,j.cutoff,j.currency,j.actual_model,
+                          j.material_mode,j.extraction_profile,
                           EXISTS(SELECT 1 FROM dw_parts p WHERE p.article=j.id AND p.outcome='rejected'
                             AND p.attempts<3 AND NOT EXISTS(SELECT 1 FROM dw_parts prev
                             WHERE prev.article=p.article AND prev.position<p.position AND prev.outcome<>'accepted'))
@@ -122,6 +134,8 @@ def install(route, runtime, session, change, alias):
                     cutoff,
                     currency,
                     actual_model,
+                    material_mode,
+                    extraction_profile,
                     retry,
                 ) = raw[6:]
                 local = ZoneInfo(zone)
@@ -131,6 +145,11 @@ def install(route, runtime, session, change, alias):
                     when = datetime.combine(
                         today + timedelta(days=1), time.fromisoformat(config.at), local
                     )
+                processing = await store._rows(
+                    """SELECT g.purpose,g.profile FROM dw_processing_grants g JOIN dw_subscriptions s
+                       ON s.scope=g.scope AND s.revision=g.consent WHERE g.scope=? ORDER BY g.purpose,g.profile""",
+                    (scope,),
+                )
                 entries.append(
                     dict(
                         user=alias(scope, kind),
@@ -156,6 +175,12 @@ def install(route, runtime, session, change, alias):
                         cutoff=cutoff,
                         currency=currency,
                         actual_model=actual_model,
+                        material_mode=material_mode or "chat",
+                        extraction_profile=extraction_profile,
+                        resume_generation=status == "paused",
+                        processing_grants=[
+                            {"purpose": use, "profile": name} for use, name in processing
+                        ],
                         eligible=(await channel.permitted(scope)) is not None,
                         next_at=when.isoformat(),
                         next_day=str(when.date() - timedelta(days=1)),
@@ -164,12 +189,27 @@ def install(route, runtime, session, change, alias):
         day = datetime.fromtimestamp(now, ZoneInfo("Asia/Shanghai")).date().isoformat()
         (usage,) = await runtime.control.store._rows(
             """SELECT coalesce(sum(CASE WHEN day=? THEN coalesce(actual,reserved) ELSE 0 END),0),
-                      coalesce(sum(coalesce(actual,reserved)),0),sum(day=?),count(*) FROM dw_usage WHERE currency=?""",
+                      coalesce(sum(coalesce(actual,reserved)),0),sum(day=?),count(*) FROM dw_usage WHERE currency=? AND stage<>'released'""",
             (day, day, config.currency),
         )
         options = getattr(runtime.provider, "options", None)
         profiles = await options(config) if options else []
+        extractors = []
+        try:
+            async with runtime.extractor.open() as (extractor, _):
+                extractors.append(
+                    {
+                        "profile": extractor.name,
+                        "model": extractor.model_id,
+                        "currency": extractor.currency,
+                        "verified": True,
+                    }
+                )
+        except (Rejected, OSError, ValueError):
+            pass
         return dict(
+            material_modes=["chat", "memory", "literary"],
+            extractors=extractors,
             revision=revision,
             config=config.model_dump(mode="json"),
             approved=runtime.provider.approved,
@@ -265,11 +305,20 @@ def install(route, runtime, session, change, alias):
         response: Response,
         day: date | None = None,
         profile: ProfileName | None = None,
+        material_mode: MaterialMode = "chat",
+        extraction_profile: ProfileName | None = None,
     ):
         response.headers["Cache-Control"] = "no-store"
         owner, scope = await resolve(channel, user)
         try:
-            plan = await preflight(owner, scope, day, model_profile=profile)
+            plan = await preflight(
+                owner,
+                scope,
+                day,
+                model_profile=profile,
+                material_mode=material_mode,
+                extraction_profile=extraction_profile,
+            )
         except Rejected as error:
             raise problem(error) from None
         return public_plan(plan)
@@ -303,16 +352,28 @@ def install(route, runtime, session, change, alias):
         if len(confirmations) >= 256:
             raise HTTPException(429, "待确认操作过多")
         try:
-            plan = (
-                await preflight(channel, scope, body.day, model_profile=body.profile)
-                if body.action
-                in {
-                    "generate",
-                    "generate_and_send",
-                    "send_existing",
-                }
-                else None
-            )
+            if body.action == "resume_generation":
+                if not body.article:
+                    raise Rejected("generation_not_recoverable")
+                plan = await paused_plan(channel, scope, body.article, body.profile)
+            else:
+                plan = (
+                    await preflight(
+                        channel,
+                        scope,
+                        body.day,
+                        model_profile=body.profile,
+                        material_mode=body.material_mode,
+                        extraction_profile=body.extraction_profile,
+                    )
+                    if body.action
+                    in {
+                        "generate",
+                        "generate_and_send",
+                        "send_existing",
+                    }
+                    else None
+                )
         except Rejected as error:
             raise problem(error) from None
         rev = await runtime.revision()
@@ -347,6 +408,11 @@ def install(route, runtime, session, change, alias):
                 await channel.storage.disable(scope)
             elif body.action in {"auto_on", "auto_off"}:
                 await auto_control(channel, scope, body.action == "auto_on")
+            elif body.action == "resume_generation" and body.article:
+                current = await paused_plan(channel, scope, body.article, body.profile)
+                if current != saved[4]:
+                    raise Rejected("snapshot_changed")
+                key = await resume_generation(channel, scope, current)
             elif body.action in {"generate", "generate_and_send", "send_existing"}:
                 expected = saved[4]
                 current = await preflight(
@@ -355,6 +421,8 @@ def install(route, runtime, session, change, alias):
                     date.fromisoformat(expected["day"]),
                     cutoff=expected["cutoff"],
                     model_profile=body.profile,
+                    material_mode=body.material_mode,
+                    extraction_profile=body.extraction_profile,
                 )
                 if current != expected:
                     raise Rejected("snapshot_changed")

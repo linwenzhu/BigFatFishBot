@@ -15,11 +15,14 @@ from ..messages import split_text
 from ..model import ModelUnavailable
 from .contracts import Rejected
 from .delivery import Outbox
+from .literary import LiteraryMaterialExtractor
 from .material import bundle_hash, prepare_day
 from .mistral import MISTRAL_PROFILE
+from .pipeline import execute_pipeline
 from .planning import auto_control, due_at, preflight
 from .provider import WritingProvider
 from .skill import NARRATION, W5_VERSION, WRITING_VERSION, digest
+from .stages import StageLedger
 from .storage import ROLE, DailyStore, guard, mark_once, provider_binding, row, window
 from .writer import VISIBLE_TOKENS, diagnose, parse_article
 
@@ -31,6 +34,7 @@ HELP = (
     "/daily-writing manual on|off 管理手动投递授权\n/daily-writing review on|off 管理后台读稿授权\n"
     "/daily-writing retention <小时> <天> 变更留存许可\n/daily-writing capture pause|resume 管理采集\n"
     "/daily-writing pov [third|first|second|free] 查看或设置叙事人称\n"
+    "/daily-writing processing <memory|literary|extract> [作者档案|off] 管理素材处理授权\n"
     "/daily-writing off 撤回并删除创作数据\n"
     "/daily-writing list [页码]\n/daily-writing read <编号> [页码]\n/daily-writing delete <编号>"
 )
@@ -138,6 +142,8 @@ class DailyChannel:
             if subscription and subscription[-1]:
                 status += "，自动发送已同意"
             return f"每日文学创作 · {status}。\n{HELP}"
+        if operation in {"processing", "confirm-processing"}:
+            return await self.processing_consent(scope, fields, subscription, config, now)
         if operation in {"list", "read", "delete"}:
             return await self.collection(scope, fields, now, message.chunk_bytes)
         if not config.enabled or not self.runtime.provider.approved:
@@ -220,6 +226,67 @@ class DailyChannel:
         if not changed:
             return "创作授权已变化。"
         return f"已将之后新安排的作品设为{NARRATION[selected][0]}。"
+
+    async def processing_consent(self, scope, fields, subscription, config, now):
+        if not subscription or subscription[5] is None:
+            return "请先完成每日创作订阅及默认模型授权。"
+        if len(fields) not in (2, 3, 4) or fields[1] not in {"memory", "literary", "extract"}:
+            return HELP
+        purpose = fields[1]
+        store = self.bot.store
+        if fields[0] == "processing" and len(fields) == 3 and fields[2] == "off":
+            await store._write(
+                "DELETE FROM dw_processing_grants WHERE scope=? AND purpose=?", (scope, purpose)
+            )
+            return "已撤回该用途的新增处理授权。"
+        if not config.enabled or not self.runtime.provider.approved:
+            return "每日文学创作暂未开放。"
+        consent = subscription[6]
+
+        async def decide(profile):
+            challenge_kind = f"processing:{consent}:{purpose}:{profile.name}"
+            if fields[0] == "processing":
+                code = self.runtime.challenge(scope, challenge_kind, profile.key)
+                material = {
+                    "memory": "所选日期有来源的记忆",
+                    "literary": "提炼的文学素材",
+                    "extract": "所选日期获准的聊天以提炼文学素材",
+                }[purpose]
+                return (
+                    f"允许 {profile.endpoint} 的 {profile.model_id} 处理{material}。"
+                    "包括明确获准用于写作、仍在留存期内的历史日期。此用途可单独撤回。"
+                    f"确认请发送 /daily-writing confirm-processing {purpose} {profile.name} {code}。"
+                )
+            if not self.runtime.confirm(scope, challenge_kind, profile.key, fields[3]):
+                return "确认码已失效，请重新申请此处理用途。"
+            changed = await store._write(
+                """INSERT INTO dw_processing_grants
+                   SELECT s.scope,?,?,?,?,?,? FROM dw_subscriptions s JOIN users u ON u.id=s.scope
+                   WHERE s.scope=? AND s.revision=? AND s.model_policy=4 AND u.consent=1 AND u.state='allowed'
+                   ON CONFLICT(scope,purpose,profile) DO UPDATE SET profile_key=excluded.profile_key,
+                       consent=excluded.consent,grant_id=excluded.grant_id,granted=excluded.granted""",
+                (purpose, profile.name, profile.key, consent, uuid4().hex, now, scope, consent),
+            )
+            return "已确认该用途的处理授权。" if changed else "授权状态已变化。"
+
+        if (fields[0] == "processing" and len(fields) > 3) or (
+            fields[0] == "confirm-processing" and len(fields) != 4
+        ):
+            return HELP
+        name = fields[2] if len(fields) >= 3 else config.profile
+        try:
+            if purpose == "extract":
+                async with self.runtime.extractor.open() as (profile, _):
+                    return (
+                        await decide(profile) if len(fields) == 2 or name == profile.name else HELP
+                    )
+            selection = config.model_copy(update={"profile": name})
+            async with self.runtime.provider.open(selection) as (profile, _):
+                async with store.lock:
+                    binding = await provider_binding(store.db, scope, profile)
+                return await decide(profile) if binding else "请先确认该模型的写作授权。"
+        except (OSError, ModelUnavailable, ValueError):
+            return "该用途的模型配置目前不可用。"
 
     async def mistral_consent(self, scope, fields, subscription, config, now):
         if not subscription or subscription[5] is None:
@@ -337,10 +404,14 @@ class DailyChannel:
 
 
 class DailyRuntime:
-    def __init__(self, directory, *, provider=None, clock=timestamp):
+    def __init__(self, directory, *, provider=None, extractor=None, clock=timestamp):
         self.directory, self.clock = directory, clock
         self.provider = provider or WritingProvider(directory.primary.bot.settings)
         self.control = DailyStore(directory.primary.bot.store)
+        self.extractor = extractor or LiteraryMaterialExtractor(
+            WritingProvider(directory.primary.bot.settings)
+        )
+        self.stage_ledger = StageLedger(self)
         self.lock = asyncio.Lock()
         self.challenges = {}
         self.channels = {}
@@ -374,12 +445,24 @@ class DailyRuntime:
         for channel in self.channels.values():
             await channel.storage.maintain(self.clock())
 
+    async def maintain_literary_roles(self):
+        for channel in self.channels.values():
+            store = channel.bot.store
+            for scope, version in await store._rows(
+                "SELECT DISTINCT scope,persona_version FROM dw_literary_materials"
+            ):
+                if not await channel.permitted(scope, version):
+                    await store._write(
+                        "DELETE FROM dw_literary_materials WHERE scope=? AND persona_version=?",
+                        (scope, version),
+                    )
+
     async def recover_reservations(self):
         # A reservation has no permission to leave the process until a channel
         # has persisted the matching attempt on the job.
         central = self.control.store
         attempts = await central._rows(
-            """SELECT attempt FROM dw_usage WHERE blocked=1 AND actual IS NULL AND created<?""",
+            """SELECT attempt FROM dw_usage WHERE stage='legacy' AND blocked=1 AND actual IS NULL AND created<?""",
             (self.clock() - 180,),
         )
         for (attempt,) in attempts:
@@ -403,6 +486,9 @@ class DailyRuntime:
     async def tick(self):
         await self.maintain()
         await self.recover_reservations()
+        async with self.lock:
+            await self.stage_ledger.recover()
+            await self.maintain_literary_roles()
         for outbox in self.outboxes.values():
             await outbox.maintain()
         _, config = await self.control.config()
@@ -623,18 +709,51 @@ class DailyRuntime:
         bot = channel.bot
         rows = await bot.store._rows(
             """SELECT scope,day,zone,start,coalesce(cutoff,end),generation,consent,version,
-                      trigger,snapshot,selected_profile,selected_binding,narration,skill_version
+                      trigger,snapshot,selected_profile,selected_binding,narration,skill_version,
+                      material_mode,extraction_profile
                FROM dw_jobs WHERE id=?""",
             (key,),
         )
         if not rows:
             return
-        *job, trigger, frozen, selected_name, binding, narration, skill_version = rows[0]
+        *job, trigger, frozen, selected_name, binding, narration, skill_version, mode, extractor = (
+            rows[0]
+        )
         scope, stamp, _, start, end, generation, consent, _ = job
         role = await self.authorized(channel, key, revision, config)
         if not role:
             return await self.finish(channel, key, "cancelled", "authorization_changed")
         try:
+            if mode:
+                plan, pipeline = await preflight(
+                    channel,
+                    scope,
+                    date.fromisoformat(stamp),
+                    cutoff=end,
+                    queued_writing=(narration, skill_version),
+                    model_profile=selected_name,
+                    material_mode=mode,
+                    extraction_profile=extractor,
+                    internal=True,
+                )
+                if not pipeline or plan["snapshot"] != frozen:
+                    return await self.finish(
+                        channel, key, "paused", plan["reason"] or "snapshot_changed"
+                    )
+                if plan["reason"]:
+                    return await self.finish(channel, key, "paused", plan["reason"])
+                return await execute_pipeline(
+                    self,
+                    channel,
+                    key,
+                    revision,
+                    config,
+                    pipeline,
+                    job,
+                    sub,
+                    narration,
+                    skill_version,
+                )
             if frozen:
                 plan = await preflight(
                     channel,
@@ -744,7 +863,7 @@ class DailyRuntime:
                 db,
                 """SELECT coalesce(sum(CASE WHEN currency=? THEN coalesce(actual,reserved) END),0),
                        coalesce(sum(CASE WHEN currency=? AND scope_key=? THEN coalesce(actual,reserved) END),0),
-                       count(*),coalesce(max(blocked OR actual>reserved),0) FROM dw_usage WHERE day=?""",
+                       count(*),coalesce(max(blocked OR actual>reserved),0) FROM dw_usage WHERE day=? AND stage<>'released'""",
                 (profile.currency, profile.currency, scope_key, str(day)),
             )
             if (
@@ -915,6 +1034,36 @@ class DailyRuntime:
             raise Rejected("unexpected_completion")
         if not await self.authorized(channel, key, revision, config):
             return await self.finish(channel, key, "cancelled", "authorization_changed")
+        await self.commit_article(
+            channel,
+            key,
+            job,
+            config,
+            profile,
+            prepared,
+            vault,
+            attempt,
+            result,
+            binding=binding,
+        )
+
+    async def commit_article(
+        self,
+        channel,
+        key,
+        job,
+        config,
+        profile,
+        prepared,
+        vault,
+        attempt,
+        result,
+        *,
+        binding,
+        extra_guard=None,
+    ):
+        scope, _, _, _, _, generation, consent, _ = job
+        store = channel.bot.store
         article = parse_article(result.text, prepared)
         if vault and vault.protects(f"{article.title}\n{article.genre}\n{article.body}"):
             raise Rejected("protected_output")
@@ -925,7 +1074,9 @@ class DailyRuntime:
             db = store.db
             if not await guard(db, scope, generation, consent):
                 return
-            if await provider_binding(db, scope, profile) != binding:
+            if await provider_binding(db, scope, profile) != binding or (
+                extra_guard is not None and not await extra_guard(db)
+            ):
                 return await self.finish(
                     channel, key, "cancelled", "authorization_changed", in_transaction=True
                 )

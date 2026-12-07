@@ -996,35 +996,49 @@ class Store:
         *,
         meter: tuple[str, str] | None = None,
     ) -> bool:
+        return await self.reserve_model_batch(
+            day, user, [(tokens, cost, meter)], global_limits, user_limits, discard_before
+        )
+
+    async def reserve_model_batch(
+        self, day, user, requests, global_limits, user_limits, discard_before, *, on_reserved=None
+    ) -> bool:
+        tokens = sum(item[0] for item in requests)
+        cost = sum(item[1] for item in requests)
+        increments = (len(requests), tokens, cost)
         async with self.transaction():
             for scope, limits in (
                 ("global", global_limits),
                 (f"user:{user}", (*user_limits, 0)),
             ):
                 async with self.db.execute(
-                    "SELECT requests, tokens, cost FROM model_daily WHERE day=? AND scope=?",
+                    "SELECT requests,tokens,cost FROM model_daily WHERE day=? AND scope=?",
                     (day, scope),
                 ) as rows:
                     existing = await rows.fetchone()
                 if any(
                     limit and previous + increment > limit
                     for limit, previous, increment in zip(
-                        limits, existing or (0, 0, 0), (1, tokens, cost), strict=True
+                        limits, existing or (0, 0, 0), increments, strict=True
                     )
                 ):
                     return False
+            if on_reserved is not None:
+                await on_reserved(self.db)
             await self.db.executemany(
-                "INSERT INTO model_daily VALUES (?, ?, 1, ?, ?) "
-                "ON CONFLICT(day, scope) DO UPDATE SET requests=requests+1, "
-                "tokens=tokens+excluded.tokens, cost=cost+excluded.cost",
-                [(day, scope, tokens, cost) for scope in ("global", f"user:{user}")],
+                "INSERT INTO model_daily VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(day, scope) DO UPDATE SET requests=requests+excluded.requests, "
+                "tokens=tokens+excluded.tokens,cost=cost+excluded.cost",
+                [(day, scope, *increments) for scope in ("global", f"user:{user}")],
             )
             await self.db.execute("DELETE FROM model_daily WHERE day < ?", (discard_before,))
-            if meter:
+            for _, amount, meter in requests:
+                if not meter:
+                    continue
                 identifier, persona, provider, model, profile = meter
                 await self.db.execute(
                     "INSERT INTO d13_model_meter (id,persona,day,reserved) VALUES (?,?,?,?)",
-                    (identifier, persona, day, cost),
+                    (identifier, persona, day, amount),
                 )
                 await self.db.execute(
                     "INSERT INTO d14_model_labels(id,provider,model,started) VALUES (?,?,?,?)",
@@ -1033,6 +1047,7 @@ class Store:
                 await self.db.execute(
                     "INSERT INTO d15_model_usage(id,profile_id) VALUES (?,?)", (identifier, profile)
                 )
+            if any(meter for _, _, meter in requests):
                 await self.db.execute(
                     "DELETE FROM d13_model_meter WHERE day < ?", (discard_before,)
                 )
@@ -1048,35 +1063,38 @@ class Store:
         self, day: str, user: str, token_delta: int, cost_delta: int, *, meter=None
     ) -> None:
         async with self.transaction():
+            await self._settle_model(day, user, token_delta, cost_delta, meter=meter)
+
+    async def _settle_model(self, day, user, token_delta, cost_delta, *, meter=None):
+        await self.db.execute(
+            "UPDATE model_daily SET tokens=max(0,tokens+?), cost=max(0,cost+?) "
+            "WHERE day=? AND scope IN ('global',?)",
+            (token_delta, cost_delta, day, f"user:{user}"),
+        )
+        if meter:
+            (
+                identifier,
+                prompt,
+                completion,
+                estimated,
+                actual_model,
+                cached,
+                write,
+                reasoning,
+            ) = meter
             await self.db.execute(
-                "UPDATE model_daily SET tokens=max(0,tokens+?), cost=max(0,cost+?) "
-                "WHERE day=? AND scope IN ('global',?)",
-                (token_delta, cost_delta, day, f"user:{user}"),
+                "UPDATE d13_model_meter SET input=?,output=?,estimated=? WHERE id=?",
+                (prompt, completion, estimated, identifier),
             )
-            if meter:
-                (
-                    identifier,
-                    prompt,
-                    completion,
-                    estimated,
-                    actual_model,
-                    cached,
-                    write,
-                    reasoning,
-                ) = meter
+            await self.db.execute(
+                "UPDATE d15_model_usage SET cached=?,cache_write=?,reasoning=? WHERE id=?",
+                (cached, write, reasoning, identifier),
+            )
+            if actual_model:
                 await self.db.execute(
-                    "UPDATE d13_model_meter SET input=?,output=?,estimated=? WHERE id=?",
-                    (prompt, completion, estimated, identifier),
+                    "UPDATE d14_model_labels SET actual_model=? WHERE id=?",
+                    (actual_model, identifier),
                 )
-                await self.db.execute(
-                    "UPDATE d15_model_usage SET cached=?,cache_write=?,reasoning=? WHERE id=?",
-                    (cached, write, reasoning, identifier),
-                )
-                if actual_model:
-                    await self.db.execute(
-                        "UPDATE d14_model_labels SET actual_model=? WHERE id=?",
-                        (actual_model, identifier),
-                    )
 
     async def add_usage(self, user: str, model: str, prompt: int, output: int) -> None:
         await self._write(

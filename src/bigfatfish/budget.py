@@ -150,17 +150,27 @@ class GlobalModelBudget:
         self.lock = asyncio.Lock()
 
     async def reserve(self, store: Store, *args, meter=None) -> bool:
-        day, _, tokens, cost, *_ = args
+        day, user, tokens, cost, *limits = args
+        return await self.reserve_batch(store, day, user, [(tokens, cost, meter)], *limits)
+
+    async def reserve_batch(self, store, day, user, requests, *limits, on_reserved=None):
+        demand = (
+            len(requests),
+            sum(item[0] for item in requests),
+            sum(item[1] for item in requests),
+        )
         async with self.lock:
             rows = [await item.model_budget_totals(day) for item in self.stores]
             if any(
                 limit and sum(used) + amount > limit
                 for limit, used, amount in zip(
-                    self.limits, zip(*rows, strict=True), (1, tokens, cost), strict=True
+                    self.limits, zip(*rows, strict=True), demand, strict=True
                 )
             ):
                 return False
-            return await store.reserve_model(*args, meter=meter)
+            return await store.reserve_model_batch(
+                day, user, requests, *limits, on_reserved=on_reserved
+            )
 
 
 def conservative_input(messages: list[ChatCompletionMessageParam]) -> int:

@@ -121,7 +121,7 @@ async def prepare_day(
     )
     plot = []
     if vault:
-        evidence = await store._rows(
+        plot_rows = await store._rows(
             """SELECT clue_id,revision,created,1 FROM plot_evidence WHERE user_id=? AND persona_id=?
                AND created>=? AND created<? UNION ALL
                SELECT p.clue_id,p.revision,e.created,0 FROM plot_chat_evidence p
@@ -131,7 +131,7 @@ async def prepare_day(
             (scope, ROLE, after, end, scope, ROLE, after, end),
         )
         seen = set()
-        for key, recorded, stamp, manual in evidence:
+        for key, recorded, stamp, manual in plot_rows:
             if key not in vault.clues or key in seen:
                 continue
             clue = vault.clues[key]
