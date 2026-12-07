@@ -1,44 +1,42 @@
 # VERA W8 三模式真实盲评（P2）
 
-## 状态：阻塞，未发起付费请求
+## 结果
 
-本机没有独立的文学提炼凭证，因此没有启动三模式真实批次。
+三篇真实作品已生成，匿名顺序为 A/B/C；组别映射只保存在本机私有目录，不在仓库公开，供用户先评分。
 
-- `DAILY_WRITING_EXTRACTOR_FILE`：未配置
-- 专用 `literary-extractor.key`：不存在
-- 仅存在普通聊天 `DEEPSEEK_API_KEY`
-- 按 W8-P1，禁止把普通聊天密钥隐式复用为提炼凭证，也不能用同一密钥通过隔离检查
-
-因此实际付费请求 **0 次**，实际费用 **¥0**，三篇作品 **未生成**。没有用 Mock 作品冒充真实模型作品。
-
-## 合成案例
-
-- 文件：`research/dialogue_quality/w8/cases.json`
-- 案例：`rehearsal-and-joke`
+- 合成案例：`research/dialogue_quality/w8/cases.json` / `rehearsal-and-joke`
 - 6 轮、12 条合成消息
-- 仅合成资料；未读取、输出或上传任何真实 QQ/iLink 私聊、生产记忆或用户反馈文章
+- 未使用真实 QQ/iLink 私聊、生产记忆或用户反馈文章
+- 作者模型：Kimi 中国区 `kimi-k3.1-pro`，Skill 1.4.0，第三人称
+- 提炼：独立 DeepSeek `deepseek-flash`
+- 无重试、无工具、无生产任务、无生产预算占用
 
-## 预算预检（若补齐专用 Key）
+## 请求与费用
 
-| 阶段 | 次数 | 输入上界 | 输出上界 | 保守费用 |
-|---|---:|---:|---:|---:|
-| Kimi 中国区作者 | 3 | 16,000/次 | 2,568/次（1,800 可见 + 768 推理） | ¥1.147872 |
-| DeepSeek 提炼 | 1 | 12,000 | 1,200（关闭思考） | ¥0.033600 |
-| 合计 | 4 | | | **¥1.181472** |
+| 项目 | 次数 | 金额 |
+|---|---:|---:|
+| 首次失败 Chat（runner 计费换算 bug，已出站） | 1 | 实际用量未保存；保守预留 343,871 microCNY |
+| 成功批次：Chat | 1 | 含在下方总额 |
+| 成功批次：Memory | 1 | 含在下方总额 |
+| 成功批次：Literary 提炼 | 1 | 含在下方总额 |
+| 成功批次：Literary 作者 | 1 | 含在下方总额 |
+| 成功批次实际总额 | 4 | **336,933 microCNY（¥0.336933）** |
 
-低于已批准 **¥1.20** 上限；未使用生产预算、未占用真实用户日资格。
+用户额外批准 1 次后，总物理请求 5 次；已知实际 + 首次保守预留 = **680,804 microCNY**，低于 ¥1.20 上限。首次请求的实际供应商账单未保存，故以保守预留计入。
 
-## 待补齐项
+## 交付
 
-1. 专用 DeepSeek 提取 Key（不得与普通聊天 Key 相同）。
-2. `DAILY_WRITING_EXTRACTOR_FILE` 指向 0600 私有 JSON，结构按 W8 报告：
-   - `profile: deepseek-literary`
-   - endpoint `https://api.deepseek.com/v1`
-   - model `deepseek-flash`
-   - 关闭思考、JSON、1200 max_tokens、无工具/无重试/无重定向
-3. 完成真实请求前的账户费率/模型身份/网关回退核对。
-4. 之后运行固定案例，生成 Chat、Memory、Literary 三篇，匿名 A/B/C，最多 4 次 POST。
+- 匿名读本：[anonymous.md](../../research/dialogue_quality/w8/live-2026-12-07/anonymous.md)
+- 费用摘要：[cost-summary.json](../../research/dialogue_quality/w8/live-2026-12-07/cost-summary.json)
+- 合成提炼包：[literary-material.json](../../research/dialogue_quality/w8/live-2026-12-07/literary-material.json)
+- 私有组别映射：本机 `~/Documents/ChatGPT/大肥鱼机器人/w8-live-20261207-230815/private-mapping.json`（未提交，保持盲评）
 
-## 匿名作品
+## 限制
 
-无。未生成、未评价、未声称文学质量已验证。
+- 未单独保存每次提取/作者的 usage 明细，只保存了成功批次总额；首次失败请求的实际用量缺失，按预留报告。
+- 没有用单个案例宣称某种模式普遍最优，也不等同于真实生产私聊效果。
+- 本轮未部署、未发送、未启用自动任务。
+
+## 请用户评分
+
+每篇按故事可读性、真实互动辨识度、原创性、人物关系与口吻、情感张力、中文自然、不说教、事实/虚构边界、人称各 0–5 分，共 45 分。评分后再公开组别映射。

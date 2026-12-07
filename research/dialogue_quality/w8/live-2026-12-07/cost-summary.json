@@ -1,0 +1,11 @@
+{
+  "request_cap": 5,
+  "requests_used": 5,
+  "successful_works": 3,
+  "failed_paid_chat_requests": 1,
+  "successful_batch_actual_micro_cny": 336933,
+  "failed_chat_conservative_reserve_micro_cny": 343871,
+  "known_plus_reserved_micro_cny": 680804,
+  "budget_cap_micro_cny": 1200000,
+  "notes": "First Chat request was sent before a local accounting bug stopped the batch; its provider usage was not saved. The four successful requests below are Chat, Memory and Literary (extract + author)."
+}

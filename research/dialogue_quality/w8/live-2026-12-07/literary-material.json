@@ -1,0 +1,87 @@
+{
+  "anchors": [
+    {
+      "id": "a1",
+      "text": "彩排地标被揭走后，两人商量改用推车铃声作提示，并要先空走一遍检验是否和开场音乐冲突。",
+      "sources": [
+        "chat-0",
+        "chat-4",
+        "chat-6",
+        "chat-7"
+      ],
+      "kind": "observed"
+    },
+    {
+      "id": "a2",
+      "text": "沈见微在临时改动中仍明确限定音响推车的位置不动。",
+      "sources": [
+        "chat-5"
+      ],
+      "kind": "observed"
+    },
+    {
+      "id": "a3",
+      "text": "姜茶与杯盖、下回请客和贴纸付账的往来，显示二人搭档间的日常逗趣。",
+      "sources": [
+        "chat-8",
+        "chat-9",
+        "chat-10",
+        "chat-11"
+      ],
+      "kind": "observed"
+    }
+  ],
+  "signals": [
+    {
+      "text": "蓝胶带被拿来调侃工牌，语气带着熟人间的小抬杠。",
+      "sources": [
+        "chat-2",
+        "chat-3"
+      ],
+      "kind": "observed"
+    },
+    {
+      "text": "沈见微对分工边界敏感，配合新主意时也要先管住推车位置。",
+      "sources": [
+        "chat-5",
+        "chat-7"
+      ],
+      "kind": "inferred"
+    }
+  ],
+  "perspectives": [
+    {
+      "text": "沈见微可能觉得搭档爱临时换法子，但只要不挪推车、先试过再定就能接受。",
+      "sources": [
+        "chat-4",
+        "chat-5",
+        "chat-7"
+      ],
+      "kind": "inferred"
+    }
+  ],
+  "openings": [
+    {
+      "text": "推车铃声与开场音乐空走检验的结果，可能成为下一次沟通的分歧或默契点。",
+      "anchors": [
+        "a1"
+      ]
+    },
+    {
+      "text": "姜茶和请客的小账尚未结清，之后可能自然再被提起。",
+      "anchors": [
+        "a3"
+      ]
+    }
+  ],
+  "details": [
+    {
+      "text": "就剩一小截蓝胶带",
+      "source": "chat-2"
+    },
+    {
+      "text": "别把贴纸也留给我付账",
+      "source": "chat-11"
+    }
+  ]
+}
