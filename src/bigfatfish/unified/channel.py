@@ -40,8 +40,9 @@ class SendRejected(Exception):
 
 
 class DailySendWaiting(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason, *, retry_after=0):
         self.reason = reason
+        self.retry_after = retry_after
 
 
 class CoreUnavailable(ConnectionError):
@@ -226,17 +227,22 @@ class RemoteChannel:
             return
         allowed.raise_for_status()
         packet = allowed.json()
+        retry_after = 0
         try:
             await send(packet["sender"], packet["text"], packet.get("context"))
         except DailySendWaiting as error:
             outcome = error.reason
+            retry_after = error.retry_after
         except SendRejected:
             outcome = "rejected"
         except Exception:
             outcome = "unknown"
         else:
             outcome = "accepted"
-        await self._retry("POST", base + "receipt", json={**identity, "outcome": outcome})
+        receipt = {**identity, "outcome": outcome}
+        if outcome == "waiting_cooldown":
+            receipt["retry_after"] = retry_after
+        await self._retry("POST", base + "receipt", json=receipt)
 
     async def daily_contexts(self, account, peers):
         response = await self.client.post(

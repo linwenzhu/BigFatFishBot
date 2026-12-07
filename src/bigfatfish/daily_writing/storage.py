@@ -223,7 +223,7 @@ class DailyStore:
             )
             if not enabled:
                 await self.store.db.execute(
-                    """UPDATE dw_parts SET outcome='cancelled',lease=NULL WHERE outcome IN ('ready','rejected','leased')
+                    """UPDATE dw_parts SET outcome='cancelled',lease=NULL WHERE outcome IN ('ready','rejected','leased','waiting_context','waiting_limit','waiting_cooldown')
                        AND article IN (SELECT id FROM dw_jobs WHERE scope=? AND intent='auto')""",
                     (scope,),
                 )
@@ -245,7 +245,7 @@ class DailyStore:
                 await db.execute(
                     """UPDATE dw_parts SET outcome='cancelled',lease=NULL,instance=NULL WHERE article IN
                        (SELECT id FROM dw_jobs WHERE scope=? AND intent='manual')
-                        AND outcome IN ('ready','leased','rejected','waiting_limit','waiting_context')""",
+                        AND outcome IN ('ready','leased','rejected','waiting_limit','waiting_context','waiting_cooldown')""",
                     (scope,),
                 )
                 await db.execute(
@@ -311,7 +311,7 @@ class DailyStore:
                 await db.execute(
                     """UPDATE dw_parts SET outcome='cancelled',lease=NULL,instance=NULL
                        WHERE article IN (SELECT id FROM dw_jobs WHERE intent='auto' OR ?)
-                       AND outcome IN ('ready','leased','rejected','waiting_context','waiting_limit')""",
+                       AND outcome IN ('ready','leased','rejected','waiting_context','waiting_limit','waiting_cooldown')""",
                     (not config.enabled,),
                 )
                 await db.execute(
@@ -328,7 +328,7 @@ class DailyStore:
             await db.execute(
                 """UPDATE dw_parts SET outcome='cancelled',lease=NULL,instance=NULL
                    WHERE article IN (SELECT id FROM dw_jobs WHERE delivery_until<=?)
-                   AND outcome IN ('ready','leased','rejected','waiting_context','waiting_limit')""",
+                   AND outcome IN ('ready','leased','rejected','waiting_context','waiting_limit','waiting_cooldown')""",
                 (now,),
             )
             await db.execute(

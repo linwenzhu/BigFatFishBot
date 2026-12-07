@@ -27,7 +27,10 @@ class Part(Claim):
 
 
 class Confirmation(Part):
-    outcome: Literal["accepted", "rejected", "unknown", "waiting_context", "waiting_limit"]
+    outcome: Literal[
+        "accepted", "rejected", "unknown", "waiting_context", "waiting_limit", "waiting_cooldown"
+    ]
+    retry_after: float = Field(0, ge=0, le=10)
 
 
 def parts(title, body, limit):
@@ -69,6 +72,10 @@ class Outbox:
             return config
         return None
 
+    async def permitted_article(self, scope, version):
+        role = await self.channel.permitted(scope)
+        return bool(role and type(version) is int and 0 < version <= role.version)
+
     async def enqueue(self, key, scope, config, intent):
         now = self.runtime.clock()
         if not (
@@ -90,10 +97,11 @@ class Outbox:
                     FROM dw_articles a JOIN dw_jobs j ON j.id=a.id
                     JOIN dw_subscriptions s ON s.scope=j.scope
                     WHERE a.id=? AND j.scope=? AND a.expires>? AND s.channel=?
-                    AND j.profile=?""",
-                (key, scope, now, self.kind, config.profile),
+                    AND j.profile IS NOT NULL AND s.revision=j.consent
+                    AND (j.provider_fingerprint IS NULL OR j.provider_fingerprint=s.profile_key)""",
+                (key, scope, now, self.kind),
             )
-            if not saved or not saved[4] or saved[2] != role.version:
+            if not saved or not saved[4] or not (0 < saved[2] <= role.version):
                 raise Rejected("manual_delivery_not_consented")
             if not await guard(db, scope, saved[0], saved[1]):
                 raise Rejected("authorization_changed")
@@ -129,7 +137,7 @@ class Outbox:
             )
             await db.execute(
                 """UPDATE dw_parts SET outcome='cancelled',lease=NULL,instance=NULL WHERE article=?
-                   AND outcome IN ('ready','leased','rejected','waiting_context','waiting_limit')""",
+                   AND outcome IN ('ready','leased','rejected','waiting_context','waiting_limit','waiting_cooldown')""",
                 (key,),
             )
             await self.summarize(db, key, now)
@@ -143,11 +151,13 @@ class Outbox:
                AND s.model_since IS NOT NULL AND s.model_policy=4 AND a.expires>? AND j.delivery_until>?
                AND ((j.intent='manual' AND s.manual_since IS NOT NULL)
                     OR (j.intent='auto' AND ? AND s.delivery=1 AND s.auto_due<=?))
-               AND j.profile=? ORDER BY j.end LIMIT 5""",
-            (self.kind, account, now, now, config.auto_enabled, now, config.profile),
+               AND s.revision=j.consent AND j.profile IS NOT NULL
+               AND (j.provider_fingerprint IS NULL OR j.provider_fingerprint=s.profile_key)
+               ORDER BY j.end LIMIT 5""",
+            (self.kind, account, now, now, config.auto_enabled, now),
         )
         for key, title, body, scope, generation, consent, version in candidates:
-            if not await self.channel.permitted(scope, version):
+            if not await self.permitted_article(scope, version):
                 continue
             fragments = parts(
                 title,
@@ -190,14 +200,16 @@ class Outbox:
         candidates = await self.store._rows(
             """SELECT p.id,p.article,p.position,j.scope,j.version,p.context_witness
                FROM dw_parts p JOIN dw_jobs j ON j.id=p.article JOIN dw_subscriptions s ON s.scope=j.scope
-               WHERE s.channel=? AND s.account=? AND j.profile=? AND j.delivery_until>?
+               WHERE s.channel=? AND s.account=? AND j.delivery_until>?
+                 AND s.revision=j.consent AND j.profile IS NOT NULL
+                 AND (j.provider_fingerprint IS NULL OR j.provider_fingerprint=s.profile_key)
                  AND ((j.intent='manual' AND s.manual_since IS NOT NULL)
                       OR (j.intent='auto' AND ? AND s.delivery=1 AND s.auto_due<=?))
-                 AND p.outcome IN ('ready','rejected','waiting_context','waiting_limit') AND p.attempts<3 AND p.retry_at<=?
+                 AND p.outcome IN ('ready','rejected','waiting_context','waiting_limit','waiting_cooldown') AND p.attempts<3 AND p.retry_at<=?
                  AND NOT EXISTS(SELECT 1 FROM dw_parts prev WHERE prev.article=p.article
                                 AND prev.position<p.position AND prev.outcome<>'accepted')
                ORDER BY j.end,p.position LIMIT 20""",
-            (self.kind, request.account, config.profile, now, config.auto_enabled, now, now),
+            (self.kind, request.account, now, config.auto_enabled, now, now),
         )
         for part, article, position, scope, version, previous_context in candidates:
             context = request.peers.get(scope) if self.kind == "ilink" else None
@@ -216,7 +228,7 @@ class Outbox:
                 held = await self.store._rows("SELECT outcome FROM dw_parts WHERE id=?", (part,))
                 if held and held[0][0] in {"waiting_limit", "waiting_context"}:
                     continue
-            if not await self.channel.permitted(scope, version):
+            if not await self.permitted_article(scope, version):
                 continue
             lease = uuid4().hex
             async with self.store.transaction():
@@ -226,7 +238,7 @@ class Outbox:
                     continue
                 changed = await db.execute(
                     """UPDATE dw_parts SET outcome='leased',changed=?,lease=?,instance=?,context_witness=?
-                       WHERE id=? AND retry_at<=? AND attempts<3 AND outcome IN ('ready','rejected','waiting_context','waiting_limit')
+                       WHERE id=? AND retry_at<=? AND attempts<3 AND outcome IN ('ready','rejected','waiting_context','waiting_limit','waiting_cooldown')
                        AND NOT EXISTS(SELECT 1 FROM dw_parts prev WHERE prev.article=dw_parts.article
                            AND prev.position<dw_parts.position AND prev.outcome<>'accepted')""",
                     (now, lease, request.instance, context, part, now),
@@ -247,9 +259,10 @@ class Outbox:
                AND a.expires>? AND j.delivery_until>? AND s.model_since IS NOT NULL AND s.model_policy=4
                AND ((j.intent='manual' AND s.manual_since IS NOT NULL)
                     OR (j.intent='auto' AND ? AND s.delivery=1 AND s.auto_due<=?))
-               AND u.state='allowed' AND u.consent=1 AND j.profile=?
+               AND u.state='allowed' AND u.consent=1 AND j.profile IS NOT NULL
+               AND (j.provider_fingerprint IS NULL OR j.provider_fingerprint=s.profile_key)
                AND j.generation=coalesce((SELECT revision FROM data_generation WHERE user_id=s.scope),'')""",
-            (part, self.kind, account, now, now, config.auto_enabled, now, config.profile),
+            (part, self.kind, account, now, now, config.auto_enabled, now),
         )
 
     async def authorize(self, request):
@@ -261,7 +274,7 @@ class Outbox:
             "SELECT j.scope,j.version FROM dw_parts p JOIN dw_jobs j ON j.id=p.article WHERE p.id=?",
             (request.part,),
         )
-        if not found or not await self.channel.permitted(*found[0]):
+        if not found or not await self.permitted_article(*found[0]):
             return None
         async with self.store.transaction():
             db = self.store.db
@@ -269,6 +282,8 @@ class Outbox:
             if not match:
                 return None
             key, scope, _, _, _, sender, body, expected = match
+            if fingerprint(self.kind, request.account, sender)[:32] != scope:
+                return None
             if self.kind == "qq":
                 if (
                     not sender.isascii()
@@ -315,22 +330,42 @@ class Outbox:
             state, key, attempts = existing
             if state == request.outcome:
                 return True
-            if state != "sending":
+            if state != "sending" or (
+                self.kind != "ilink" and request.outcome.startswith("waiting_")
+            ):
                 return False
+            no_send = request.outcome in {"waiting_cooldown", "waiting_context"}
+            delay = (
+                max(0.25, request.retry_after)
+                if request.outcome == "waiting_cooldown"
+                else 0
+                if request.outcome == "waiting_context"
+                else 15 * (2 ** (attempts - 1))
+            )
             await db.execute(
-                "UPDATE dw_parts SET outcome=?,changed=?,retry_at=? WHERE id=?",
-                (request.outcome, now, now + 15 * (2 ** (attempts - 1)), request.part),
+                """UPDATE dw_parts SET outcome=?,changed=?,retry_at=?,attempts=attempts-?
+                   WHERE id=? AND outcome='sending'""",
+                (request.outcome, now, now + delay, int(no_send), request.part),
             )
             await self.summarize(db, key, now)
             return True
 
     @staticmethod
     async def summarize(db, key, now):
-        accepted, count, unknown, exhausted, cancelled, waiting_context, waiting_limit = await row(
+        (
+            accepted,
+            count,
+            unknown,
+            exhausted,
+            cancelled,
+            waiting_context,
+            waiting_limit,
+            cooling,
+        ) = await row(
             db,
             """SELECT sum(outcome='accepted'),count(*),max(outcome='unknown'),
                       max(outcome='rejected' AND attempts>=3),max(outcome='cancelled'),
-                      max(outcome='waiting_context'),max(outcome='waiting_limit')
+                      max(outcome='waiting_context'),max(outcome='waiting_limit'),max(outcome='waiting_cooldown')
                FROM dw_parts WHERE article=?""",
             (key,),
         )
@@ -347,6 +382,8 @@ class Outbox:
             if waiting_limit
             else "waiting_context"
             if waiting_context
+            else "waiting_cooldown"
+            if cooling
             else None
         )
         status = (
@@ -364,6 +401,8 @@ class Outbox:
             if waiting_limit
             else "waiting_context"
             if waiting_context
+            else "waiting_cooldown"
+            if cooling
             else "delivery_pending"
         )
         await db.execute(

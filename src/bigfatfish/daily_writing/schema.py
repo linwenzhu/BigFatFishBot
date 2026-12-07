@@ -143,6 +143,7 @@ DAILY_ADDITIONS = {
         "delivery_until": "REAL",
         "article_created": "REAL",
         "config_revision": "INTEGER",
+        "provider_fingerprint": "TEXT",
     },
     "dw_parts": {"instance": "TEXT", "context_witness": "TEXT"},
     "dw_usage": {

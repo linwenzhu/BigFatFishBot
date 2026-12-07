@@ -244,6 +244,26 @@ async def test_ilink_sdk_context_replay_wrong_account_and_waiting_then_send(tmp_
             await adapter.daily_delivery("bot-2", initial, push)
             assert not invocations
             approved = await adapter.daily_contexts(user.account, initial)
+            await cache.reply(
+                SimpleNamespace(send_text=lambda *_: None),
+                user.sender,
+                "normal reply",
+                raw.context_token,
+            )
+            clock.advance(seconds=1)
+            await adapter.daily_delivery(user.account, approved, push)
+            assert not invocations
+            assert await channel.bot.store._rows("SELECT status FROM dw_jobs") == [
+                ("waiting_cooldown",)
+            ]
+            assert await channel.bot.store._rows("SELECT outcome,attempts FROM dw_parts") == [
+                ("waiting_cooldown", 0)
+            ]
+            clock.advance(seconds=8)
+            await adapter.daily_delivery(user.account, approved, push)
+            assert not invocations
+            assert cache.fresh() == approved
+            clock.advance(seconds=1)
             await adapter.daily_delivery(user.account, approved, push)
             assert await channel.bot.store._rows("SELECT status FROM dw_jobs") == [
                 ("waiting_limit",)

@@ -694,10 +694,11 @@ class DailyRuntime:
             )
             valid = bool(full and await guard(db, scope, generation, consent))
             cursor = await db.execute(
-                """UPDATE dw_jobs SET status='reserved',profile=?,currency=?,prompt_hash=?,bundle_hash=?,
+                """UPDATE dw_jobs SET status='reserved',profile=?,provider_fingerprint=?,currency=?,prompt_hash=?,bundle_hash=?,
                    message_count=?,attempt=?,reserved=?,updated=? WHERE id=? AND status='pending' AND ?""",
                 (
                     profile.name,
+                    profile.key,
                     profile.currency,
                     prepared.prompt_hash,
                     bundle_hash(prepared),

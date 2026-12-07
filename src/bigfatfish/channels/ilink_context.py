@@ -33,6 +33,7 @@ class ContextCache:
         self.watermarks = {}
         self.send_lock = asyncio.Lock()
         self.last_send = float("-inf")
+        self.reply_waiters = 0
         self.online = False
 
     def fresh(self):
@@ -71,26 +72,34 @@ class ContextCache:
                 self.values.pop(scope)
 
     async def reply(self, client, peer, text, token):
-        async with self.send_lock:
-            self.last_send = self.clock()
-            return await asyncio.to_thread(client.send_text, peer, text, token)
+        self.reply_waiters += 1
+        try:
+            async with self.send_lock:
+                self.last_send = self.clock()
+                return await asyncio.to_thread(client.send_text, peer, text, token)
+        finally:
+            self.reply_waiters -= 1
 
     async def proactive(self, client, peer, text, witness):
+        # Do not queue background work in front of a regular reply.
+        if self.reply_waiters or self.send_lock.locked():
+            raise DailySendWaiting("waiting_cooldown", retry_after=1)
         async with self.send_lock:
             self.fresh()
             scope = fingerprint("ilink", self.account, peer)[:32]
             entry = self.values.get(scope)
             if not self.online or not entry or entry.peer != peer or entry.witness != witness:
                 raise DailySendWaiting("waiting_context")
-            if self.clock() - self.last_send < SEND_INTERVAL:
-                raise DailySendWaiting("waiting_context")
+            cooldown = self.last_send + SEND_INTERVAL - self.clock()
+            if cooldown > 0:
+                raise DailySendWaiting("waiting_cooldown", retry_after=min(cooldown, SEND_INTERVAL))
             self.last_send = self.clock()
             active = PROACTIVE.set(True)
             try:
                 await asyncio.to_thread(client.send_text, peer, text, entry.token)
             except APIError as error:
                 if error.is_session_expired():
-                    self.values.clear()
+                    self.values.pop(scope, None)
                     raise DailySendWaiting("waiting_limit") from None
                 raise
             finally:

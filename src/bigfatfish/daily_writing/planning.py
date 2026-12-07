@@ -485,7 +485,7 @@ async def auto_control(channel, scope, enabled):
             await db.execute(
                 """UPDATE dw_parts SET outcome='cancelled',lease=NULL,instance=NULL WHERE article IN
                    (SELECT id FROM dw_jobs WHERE scope=? AND intent='auto') AND outcome IN
-                   ('ready','leased','rejected','waiting_context','waiting_limit')""",
+                   ('ready','leased','rejected','waiting_context','waiting_limit','waiting_cooldown')""",
                 (scope,),
             )
     return due
