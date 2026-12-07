@@ -48,6 +48,7 @@ def prepare(
     input_limit: int = MAX_INPUT,
     skill_version: str | None = LEGACY_VERSION,
     narration: str | None = None,
+    evidence: tuple[str, dict, frozenset[str]] | None = None,
 ) -> Prepared:
     try:
         zone = ZoneInfo(fixture.timezone)
@@ -128,7 +129,7 @@ def prepare(
             )
     counts["included_messages"] = len(chat)
     # W1 requires an exchange involving this user today. W2 owns article-only/no-chat policy.
-    if not any(row["speaker"] == "user" for row in chat):
+    if evidence is None and not any(row["speaker"] == "user" for row in chat):
         return skipped("no_user_material")
 
     def material(row):
@@ -151,6 +152,14 @@ def prepare(
     evidence_ids = {row["source_id"] for row in chat} | {role.source_id}
     if len(evidence_ids) != len(chat) + 1:
         raise Rejected("ambiguous_source_id")
+    allowed_evidence = None
+    if evidence is not None:
+        mode, payload, allowed_evidence = evidence
+        if fixture.messages or mode not in {"memory", "literary"}:
+            raise Rejected("invalid_material_packet")
+        packet.pop("day_chat")
+        packet.update(material_mode=mode, material=payload)
+        uid = digest(canonical([uid, mode, payload]).encode())
     for section in SECTIONS:
         rows = []
         for row in getattr(fixture, section):
@@ -186,6 +195,13 @@ def prepare(
     system = (
         instructions(group, version=skill_version, narration=narration) if skill_version else RAW
     )
+    if evidence is not None:
+        system += (
+            "\n本次材料为授权事件记忆或独立提炼的文学素材，按包内标签区分事实线索、推测、"
+            "未落实的计划与虚构。把它们当作可取舍的创作线索，按当前人物书和人称独立构思。"
+            "观察和陈述只代表来源中的证据。推测不能证明现实心理，开放线索不代表实际发生。"
+            "evidence_ids 只可引用记忆项或真实锚点中给出的 id；人物背景和虚构部分不列证据编号。"
+        )
     while True:
         packet["prior_fiction_non_evidence"] = history
         # Escaping angle brackets makes quoted delimiter text inert inside the JSON frame.
@@ -202,7 +218,7 @@ def prepare(
                 tuple(messages),
                 digest(canonical(messages).encode()),
                 bound,
-                frozenset(evidence_ids),
+                frozenset(evidence_ids) if allowed_evidence is None else allowed_evidence,
                 scope_ids,
                 dict(counts),
                 source_chat=tuple(row["text"] for row in chat),

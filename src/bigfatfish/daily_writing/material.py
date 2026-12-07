@@ -8,10 +8,22 @@ from ..persona.plot import revision
 from .context import prepare
 from .contracts import INTERNAL_MARKERS, Material, Message, PastArticle, Rejected, WritingInput
 from .skill import WRITING_VERSION, digest
+from .sources import Window, chat_sources
 from .storage import ROLE
 
 
-async def prepare_day(bot, role, job, config, *, skill_version=WRITING_VERSION, narration=None):
+async def prepare_day(
+    bot,
+    role,
+    job,
+    config,
+    *,
+    skill_version=WRITING_VERSION,
+    narration=None,
+    window: Window | None = None,
+    chat=None,
+    evidence=None,
+):
     scope, day, zone, start, end, generation, consent, version, subscribed, model_since = job
     if role.version != version or version > 1000:
         raise Rejected("role_version_changed")
@@ -44,19 +56,26 @@ async def prepare_day(bot, role, job, config, *, skill_version=WRITING_VERSION, 
         )
 
     after = max(start, subscribed, model_since)
-    profile_rows = await store._rows(
-        "SELECT profile_key FROM dw_subscriptions WHERE scope=?", (scope,)
-    )
-    profile_key = profile_rows[0][0] if profile_rows else ""
-    rows = await store._rows(
-        """SELECT m.source,m.stamp,m.side,m.body,m.version FROM dw_material m
-           WHERE m.scope=? AND m.generation=? AND m.consent=? AND m.stamp<? AND m.expires>?
-             AND (m.stamp>=? OR (m.stamp>=? AND m.history=1 AND EXISTS(
-                 SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
-                   AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))
-           ORDER BY m.stamp, m.rowid LIMIT 1001""",
-        (scope, generation, consent, end, config[2], after, start, profile_key),
-    )
+    if evidence is not None:
+        rows = ()
+    elif window is not None:
+        if chat is None:
+            chat = await chat_sources(store, window, config[2])
+        rows = tuple(item[:5] for item in chat)
+    else:
+        profile_rows = await store._rows(
+            "SELECT profile_key FROM dw_subscriptions WHERE scope=?", (scope,)
+        )
+        profile_key = profile_rows[0][0] if profile_rows else ""
+        rows = await store._rows(
+            """SELECT m.source,m.stamp,m.side,m.body,m.version FROM dw_material m
+               WHERE m.scope=? AND m.generation=? AND m.consent=? AND m.stamp<? AND m.expires>?
+                 AND (m.stamp>=? OR (m.stamp>=? AND m.history=1 AND EXISTS(
+                     SELECT 1 FROM dw_history h WHERE h.scope=m.scope AND h.consent=m.consent
+                       AND h.generation=m.generation AND h.profile_key=? AND m.stamp>=h.start AND m.stamp<h.end)))
+               ORDER BY m.stamp, m.rowid LIMIT 1001""",
+            (scope, generation, consent, end, config[2], after, start, profile_key),
+        )
     if len(rows) > 1000 or any(len(body) > 12000 for _, _, _, body, _ in rows):
         raise Rejected("context_over_budget")
     if any(
@@ -76,21 +95,29 @@ async def prepare_day(bot, role, job, config, *, skill_version=WRITING_VERSION, 
         )
         for index, (_, stamp, side, body, _) in enumerate(rows)
     ]
-    recent = await store._rows(
-        """SELECT j.day,a.title,a.genre,substr(a.body,1,300)
+    recent = (
+        ()
+        if evidence is not None
+        else await store._rows(
+            """SELECT j.day,a.title,a.genre,substr(a.body,1,300)
            FROM dw_articles a JOIN dw_jobs j ON j.id=a.id WHERE j.scope=? AND j.generation=?
            AND j.consent=? AND j.version=? AND j.end<=? AND a.expires>?
            ORDER BY j.end DESC LIMIT ?""",
-        (scope, generation, consent, version, start, config[2], config[1].history),
+            (scope, generation, consent, version, start, config[2], config[1].history),
+        )
     )
     # Derived or mutable memory and undated state are excluded. Immutable explicit memory
     # since both grants is eligible only if it has never been superseded.
-    memories = await store._rows(
-        """SELECT created,content FROM memory_items WHERE user_id=? AND persona_id=?
+    memories = (
+        ()
+        if evidence is not None
+        else await store._rows(
+            """SELECT created,content FROM memory_items WHERE user_id=? AND persona_id=?
            AND persona_version=? AND pinned=1 AND kind='fact'
            AND provenance='user_stated' AND created>=? AND created<?
            ORDER BY created DESC,id DESC LIMIT 12""",
-        (scope, ROLE, version, max(subscribed, model_since), end),
+            (scope, ROLE, version, max(subscribed, model_since), end),
+        )
     )
     plot = []
     if vault:
@@ -169,6 +196,7 @@ async def prepare_day(bot, role, job, config, *, skill_version=WRITING_VERSION, 
         "D",
         skill_version=skill_version,
         narration=narration,
+        evidence=evidence,
     )
     return prepared, vault
 
