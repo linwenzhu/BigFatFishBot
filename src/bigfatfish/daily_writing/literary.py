@@ -1,5 +1,7 @@
 """Independent literary extraction contract, connection and cache."""
 
+import json
+import re
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from typing import Annotated, Literal
@@ -252,14 +254,113 @@ def extraction_plan(window, sources, profile, grant, character, expires, vault=N
     )
 
 
+def _json_object(raw):
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.I).rstrip("`").strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        value = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _safe_text(text, sources, vault):
+    if not isinstance(text, str) or not text.strip() or clean(text) != text:
+        return False
+    if any(c in text for c in "\n\t<>") or CREDENTIAL.search(text):
+        return False
+    if any(mark in text for mark in INTERNAL_MARKERS):
+        return False
+    if vault and vault.protects(text):
+        return False
+    if any(
+        (len(source) >= 8 and source in text)
+        or any(text[i : i + 22] in source for i in range(max(0, len(text) - 21)))
+        for source in sources.values()
+    ):
+        return False
+    return True
+
+
+def _tolerant(raw_json, sources, vault):
+    """Preserve a usable, source-bound subset when optional extraction fields are malformed."""
+    value = _json_object(raw_json)
+    if value is None:
+        return None
+    anchors = []
+    for item in value.get("anchors") or []:
+        try:
+            anchor = Anchor.model_validate(item)
+        except (ValidationError, TypeError):
+            continue
+        if (
+            set(anchor.sources) <= sources.keys()
+            and anchor.id not in sources
+            and _safe_text(anchor.text, sources, vault)
+        ):
+            anchors.append(anchor)
+    if not anchors:
+        return None
+    ids = {item.id for item in anchors}
+    signals = []
+    for item in value.get("signals") or []:
+        try:
+            signal = Signal.model_validate(item)
+        except (ValidationError, TypeError):
+            continue
+        if set(signal.sources) <= sources.keys() and _safe_text(signal.text, sources, vault):
+            signals.append(signal)
+    perspectives = []
+    for item in value.get("perspectives") or []:
+        try:
+            view = Perspective.model_validate(item)
+        except (ValidationError, TypeError):
+            continue
+        if set(view.sources) <= sources.keys() and _safe_text(view.text, sources, vault):
+            perspectives.append(view)
+    openings = []
+    for item in value.get("openings") or []:
+        try:
+            opening = Opening.model_validate(item)
+        except (ValidationError, TypeError):
+            continue
+        if set(opening.anchors) <= ids and _safe_text(opening.text, sources, vault):
+            openings.append(opening)
+    details = []
+    for item in value.get("details") or []:
+        try:
+            detail = Detail.model_validate(item)
+        except (ValidationError, TypeError):
+            continue
+        if (
+            detail.source in sources
+            and detail.text in sources[detail.source]
+            and _safe_text(detail.text, sources, vault)
+        ):
+            details.append(detail)
+    return LiteraryMaterial(
+        anchors=tuple(anchors),
+        signals=tuple(signals),
+        perspectives=tuple(perspectives),
+        openings=tuple(openings),
+        details=tuple(details),
+    )
+
+
 def validate(raw_json, prepared, vault):
     if not isinstance(raw_json, str) or len(raw_json.encode()) > PACKET_LIMIT:
         raise Rejected("extractor_invalid_output")
+    sources = prepared.raw
     try:
         material = LiteraryMaterial.model_validate_json(raw_json)
     except ValidationError:
-        raise Rejected("extractor_invalid_output") from None
-    sources = prepared.raw
+        material = _tolerant(raw_json, sources, vault)
+        if material is None:
+            raise Rejected("extractor_invalid_output") from None
     anchors = {item.id for item in material.anchors}
     if len(anchors) != len(material.anchors) or anchors & sources.keys():
         raise Rejected("extractor_invalid_anchors")
