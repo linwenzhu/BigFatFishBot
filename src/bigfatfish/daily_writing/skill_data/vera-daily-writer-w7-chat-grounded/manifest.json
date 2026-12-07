@@ -1,0 +1,160 @@
+{
+  "version": "1.4.0",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "e93d95ff028c37451ff58cdaf43630457d854789b47c044c4382e464c050331e",
+      "han": 742,
+      "utf8_bytes": 2654,
+      "token_estimate": 1327
+    },
+    {
+      "path": "references/character-voice.md",
+      "sha256": "08ba32b1a102d7ef7cce29c310ea14657d212343877759e83b0d115b5fe966ea",
+      "han": 252,
+      "utf8_bytes": 846,
+      "token_estimate": 423
+    },
+    {
+      "path": "references/relationship-writing.md",
+      "sha256": "253dba889b4e472f1b79f1878d19302e8eafe3c19cba4ff8525b2dd490ae2d2e",
+      "han": 327,
+      "utf8_bytes": 1085,
+      "token_estimate": 543
+    },
+    {
+      "path": "references/literary-craft.md",
+      "sha256": "a42c0cd49a1160f2ecdfde34bf61321786fbf1a3cf09fb3005ceb497cbdbe429",
+      "han": 365,
+      "utf8_bytes": 1261,
+      "token_estimate": 631
+    },
+    {
+      "path": "references/fiction-boundary.md",
+      "sha256": "bf75bd95ec96a75b3a07638f82c519afef9113a6bc9cbc9b3da2d586debf4f2c",
+      "han": 269,
+      "utf8_bytes": 909,
+      "token_estimate": 455
+    },
+    {
+      "path": "references/genre-techniques.md",
+      "sha256": "f6f1cd3fb145f0395e57b56d10fa6debeb1f276c357b4b147b22f871ae6be8c1",
+      "han": 208,
+      "utf8_bytes": 696,
+      "token_estimate": 348
+    },
+    {
+      "path": "references/anti-ai-style.md",
+      "sha256": "651d51c8c4c13c16fce1f0e416832d92a057e5f157617e8e41cd26e7c02c4510",
+      "han": 223,
+      "utf8_bytes": 762,
+      "token_estimate": 381
+    }
+  ],
+  "support_sha256": {
+    "LICENSES/human-writing-MIT.txt": "32ca81a9ae10dda7d18963c9eae733477073906b15ee498d02033c8966dbdcaa",
+    "LICENSES/novel-coauthor-zh-MIT.txt": "67f44110ffbbb410b3126c5466fc74853e2562b24199e4e46ae2e473be0c546c",
+    "LICENSES/novel-upstream-MIT.txt": "8b91e60135184ecbc11173325d446cf5a40c4907952f3dc59448b7759b96efd4",
+    "THIRD_PARTY_NOTICES.md": "808d942fc05e6cff3cbb7fb9d000970fafeb1db8bfea1f7193eda2da823036ad",
+    "examples/original.md": "b1a95ffe8e40b1fa1c0c2c7f46c0101a3d2f40d657c840973edb895a0bce307e"
+  },
+  "sources": {
+    "human": {
+      "repository": "KKKKhazix/human-writing",
+      "commit": "288297b6c2d9b6df23e0ceb64888443f15cfbcc3",
+      "license": "MIT",
+      "files": {
+        "human-writing/SKILL.md": "23980c628d2195ed154e96925a1233967fc693f5",
+        "human-writing/references/fiction.md": "6d2679e9197d83c43d82ae0dee2c0a53fd3ff49b",
+        "human-writing/references/reality.md": "844e9c9236826cf29de9ccd9c7248eb970a15e02",
+        "human-writing/references/formats.md": "a93f9e0fe1d94abb0f373954419f8c3447e08bdd",
+        "human-writing/references/forum-prose.md": "8bbc5fc0e7dccc1a6fa13dd457166e7eded303d4",
+        "human-writing/references/revision.md": "2f7fa22c0e61b288d332d51649af7f020bc69411",
+        "human-writing/scripts/check_prose.py": "6d5bac772e968204d2905d2d4ddb1bb10d8bc757",
+        "human-writing/dist/human-writing-lite.md": "ce6c325943f4da1f3936641db43cd6cba7b6da23",
+        "LICENSE": "086fec6289537bb6c5615dd50338ec770c521558",
+        "human-writing/LICENSE": "086fec6289537bb6c5615dd50338ec770c521558"
+      }
+    },
+    "novel": {
+      "repository": "AlexBybye/novel_skill-CN",
+      "commit": "def84c209602163dc4dd5c092547464363145f0d",
+      "license": "MIT",
+      "files": {
+        "SKILL.md": "8ae4458c653302c392e6febd31157b1038642dd8",
+        "references/emotional-immersion.md": "7a469c49d79a119561a36249dd463f52447ebaf6",
+        "references/character-vitality.md": "553792ef25b0936a266a942c618994c1869a0110",
+        "references/six-dimension-quality.md": "8c034041785cb4f6fa0b863af69b56a4e0e20de4",
+        "references/lived-scenes.md": "5e119c5467603fae87ab8df173b1aafbf8664344",
+        "references/dialogue.md": "adfe2dbe275830aa1a742a5785bd0c8f4746c85e",
+        "references/narrative-variation.md": "a92e176d134e7dbece3442e25ea4f3c25d0c3413",
+        "references/novel-humanizer.md": "eef72aa021f16e25b2d0530744c34384d4f72ff9",
+        "references/style.md": "7b96528bf200478469deaf2b93454fe383e9287e",
+        "references/prose-exemplars.md": "e4c6acc30e8c59beb07e7cd80f9e5a42de27023d",
+        "references/character-design.md": "fed854aaacaf1ee4bc1afb89cb2b02cafadec7e0",
+        "references/dialogue-audience.md": "73cd657e139ab1a454844794cf6301ed4bc248d1",
+        "references/dialogue-in-scene.md": "054a507b9badcd1551d5b469b3d5b5f332725186",
+        "references/memory.md": "b33b2b5d754df1e8b6221cb79ebe13f996957569",
+        "references/two-pass-workflow.md": "c5d2d2f4b85541740bdae48c5084ac3fded6e8d7",
+        "README.md": "2f95623d745bda7d850f4657d1f87218f411890d",
+        "LICENSE": "3af47990d97d224710443e314884344ea4cdc638",
+        "UPSTREAM-LICENSE.txt": "87dd8d75c48b4bcadb748466eae3464bc4a6de04",
+        "references/dialogue-only/LICENSE": "3af47990d97d224710443e314884344ea4cdc638"
+      }
+    },
+    "alt": {
+      "repository": "alt-code-ai/agent",
+      "commit": "8693ecd0e1e320f7063be13e6c2ec8dffac82f6b",
+      "license": "not_verified",
+      "files": {
+        "skills/fiction-writing-prose/SKILL.md": "353e369b1e9d487d0f155b1c783893049c8c42eb"
+      }
+    },
+    "web": {
+      "repository": "Tomsawyerhu/Chinese-WebNovel-Skill",
+      "commit": "96709f477f4b59be856ebb10bec052dd0452b846",
+      "license": "not_verified",
+      "files": {
+        "SKILL.md": "215f93259ffa74f91010cea5ad8e5d3cb4701f43",
+        "references/modules/character_consistency/runtime.md": "42b79f08d40d4f58db1df8c45ab1e3bfd5702403",
+        "references/modules/dialogue/runtime.md": "5074966e64e41402c23a89be7151149295f9cf55",
+        "references/modules/anti_ai_voice/runtime.md": "ebaf76ca4e82f52f647ea228bd7d065f8f421347",
+        "references/modules/transition/runtime.md": "50f2c6f6ffaa1cee2832745c340c173fc2dfe4f2",
+        "references/modules/plot_logic/runtime.md": "2cd4fb0d0e69b5ee06a11af9fa232a858f2b9ec3",
+        "references/modules/chapter_ending/runtime.md": "9fecd822f5f510c0c4af68034387118c5daf8cef",
+        "references/modules/character_consistency/source_index.md": "d29078f2a4785c8b0c210b311b57f996557760ea",
+        "references/modules/dialogue/source_index.md": "d5cc85b961db8256651394aa79e0979eba4916ae",
+        "references/modules/anti_ai_voice/source_index.md": "eafefec3c9e956838e95a1ff31cad95a842dd702",
+        "references/modules/transition/source_index.md": "3012f230189b752c9533d7cf2e0cb41929ef33f1",
+        "references/modules/plot_logic/source_index.md": "6292e8145a3f3b427664020d945fa6b28383cfbb",
+        "references/modules/chapter_ending/source_index.md": "e1e3099e5d1d13e29796089766be63d69c715e63",
+        "references/webnovel_corpus_guide.md": "a7dafd03771dd253cb2e94683ad6b948cfc03c3e"
+      }
+    },
+    "chron": {
+      "repository": "yona-prt/agent-chronicle",
+      "commit": "d32df132469c7c29831f268cdc1bfa28911dfcf7",
+      "license": "package_declaration_only",
+      "files": {
+        "SKILL.md": "a48a0e2ce99af448770d4e85024b4d9c361b5ce7",
+        "package.json": "34fa2c30b2c30d685209d2632b2f02b77721ea0b"
+      }
+    },
+    "junyi": {
+      "repository": "junyifei/junyi-skills",
+      "commit": "a55af03e54250bdfcc19948bcc9258108da3bc01",
+      "license": "CC-BY-NC-4.0",
+      "files": {
+        "junyi-content-distiller/SKILL.md": "320835dc0252beea06886c532911e58df368ed40",
+        "RIGHTS.md": "f25d63abc91c5cfe80ab84c449e741cfed8e098f",
+        "LICENSE": "fe463e0f7888bbf8b82e42d55f5743508ddafb7e"
+      }
+    }
+  },
+  "license_index": [
+    "LICENSES/human-writing-MIT.txt",
+    "LICENSES/novel-coauthor-zh-MIT.txt",
+    "LICENSES/novel-upstream-MIT.txt"
+  ],
+  "token_estimate_method": "UTF-8 bytes divided by two, rounded up; heuristic, not budget"
+}
